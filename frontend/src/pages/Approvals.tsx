@@ -6,6 +6,7 @@ import {
 import api from '@/services/api'
 import { buildRunContinuePath, type RunChatKind } from '@/api/streaming'
 import { keys } from '@/api/keys'
+import { invalidateSpend } from '@/api/invalidateSpend'
 import { apiErrorMessage } from '@/types/api'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
@@ -174,6 +175,7 @@ function ApprovalsContent({ wsId }: { wsId: string }) {
     onSuccess: (result: { status?: string } | undefined, { approve }) => {
       qc.invalidateQueries({ queryKey: keys.approvalsInbox(wsId) })
       qc.invalidateQueries({ queryKey: keys.connectorApprovals(wsId) })
+      invalidateSpend(qc, wsId)
       if (result?.status === 'paused' || result?.status === 'awaiting_approval') {
         toast.warning('Another approval is waiting', 'The run parked at its next gate. It is in this inbox now.')
       } else {

@@ -174,7 +174,7 @@ describe('Dashboard - guest mode', () => {
     expect(await screen.findByText('Usage & Providers')).toBeInTheDocument()
     expect(screen.getByText('829')).toBeInTheDocument()
     expect(screen.getByText('Tokens Processed')).toBeInTheDocument()
-    expect(screen.getByText('$0.000412')).toBeInTheDocument()
+    expect(screen.getAllByText('$0.000412').length).toBeGreaterThan(0)
     expect(screen.getByText('Runs')).toBeInTheDocument()
     expect(screen.getAllByText(/in the demo workspace/).length).toBeGreaterThan(0)
     // Failed and parked runs keep their real status, never completed.

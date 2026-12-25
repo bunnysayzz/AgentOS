@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useAuthStore } from '@/stores/authStore'
 import PageHeader from '@/components/PageHeader'
@@ -44,15 +45,21 @@ export default function Settings() {
     ? (requested as SettingsTab)
     : 'profile'
   const ActiveComponent = visible.find((s) => s.key === active)!.component
+  // Stable identity (#436): a fresh tabs array every render re-ran
+  // TabBar's scroll effect and made the pill chase the strip.
+  const settingsTabs = useMemo(
+    () => visible.map((s) => ({ id: s.key, label: s.label, icon: s.icon })),
+    [visible.map((s) => s.key).join('|')],
+  )
 
   return (
     <div className="max-w-3xl mx-auto space-y-6 min-w-0">
       <PageHeader title="Settings" subtitle="Your profile, security, API keys and version" />
 
       <TabBar
-        tabs={visible.map((s) => ({ id: s.key, label: s.label, icon: s.icon }))}
+        tabs={settingsTabs}
         active={active}
-        onChange={(tab) => setSearchParams({ tab })}
+        onChange={(tab) => setSearchParams({ tab }, { replace: true })}
         ariaLabel="Settings sections"
       />
 

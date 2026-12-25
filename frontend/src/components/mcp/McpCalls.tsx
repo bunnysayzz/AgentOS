@@ -10,6 +10,7 @@ import { cn } from '@/utils/cn'
 import { fmtUsd, providerColor, providerLabel } from '@/components/mcp/mcpUi'
 import { keys } from '@/api/keys'
 import { useIsGuest } from '@/utils/guest'
+import { formatCostUsd } from '../../utils/cost'
 
 interface Call { id: string; model_name: string; provider: string; prompt_tokens: number; completion_tokens: number; cost_usd: number; created_at: string; status: string }
 
@@ -42,7 +43,7 @@ export default function McpCalls() {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         <StatCard icon={PhoneIcon} label="Total Calls" value={callList.length} sub="all time" color="from-primary-500 to-primary-600" />
         <StatCard icon={ActivityIcon} label="Total Tokens" value={totalTokens.toLocaleString()} sub="in + out" color="from-amber-500 to-amber-600" />
-        <StatCard icon={DollarSignIcon} label="Total Cost" value={fmtUsd(totalCost)} sub={callList.length ? `avg $${(totalCost / callList.length).toFixed(6)} per call` : 'no calls yet'} color="from-emerald-500 to-emerald-600" />
+        <StatCard icon={DollarSignIcon} label="Total Cost" value={fmtUsd(totalCost)} sub={callList.length ? `avg ${formatCostUsd((totalCost / callList.length))} per call` : 'no calls yet'} color="from-emerald-500 to-emerald-600" />
         <StatCard icon={ClockIcon} label="Latest Call" value={latestCall ? latestCall.created_at?.slice(0, 10) : '-'} sub={latestCall?.model_name || 'no activity yet'} color="from-sky-500 to-sky-600" />
       </div>
 

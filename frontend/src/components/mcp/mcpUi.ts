@@ -1,4 +1,5 @@
 /** Shared bits for the MCP surfaces (models, calls, costs). */
+import { formatCostUsd } from '../../utils/cost'
 
 export const PROVIDER_LABELS: Record<string, string> = {
   openai: 'OpenAI', anthropic: 'Anthropic', google: 'Google Gemini',
@@ -26,7 +27,5 @@ export function providerLabel(p: string) { return PROVIDER_LABELS[p] || p.replac
 export function providerColor(p: string) { return PROVIDER_COLORS[p] || 'from-surface-600 to-surface-700' }
 
 export function fmtUsd(n: number) {
-  if (n >= 1) return `$${n.toFixed(2)}`
-  if (n > 0) return `$${n.toFixed(6)}`
-  return '$0'
+  return formatCostUsd(n, '$0.00')
 }

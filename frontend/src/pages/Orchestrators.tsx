@@ -21,6 +21,8 @@ import { ListErrorCard, StaleBadge } from '@/components/StaleBadge'
 import { toast } from '@/stores/toastStore'
 import { apiErrorMessage } from '@/types/api'
 import { keys } from '@/api/keys'
+import { invalidateSpend } from '@/api/invalidateSpend'
+import { formatCostUsd } from '../utils/cost'
 
 interface OrchestratorMember {
   agent_id: string
@@ -124,6 +126,7 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
   const [form, setForm] = useState(DEFAULT_FORM)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [runInput, setRunInput] = useState('')
+  const [runError, setRunError] = useState<string | null>(null)
   const [runResult, setRunResult] = useState<OrchestratorRunResult | null>(null)
 
   const { data: orchestratorsData, isLoading, isError, refetch } = useQuery({
@@ -258,14 +261,20 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
   const { mutate: runOrchestrator, isPending: running } = useMutation({
     mutationFn: (input: string) =>
       api.post<OrchestratorRunResult>(`/workspaces/${wsId}/orchestrators/${selectedId}/runs`, { input }).then((r) => r.data),
+    onMutate: () => { setRunResult(null); setRunError(null) },
     onSuccess: (data) => {
       setRunResult(data)
       qc.invalidateQueries({ queryKey: keys.orchestratorRuns(wsId, selectedId) })
+      invalidateSpend(qc, wsId)
       if (data.status !== 'completed') {
         toast.error('Orchestrator run failed', data.error || 'The orchestrator run failed.')
       }
     },
-    onError: (err: unknown) => toast.error('Could not run orchestrator', apiErrorMessage(err)),
+    onError: (err: unknown) => {
+      const message = apiErrorMessage(err, 'Could not run orchestrator')
+      setRunError(message)
+      toast.error('Could not run orchestrator', message)
+    },
   })
 
   // ── Delete an orchestrator ──
@@ -321,13 +330,32 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
         title="Orchestrators"
         subtitle="Run agents together: a supervisor that delegates, a pipeline in order, or everyone at once."
         actions={
-          <button
-            type="button"
-            className="btn-primary flex items-center gap-2"
-            onClick={() => setShowCreate(true)}
-          >
-            <PlusIcon size={16} /> New orchestrator
-          </button>
+          isGuest ? (
+            <Link
+              to="/login?next=/orchestrators&reason=Creating+orchestrators+needs+an+account"
+              className="btn-primary flex items-center gap-2"
+              title="Creating orchestrators needs an account"
+            >
+              Sign in to create an orchestrator
+            </Link>
+          ) : canWrite ? (
+            <button
+              type="button"
+              className="btn-primary flex items-center gap-2"
+              onClick={() => setShowCreate(true)}
+            >
+              <PlusIcon size={16} /> New orchestrator
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled
+              title="Creating orchestrators needs a member role"
+              className="btn-primary flex items-center gap-2"
+            >
+              <PlusIcon size={16} /> New orchestrator
+            </button>
+          )
         }
       />
 
@@ -345,7 +373,13 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
           icon={<BotIcon size={24} />}
           title="No orchestrators yet"
           description="Create an orchestrator: pick a supervisor and the member agents it runs. Runs live on each orchestrator, and appear here once one exists."
-          action={<button onClick={() => setShowCreate(true)} className="btn-primary">New orchestrator</button>}
+          action={isGuest ? (
+            <Link to="/login?next=/orchestrators&reason=Creating+orchestrators+needs+an+account" className="btn-primary">Sign in to create an orchestrator</Link>
+          ) : canWrite ? (
+            <button onClick={() => setShowCreate(true)} className="btn-primary">New orchestrator</button>
+          ) : (
+            <p className="text-sm text-[var(--hatch-widget-muted)]">Viewers can look, but creating orchestrators needs a member role.</p>
+          )}
         />
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">
@@ -412,7 +446,7 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
                 rows={3}
                 className="input-field w-full"
               />
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   className="btn-primary"
@@ -447,12 +481,22 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
                   </button>
                 )}
               </div>
+              {runError && (
+                <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3" role="alert">
+                  <p className="text-sm text-red-300 break-words whitespace-pre-wrap">{runError}</p>
+                  <p className="mt-2 flex flex-wrap gap-3 text-xs">
+                    <Link to="/logs" className="text-primary-400 hover:underline">View logs</Link>
+                    <Link to="/graphs" className="text-primary-400 hover:underline">View traces</Link>
+                    <Link to="/providers" className="text-primary-400 hover:underline">Check provider keys</Link>
+                  </p>
+                </div>
+              )}
               {runResult && (
                 <div className="space-y-3">
                   <p className="text-sm">
                     Status: <strong>{runResult.status}</strong>
                     {' · '}Strategy: {runResult.strategy}
-                    {' · '}Total: {runResult.total_usage.total_tokens} tokens, ${runResult.total_usage.cost_usd.toFixed(5)}
+                    {' · '}Total: {runResult.total_usage?.total_tokens ?? 0} tokens, {formatCostUsd(runResult.total_usage?.cost_usd)}
                   </p>
                   {runResult.output && (
                     <div>
@@ -461,7 +505,7 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
                     </div>
                   )}
                   {runResult.error && (
-                    <p className="text-sm text-red-600">{runResult.error}</p>
+                    <p className="text-sm text-red-600 break-words whitespace-pre-wrap" role="alert">{runResult.error}</p>
                   )}
                   <div>
                     <p className="microlabel">Sub-runs</p>
@@ -470,10 +514,10 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
                         <li key={child.run_id} className="rounded border border-[var(--hatch-widget-border)] p-2 text-sm">
                           <p>
                             <strong>{child.agent_name}</strong> ({child.role}) - {child.status}
-                            {' · '}{child.usage.total_tokens} tokens, ${child.usage.cost_usd.toFixed(5)}
+                            {' · '}{child.usage?.total_tokens ?? 0} tokens, {formatCostUsd(child.usage?.cost_usd)}
                           </p>
                           {child.output && <p className="whitespace-pre-wrap text-[var(--hatch-widget-muted)]">{child.output}</p>}
-                          {child.error && <p className="text-red-600">{child.error}</p>}
+                          {child.error && <p className="text-red-600 break-words whitespace-pre-wrap">{child.error}</p>}
                         </li>
                       ))}
                     </ul>

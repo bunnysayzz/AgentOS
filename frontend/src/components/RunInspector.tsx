@@ -5,6 +5,7 @@ import { ContextBudgetMeter, HandoffView, RunOutcomeButtons, type PublicRun, typ
 import { cn } from '@/utils/cn'
 import { CopyIcon, CheckIcon, SparklesIcon } from '@/components/Icons'
 import RunReceipts from '@/components/RunReceipts'
+import { formatCostUsd } from '../utils/cost'
 
 export interface RunUsage {
   prompt_tokens: number
@@ -376,7 +377,7 @@ export default function RunInspector({
             {displayUsage.prompt_tokens} in · {displayUsage.completion_tokens} out
           </span>
           <span>
-            <strong className="text-surface-100">${Number(displayUsage.cost_usd || 0).toFixed(5)}</strong>
+            <strong className="text-surface-100">{formatCostUsd(Number(displayUsage.cost_usd || 0))}</strong>
           </span>
         </div>
       )}
@@ -445,7 +446,7 @@ export default function RunInspector({
                   </span>
                 )}
                 {step.cost_usd != null && (
-                  <span className="text-surface-500">${Number(step.cost_usd).toFixed(5)}</span>
+                  <span className="text-surface-500">{formatCostUsd(Number(step.cost_usd))}</span>
                 )}
                 {formatDuration(step.duration_ms) && (
                   <span className="text-surface-500">{formatDuration(step.duration_ms)}</span>
@@ -471,7 +472,7 @@ export default function RunInspector({
                 <strong className="text-surface-200">{child.agent_name || child.run_id.slice(0, 8)}</strong>
                 {' - '}<span className="capitalize">{child.status}</span>
                 {' · '}{child.usage?.total_tokens ?? 0} tokens
-                {child.usage?.cost_usd != null && <> · ${Number(child.usage.cost_usd).toFixed(5)}</>}
+                {child.usage?.cost_usd != null && <> · {formatCostUsd(Number(child.usage.cost_usd))}</>}
               </li>
             ))}
           </ul>

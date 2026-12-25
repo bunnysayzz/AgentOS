@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
@@ -30,6 +30,8 @@ import { deletedWithUndo } from '@/utils/trash'
 import { confirm } from '@/stores/confirmStore'
 import { cn } from '@/utils/cn'
 import { keys } from '@/api/keys'
+import { invalidateSpend } from '@/api/invalidateSpend'
+import { formatCostUsd } from '../utils/cost'
 
 interface Agent {
   id: string; name: string; description?: string; system_prompt?: string;
@@ -89,7 +91,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
     ? (tabParam as AgentTab)
     : 'chat'
   const agentDetailTab: AgentTab = isGuest && requestedTab === 'publish' ? 'chat' : requestedTab
-  const visibleTabs = isGuest ? AGENT_DETAIL_TABS.filter((t) => t.id !== 'publish') : AGENT_DETAIL_TABS
+  const visibleTabs = useMemo(() => (isGuest ? AGENT_DETAIL_TABS.filter((t) => t.id !== 'publish') : AGENT_DETAIL_TABS), [isGuest])
   const setAgentDetailTab = (tab: AgentTab) => {
     setSearchParams(tab === 'chat' ? {} : { tab }, { replace: true })
   }
@@ -176,7 +178,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
 
   const { mutate: execute } = useMutation({
     mutationFn: (id: string) => api.post(`/workspaces/${wsId}/agents/${id}/execute`).then((r) => r.data),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.agentExecutions(agentId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); setExecuteError(null) },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.agentExecutions(agentId) }); invalidateSpend(qc, wsId); setExecuteError(null) },
     onError: (err: unknown) => setExecuteError(apiErrorMessage(err, 'Failed to execute agent')),
   })
 
@@ -466,7 +468,18 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
         <button onClick={() => navigate(backPath)} className="inline-flex items-center gap-1.5 text-sm text-surface-400 hover:text-surface-200 transition-colors">
           <ArrowLeftIcon size={14} />Back to agents
         </button>
-        <p className="text-surface-400">Agent not found in this workspace.</p>
+        <div className="glass-panel p-6 space-y-3">
+          <p className="font-medium text-surface-200">Agent not found in this workspace.</p>
+          <p className="text-sm text-surface-400">
+            This link may point at an agent that was deleted, or at a demo
+            agent from before the demo was reseeded (demo agent ids change
+            on reseed). Pick a current agent from the list instead.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Link to={backPath} className="btn-primary">Browse agents</Link>
+            <Link to="/" className="btn-secondary">Go to dashboard</Link>
+          </div>
+        </div>
       </div>
     )
   }
@@ -485,7 +498,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
       <button onClick={() => navigate(backPath)} className="inline-flex items-center gap-1.5 text-sm text-surface-400 hover:text-surface-200 transition-colors">
         <ArrowLeftIcon size={14} />Back to agents
       </button>
-      <div className="flex items-start justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-[32px] font-extrabold">{agent.name}</h1>
           <p className="text-surface-400 text-sm mt-1">{agent.description || 'No description'}</p>
@@ -509,8 +522,8 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
               className="btn-secondary flex items-center gap-2 text-sm py-1.5 px-3"
             >
               {agent.status === 'active'
-                ? <><PauseIcon size={14} /> Pause</>
-                : <><PlayIcon size={14} /> Activate</>}
+                ? <><PauseIcon size={14} className="h-3.5 w-3.5 flex-none" /><span className="whitespace-nowrap">Pause</span></>
+                : <><PlayIcon size={14} className="h-3.5 w-3.5 flex-none" /><span className="whitespace-nowrap">Activate</span></>}
             </button>
           )}
           {!isGuest && (
@@ -615,7 +628,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
               onClick={() => setAgentStatus('active')}
               className="btn-primary flex items-center gap-2 text-sm py-1.5 px-3"
             >
-              <PlayIcon size={14} /> Activate agent
+              <PlayIcon size={14} className="h-3.5 w-3.5 flex-none" /><span className="whitespace-nowrap">Activate agent</span>
             </button>
           )}
         </div>
@@ -647,6 +660,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
             workspaceId={wsId!}
             agentId={agent.id}
             showProviderSelector={false}
+            agentStatus={agent.status}
             title={agent.name}
             height="500px"
           />
@@ -700,7 +714,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
                       <ActivityIcon size={14} className={cn(ex.status === 'completed' ? 'text-emerald-400' : ex.status === 'failed' ? 'text-red-400' : 'text-amber-400')} />
                       <span className="text-sm capitalize">{ex.status === 'awaiting_approval' ? 'Awaiting approval' : ex.status}</span>
                       {ex.total_tokens != null && (
-                        <span className="text-xs text-surface-500">{ex.total_tokens} tokens · ${Number(ex.cost_usd || 0).toFixed(5)}</span>
+                        <span className="text-xs text-surface-500">{ex.total_tokens} tokens · {formatCostUsd(Number(ex.cost_usd || 0))}</span>
                       )}
                     </div>
                     <div className="flex items-center gap-2">

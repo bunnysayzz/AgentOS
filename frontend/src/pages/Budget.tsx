@@ -7,12 +7,13 @@ import {
 import api from '@/services/api'
 import { fetchBudget } from '@/services/graphql'
 import { apiErrorDetail } from '@/types/api'
+import { apiFieldErrors } from '@/utils/apiError'
 import PageHeader from '@/components/PageHeader'
 import GovernancePanel from '@/components/GovernancePanel'
 import EmptyState from '@/components/EmptyState'
 import CreateModal from '@/components/CreateModal'
 import RequireWorkspace from '@/components/RequireWorkspace'
-import { ListErrorCard } from '@/components/StaleBadge'
+import { ListErrorCard, UpdatingBadge } from '@/components/StaleBadge'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import { useWorkspaceList } from '@/api/workspaces'
 import { useAuthStore } from '@/stores/authStore'
@@ -20,6 +21,7 @@ import { useIsGuest } from '@/utils/guest'
 import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
 import { keys } from '@/api/keys'
+import { formatCostUsd } from '../utils/cost'
 
 interface BudgetSettings {
   monthly_limit_usd: number | null
@@ -99,10 +101,7 @@ function alertLabel(alert: { type: string }): string {
 // disagree about the same spend. Sub-cent precision is kept (#411):
 // a real cost never rounds to $0.00.
 function formatSpend(n: number): string {
-  if (!Number.isFinite(n) || n === 0) return '$0.00'
-  const text = n.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')
-  const decimals = text.split('.')[1]?.length ?? 0
-  return '$' + (decimals < 2 ? n.toFixed(2) : text)
+  return formatCostUsd(n, '$0.00')
 }
 
 // The demo workspace cap, offered as a one-click preset wherever this
@@ -128,6 +127,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
   const workspaceList = useWorkspaceList()
   const workspaceName = workspaceList.find((ws) => ws.id === wsId)?.name
   const [editing, setEditing] = useState(false)
+  const [budgetFieldErrors, setBudgetFieldErrors] = useState<Record<string, string>>({})
   // Prefilled to the demo default: a workspace with no budget yet
   // starts from $25/month, $5/day instead of blank fields.
   const [form, setForm] = useState<BudgetSettings>({
@@ -158,7 +158,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
     ? agentsData
     : (agentsData?.agents ?? [])
 
-  const { data: budgetData, isLoading, isError: budgetIsError, refetch: refetchBudget } = useQuery({
+  const { data: budgetData, isLoading, isFetching: budgetIsFetching, isError: budgetIsError, refetch: refetchBudget } = useQuery({
     queryKey: keys.budget(wsId, budgetAuthScope),
     queryFn: () => fetchBudget({ workspaceId: wsId }),
     enabled: !!wsId,
@@ -190,7 +190,12 @@ function BudgetContent({ wsId }: { wsId: string }) {
       toast.success('Budget updated', 'Your budget settings have been saved.')
       setEditing(false)
     },
-    onError: (err: unknown) => toast.error('Update failed', apiErrorDetail(err)),
+    onError: (err: unknown) => {
+      // Field-level detail (#439): a negative cap names its field in
+      // the form, not just "Update failed" in a toast.
+      setBudgetFieldErrors(apiFieldErrors(err))
+      toast.error('Update failed', apiErrorDetail(err))
+    },
   })
 
   const budget: BudgetCheck | null = budgetData ?? null
@@ -346,6 +351,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
           {capText}
         </p>
       )}
+      {budgetIsFetching && budget && <UpdatingBadge />}
 
       {/* Whose numbers these are and since when (#431): a healed or
           switched selection must never read as another workspace's
@@ -706,7 +712,17 @@ function BudgetContent({ wsId }: { wsId: string }) {
             <>
               <button onClick={() => setEditing(false)} className="btn-secondary">Cancel</button>
               <button
-                onClick={() => updateBudget(form)}
+                onClick={() => {
+                  const errors: Record<string, string> = {}
+                  if (form.monthly_limit_usd != null && !(form.monthly_limit_usd >= 0)) {
+                    errors.monthly_limit_usd = 'Monthly limit must be 0 or more. Leave it empty for unlimited.'
+                  }
+                  if (form.daily_limit_usd != null && !(form.daily_limit_usd >= 0)) {
+                    errors.daily_limit_usd = 'Daily limit must be 0 or more. Leave it empty for unlimited.'
+                  }
+                  setBudgetFieldErrors(errors)
+                  if (Object.keys(errors).length === 0) updateBudget(form)
+                }}
                 disabled={isPending}
                 className="btn-primary flex items-center justify-center gap-2"
               >
@@ -736,7 +752,11 @@ function BudgetContent({ wsId }: { wsId: string }) {
                   className="input-field"
                   min="0"
                   step="0.01"
+                  aria-invalid={!!budgetFieldErrors.monthly_limit_usd}
                 />
+                {budgetFieldErrors.monthly_limit_usd && (
+                  <p className="text-xs text-red-400 mt-1" role="alert">{budgetFieldErrors.monthly_limit_usd}</p>
+                )}
               </div>
 
               {/* Daily Limit */}
@@ -750,7 +770,11 @@ function BudgetContent({ wsId }: { wsId: string }) {
                   className="input-field"
                   min="0"
                   step="0.01"
+                  aria-invalid={!!budgetFieldErrors.daily_limit_usd}
                 />
+                {budgetFieldErrors.daily_limit_usd && (
+                  <p className="text-xs text-red-400 mt-1" role="alert">{budgetFieldErrors.daily_limit_usd}</p>
+                )}
               </div>
 
               {/* Alert Threshold */}

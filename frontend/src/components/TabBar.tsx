@@ -38,19 +38,30 @@ export default function TabBar<T extends string>({ tabs, active, onChange, class
 
   // Keep the active tab visible when it changes (and on mount, when the
   // bar loads mid-scroll on a phone). Instant under reduced motion.
+  // #436: depend on the tab-id signature, not the tabs array identity
+  // (callers rebuild it every render, which re-ran a smooth
+  // scrollIntoView on every render), and scroll only this strip:
+  // scrollIntoView also scrolls the page, and the gliding strip plus
+  // the springing pill read as highlight/content disagreement.
+  const tabSignature = tabs.map((t) => t.id).join('|')
+  const reducedMotion =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
   useEffect(() => {
+    const list = listRef.current
     const el = buttonRefs.current[tabs.findIndex((t) => t.id === active)]
-    if (!el) return
-    const reduced =
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    el.scrollIntoView({
-      behavior: firstRender.current || reduced ? 'auto' : 'smooth',
-      inline: 'nearest',
-      block: 'nearest',
-    })
+    if (!list || !el) return
+    const target = el.offsetLeft - list.clientWidth / 2 + el.clientWidth / 2
+    if (Math.abs(list.scrollLeft - target) > 1) {
+      list.scrollTo({
+        left: Math.max(0, target),
+        behavior: firstRender.current || reducedMotion ? 'auto' : 'smooth',
+      })
+    }
     firstRender.current = false
-  }, [active, tabs])
+    // tabSignature stands in for tabs identity on purpose (#436).
+  }, [active, tabSignature])
 
   const focusTab = (index: number) => {
     const next = (index + tabs.length) % tabs.length
@@ -108,7 +119,7 @@ export default function TabBar<T extends string>({ tabs, active, onChange, class
               <motion.span
                 layoutId={pillId}
                 className="absolute inset-0 rounded-lg bg-gradient-to-b from-primary-500/90 to-primary-600/80 shadow-sm shadow-primary-500/25"
-                transition={{ type: 'spring', stiffness: 400, damping: 32 }}
+                transition={reducedMotion ? { duration: 0 } : { type: 'spring', stiffness: 700, damping: 45 }}
               />
             )}
             {/* Icon and label are siblings in one inline flex row.

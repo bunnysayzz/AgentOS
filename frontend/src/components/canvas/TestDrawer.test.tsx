@@ -76,8 +76,8 @@ describe('TestDrawer', () => {
     renderDrawer()
     await waitFor(() => expect(screen.getByTestId('test-drawer-preflight')).toBeInTheDocument())
     expect(screen.getByTestId('test-drawer-preflight')).toHaveTextContent('Estimated cost: $0.0016')
-    expect(screen.getByTestId('test-drawer-preflight')).toHaveTextContent('Daily remaining: $4.8000')
-    expect(screen.getByTestId('test-drawer-preflight')).toHaveTextContent('Monthly remaining: $23.5000')
+    expect(screen.getByTestId('test-drawer-preflight')).toHaveTextContent('Daily remaining: $4.80')
+    expect(screen.getByTestId('test-drawer-preflight')).toHaveTextContent('Monthly remaining: $23.50')
   })
 
   it('lists write nodes and keeps Run disabled until the one checkbox is ticked', async () => {

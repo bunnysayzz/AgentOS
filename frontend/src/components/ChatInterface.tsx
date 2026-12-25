@@ -10,6 +10,8 @@ import { toast } from '@/stores/toastStore'
 import Markdown from 'react-markdown'
 import { buildMcpStreamUrl, buildRunCancelPath, buildRunContinuePath, buildRunPath, buildRunStreamUrl, openStream, type RunChatKind } from '@/api/streaming'
 import { keys } from '@/api/keys'
+import { invalidateSpend as invalidateSpendQueries } from '@/api/invalidateSpend'
+import { formatCostUsd } from '../utils/cost'
 
 interface RunUsage {
   prompt_tokens?: number
@@ -36,10 +38,7 @@ interface Message {
 /** Sub-cent cost, same precision rule as Budget: a real cost never
  * rounds to $0.00, and $0.02 does not grow fake trailing zeros. */
 function formatReceiptCost(n: number): string {
-  if (!Number.isFinite(n) || n === 0) return '$0.00'
-  const text = n.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')
-  const decimals = text.split('.')[1]?.length ?? 0
-  return '$' + (decimals < 2 ? n.toFixed(2) : text)
+  return formatCostUsd(n, '$0.00')
 }
 
 function formatReceiptDuration(ms: number): string {
@@ -194,6 +193,9 @@ interface ChatInterfaceProps {
       stale. Absent (AgentDetail), the bubble manages itself. */
   runStatus?: string | null
   showProviderSelector?: boolean
+  /** Agent lifecycle status (#441): a paused/draft agent must not
+   * show a green Ready dot. Absent means no status to report. */
+  agentStatus?: string | null
   height?: string
   title?: string
   placeholder?: string
@@ -295,6 +297,7 @@ export default function ChatInterface({
   onRunEvent,
   onRunDecision,
   runStatus,
+  agentStatus,
   showProviderSelector = true,
   height = '500px',
   title = 'Chat',
@@ -368,13 +371,7 @@ export default function ChatInterface({
   // and the dashboard stats all read that ledger, so all three are
   // stale the moment a run ends. Prefix keys match the auth-scoped
   // budget and dashboard entries.
-  const invalidateSpend = () => {
-    if (workspaceId) {
-      void queryClient.invalidateQueries({ queryKey: keys.budget(workspaceId) })
-      void queryClient.invalidateQueries({ queryKey: keys.budgetBreakdown(workspaceId, 'monthly') })
-    }
-    void queryClient.invalidateQueries({ queryKey: keys.dashboardStats() })
-  }
+  const invalidateSpend = () => invalidateSpendQueries(queryClient, workspaceId)
 
   // The inspector can move the run on (its own Approve/Reject): if
   // the run is no longer paused out there, drop the bubble's buttons.
@@ -851,7 +848,7 @@ export default function ChatInterface({
         const receipt = terminalReceipt
         setMessages((prev) => prev.map((m) => m.id === assistantId ? { ...m, runId: receipt.runId ?? m.runId, usage: receipt.usage ?? m.usage, durationMs: receipt.durationMs ?? m.durationMs } : m))
       }
-      if (isRunChat) invalidateSpend()
+      invalidateSpend()
 
       if (streamError) {
         setMessages((prev) => prev.map((m) => m.id === assistantId ? { ...m, content: m.content || `Error: ${streamError}`, is_error: !m.content } : m))
@@ -868,6 +865,7 @@ export default function ChatInterface({
       setPendingId(null)
     },
     onError: (err: unknown) => {
+      invalidateSpend()
       const pid = pendingRef.current
       pendingRef.current = null
       setPendingId(null)
@@ -956,8 +954,8 @@ export default function ChatInterface({
           <div className="flex items-center gap-2 min-w-0">
             <span className="text-sm font-semibold text-surface-100 truncate">{title}</span>
             <span className="hidden md:flex items-center gap-1.5 text-[10px] font-medium text-surface-500">
-              <span className={cn('w-1.5 h-1.5 rounded-full flex-shrink-0', isResponding ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400')} />
-              {isResponding ? 'Responding…' : 'Ready'}
+              <span className={cn('w-1.5 h-1.5 rounded-full flex-shrink-0', isResponding ? 'bg-amber-400 animate-pulse' : agentStatus === 'paused' ? 'bg-amber-400' : agentStatus && agentStatus !== 'active' ? 'bg-surface-500' : 'bg-emerald-400')} />
+              {isResponding ? 'Responding…' : agentStatus === 'paused' ? 'Paused' : agentStatus && agentStatus !== 'active' ? agentStatus : 'Ready'}
             </span>
           </div>
         </div>

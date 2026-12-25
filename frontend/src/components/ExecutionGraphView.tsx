@@ -2,6 +2,7 @@ import { motion } from 'framer-motion'
 import { ActivityIcon, ClockIcon, DollarSignIcon, GitBranchIcon } from '@/components/Icons'
 import { cn } from '@/utils/cn'
 import type { ExecNode, ExecutionGraph } from '@/types/api'
+import { formatCostUsd } from '../utils/cost'
 
 /**
  * The read-only execution graph - summary cards + node timeline table.
@@ -47,7 +48,7 @@ export default function ExecutionGraphView({ graph }: { graph: ExecutionGraph })
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="card"><GitBranchIcon size={18} className="text-primary-400 mb-2" /><p className="text-2xl font-bold">{nodes.length}</p><p className="text-xs text-surface-500">Nodes</p></div>
         <div className="card"><ActivityIcon size={18} className={cn('mb-2', graph.total_duration_ms > 0 ? 'text-emerald-400' : 'text-surface-500')} /><p className="text-2xl font-bold">{graph.total_duration_ms}ms</p><p className="text-xs text-surface-500">Total Duration</p></div>
-        <div className="card"><DollarSignIcon size={18} className={cn('mb-2', graph.total_cost_usd > 0 ? 'text-emerald-400' : 'text-surface-500')} /><p className="text-2xl font-bold">${graph.total_cost_usd?.toFixed(6) || '0'}</p><p className="text-xs text-surface-500">Total Cost</p></div>
+        <div className="card"><DollarSignIcon size={18} className={cn('mb-2', graph.total_cost_usd > 0 ? 'text-emerald-400' : 'text-surface-500')} /><p className="text-2xl font-bold">{formatCostUsd(graph.total_cost_usd, '$0.00')}</p><p className="text-xs text-surface-500">Total Cost</p></div>
         <div className="card"><ClockIcon size={18} className={cn('mb-2', graph.total_tokens > 0 ? 'text-amber-400' : 'text-surface-500')} /><p className="text-2xl font-bold">{graph.total_tokens?.toLocaleString() || '0'}</p><p className="text-xs text-surface-500">Total Tokens</p></div>
       </div>
 
@@ -86,7 +87,7 @@ export default function ExecutionGraphView({ graph }: { graph: ExecutionGraph })
                   <Td><span className="chip text-[10px]">{n.node_type}</span></Td>
                   <Td><span className={statusBadgeClass(n.status)}>{n.status}</span></Td>
                   <Td className="text-right text-surface-400 tabular-nums">{n.duration_ms != null ? `${n.duration_ms}ms` : '-'}</Td>
-                  <Td className="text-right text-surface-400 tabular-nums">{n.cost_usd != null ? `$${n.cost_usd.toFixed(6)}` : '-'}</Td>
+                  <Td className="text-right text-surface-400 tabular-nums">{n.cost_usd != null ? `${formatCostUsd(n.cost_usd)}` : '-'}</Td>
                   <Td className="text-right text-surface-400 tabular-nums">
                     {(n.prompt_tokens || n.completion_tokens) ? ((n.prompt_tokens || 0) + (n.completion_tokens || 0)).toLocaleString() : '-'}
                   </Td>

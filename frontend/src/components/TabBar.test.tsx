@@ -42,4 +42,23 @@ describe('TabBar', () => {
       expect(kids.indexOf(svg!.parentElement!)).toBeLessThan(kids.indexOf(label))
     }
   })
+  it('marks only the active tab selected and does not scroll the page on rerender', () => {
+    const scrollSpy = vi.fn()
+    Element.prototype.scrollIntoView = scrollSpy
+    const tabs = [
+      { id: 'chat', label: 'Chat' },
+      { id: 'executions', label: 'Executions' },
+    ]
+    const { rerender } = render(
+      <TabBar tabs={tabs} active="chat" onChange={vi.fn()} ariaLabel="Agent sections" />,
+    )
+    expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Executions' })).toHaveAttribute('aria-selected', 'false')
+    // A fresh tabs array identity (parent rerender) must not re-run
+    // page scrolling; that was the highlight/scroll chase in #436.
+    rerender(
+      <TabBar tabs={[...tabs]} active="chat" onChange={vi.fn()} ariaLabel="Agent sections" />,
+    )
+    expect(scrollSpy).not.toHaveBeenCalled()
+  })
 })

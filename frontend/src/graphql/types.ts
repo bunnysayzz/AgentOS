@@ -1457,6 +1457,7 @@ export type Mutation = {
   deleteApiKey: DeleteApiKeyPayload;
   deleteArtifact: DeleteArtifactPayload;
   deleteCurrentUser: DeleteUserPayload;
+  deleteEvaluationSuite: EvaluationSuite;
   deleteMcpMarketplaceEntry: DeleteMcpMarketplaceEntryPayload;
   deleteMcpServer: DeleteMcpServerPayload;
   deleteMemoryEntry: DeleteMemoryEntryPayload;
@@ -1797,6 +1798,12 @@ export type MutationDeleteApiKeyArgs = {
 
 export type MutationDeleteArtifactArgs = {
   id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationDeleteEvaluationSuiteArgs = {
+  suiteId: Scalars['ID']['input'];
   workspaceId: Scalars['ID']['input'];
 };
 

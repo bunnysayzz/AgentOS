@@ -186,7 +186,7 @@ describe('RunInspector header usage', () => {
 
     const header = screen.getByTestId('run-usage')
     expect(header).toHaveTextContent('150 tokens')
-    expect(header).toHaveTextContent('$0.00200')
+    expect(header).toHaveTextContent('$0.002')
   })
 
   it('keeps the live usage when the stored trace has no steps', () => {

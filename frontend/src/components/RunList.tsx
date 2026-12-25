@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import RunReceipts from '@/components/RunReceipts'
+import { formatCostUsd } from '../utils/cost'
 
 export interface TypedHandoff {
   from_agent?: string
@@ -305,7 +306,7 @@ export default function RunList({
                 )}
                 {usage && (
                   <span className="text-xs text-[var(--hatch-widget-muted)]">
-                    {usage.total_tokens} tokens · ${Number(usage.cost_usd || 0).toFixed(5)}
+                    {usage.total_tokens} tokens · {formatCostUsd(Number(usage.cost_usd || 0))}
                   </span>
                 )}
                 {run.created_at && (

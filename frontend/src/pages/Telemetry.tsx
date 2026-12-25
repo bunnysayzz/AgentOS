@@ -15,6 +15,7 @@ import McpCalls from '@/components/mcp/McpCalls'
 import { cn } from '@/utils/cn'
 import { keys } from '@/api/keys'
 import { useIsGuest } from '@/utils/guest'
+import { formatCostUsd } from '../utils/cost'
 
 // ─── Shared table primitives ─────────────────────────────────────────
 function Th({ children, className }: { children?: React.ReactNode; className?: string }) {
@@ -266,7 +267,7 @@ function TelemetryContent({ wsId }: { wsId: string }) {
                       <Td className="hidden md:table-cell"><span className="text-surface-400">{e.event_type}</span></Td>
                       <Td><span className={sevBadge(e.severity)}>{e.severity}</span></Td>
                       <Td className="hidden text-right text-surface-400 tabular-nums md:table-cell">{e.duration_ms != null ? `${e.duration_ms}ms` : '-'}</Td>
-                      <Td className="text-right text-surface-400 tabular-nums">{e.cost_usd != null ? `$${e.cost_usd.toFixed(4)}` : '-'}</Td>
+                      <Td className="text-right text-surface-400 tabular-nums">{e.cost_usd != null ? `${formatCostUsd(e.cost_usd)}` : '-'}</Td>
                       <Td className="hidden text-right text-surface-500 text-xs lg:table-cell">
                         {e.created_at ? (
                           <span title={e.created_at}>{e.created_at.slice(0, 19).replace('T', ' ')}</span>

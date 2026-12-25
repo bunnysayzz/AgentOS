@@ -105,6 +105,7 @@ from app.graphql.mutations import (
     resolve_create_artifact,
     resolve_create_evaluation_run,
     resolve_create_evaluation_suite,
+    resolve_delete_evaluation_suite,
     resolve_create_invite,
     resolve_create_mcp_server,
     resolve_create_orchestrator,
@@ -2737,6 +2738,18 @@ class Mutation:
     ) -> EvaluationSuite:
         """Create an evaluation suite. REST twin: POST .../evaluations/suites."""
         return await resolve_create_evaluation_suite(info, str(workspace_id), input)
+
+    @strawberry.field
+    async def delete_evaluation_suite(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        suite_id: strawberry.ID,
+    ) -> EvaluationSuite:
+        """Delete a suite and its runs. REST twin: DELETE .../suites/{id} (Admin+)."""
+        return await resolve_delete_evaluation_suite(
+            info, str(workspace_id), str(suite_id)
+        )
 
     @strawberry.field
     async def add_evaluation_test_case(

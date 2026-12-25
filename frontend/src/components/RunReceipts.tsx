@@ -1,5 +1,6 @@
 import type { PublicRun } from '@/components/RunList'
 import { CheckCircleIcon, ReceiptIcon, XCircleIcon } from '@/components/Icons'
+import { formatCostUsd } from '../utils/cost'
 
 function durationText(ms: number | null | undefined): string {
   if (ms == null) return 'not recorded'
@@ -54,7 +55,7 @@ export default function RunReceipts({ run }: { run: PublicRun }) {
         <div>
           <dt className="text-surface-500">Cost</dt>
           <dd className="text-surface-200">
-            {valueText(receipts.cost_usd, (n) => `$${Number(n).toFixed(5)}`)}
+            {valueText(receipts.cost_usd, (n) => `${formatCostUsd(Number(n))}`)}
           </dd>
         </div>
       </dl>

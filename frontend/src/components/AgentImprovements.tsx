@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { keys } from '@/api/keys'
 import { toast } from '@/stores/toastStore'
+import { formatCostUsd } from '../utils/cost'
 
 interface Forecast {
   p50_cost_usd: number | null
@@ -25,7 +26,7 @@ export function forecastLabel(f: Forecast | undefined): string {
   if (!f.price_known || f.p50_cost_usd === null) {
     return `Price unknown for this model, based on ${f.sample_count} past runs`
   }
-  return `About $${f.p50_cost_usd.toFixed(4)}, up to $${(f.p90_cost_usd ?? 0).toFixed(4)} based on ${f.sample_count} past runs (${f.confidence} confidence)`
+  return `About ${formatCostUsd(f.p50_cost_usd)}, up to ${formatCostUsd((f.p90_cost_usd ?? 0))} based on ${f.sample_count} past runs (${f.confidence} confidence)`
 }
 
 export function trifectaLabel(verdict: string | undefined): string {
@@ -184,7 +185,7 @@ export default function AgentImprovements({ wsId, agentId }: { wsId: string; age
         <h3 className="font-medium mb-1">Shadow mode</h3>
         <p className="text-sm text-surface-500">
           {shadow.data?.config?.enabled
-            ? `On. Shadow spend today $${Number(shadow.data.spend_today_usd || 0).toFixed(4)}. Write tools dry-run, output is compared only.`
+            ? `On. Shadow spend today ${formatCostUsd(Number(shadow.data.spend_today_usd || 0))}. Write tools dry-run, output is compared only.`
             : 'Off. Set a shadow version through the API to compare a new prompt or model on real inputs without acting on it.'}
         </p>
         {(shadow.data?.comparisons || []).slice(0, 3).map((c: { shadow_run_id: string; live_output?: string; shadow_output?: string }) => (

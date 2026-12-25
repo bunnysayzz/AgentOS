@@ -390,6 +390,12 @@ async def run_orchestrator_endpoint(
         )
     except orchestrator_runner.OrchestratorRunError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    except Exception as exc:  # noqa: BLE001 - cause in the response, not only logs (#434)
+        logger.exception("orchestrator run endpoint failed: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Orchestrator run failed: {exc}"[:500],
+        ) from exc
     await _notify_orchestrator_run_finished(db, orchestrator, result)
     return result
 

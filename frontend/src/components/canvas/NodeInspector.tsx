@@ -15,6 +15,7 @@ import { CRON_PRESETS } from '@/components/cronPresets'
 import { getProviderLabel, type ProviderConfig } from '@/components/providers/types'
 import { cn } from '@/utils/cn'
 import { keys } from '@/api/keys'
+import { formatCostUsd } from '../../utils/cost'
 
 
 function isComplexSchema(prop: Record<string, unknown>): boolean {
@@ -1237,7 +1238,7 @@ export default function NodeInspector({
                     </span>
                     {(runNode.prompt_tokens != null || runNode.completion_tokens != null) &&
                       ` · ${(runNode.prompt_tokens ?? 0) + (runNode.completion_tokens ?? 0)} tokens`}
-                    {runNode.cost_usd != null && ` · $${Number(runNode.cost_usd).toFixed(4)}`}
+                    {runNode.cost_usd != null && ` · ${formatCostUsd(Number(runNode.cost_usd))}`}
                   </p>
                   {runNode.status === 'failed' && runNode.error_message && (
                     <p className="text-xs text-red-400">{runNode.error_message}</p>

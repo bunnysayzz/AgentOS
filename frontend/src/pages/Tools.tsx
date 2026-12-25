@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { GlobeIcon, PlusIcon, SearchIcon, Trash2Icon, WrenchIcon, ChevronRightIcon, ArrowLeftIcon, CpuIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { fetchMcpTools, fetchPublicTools, fetchTools } from '@/services/graphql'
@@ -11,7 +11,7 @@ import PageHeader from '@/components/PageHeader'
 import ItemIcon from '@/components/ItemIcon'
 import EmptyState from '@/components/EmptyState'
 import { SkeletonCard } from '@/components/Skeleton'
-import { ListErrorCard, StaleBadge } from '@/components/StaleBadge'
+import { ListErrorCard, StaleBadge, UpdatingBadge } from '@/components/StaleBadge'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import TabBar, { type TabItem } from '@/components/TabBar'
@@ -171,13 +171,14 @@ function ToolsContent({ wsId }: { wsId: string }) {
   // All three lists load in parallel on open, not gated by the active
   // tab: the tab-gated version made the first switch to Public (and
   // back) sit on a skeleton for a full round trip. Tab switches now
-  // render from cache. keepPreviousData covers the show-disabled
-  // toggle the same way.
-  const { data: workspaceTools, isLoading: wsLoading, isError: wsError, error: wsQueryError, refetch: refetchWorkspace } = useQuery({
+  // render from cache. The show-disabled toggle deliberately does
+  // NOT keep previous data (#438): placeholder rows made the list
+  // and count read as the old filter until a search forced a
+  // rerender, so a disabled tool looked missing with the toggle on.
+  const { data: workspaceTools, isLoading: wsLoading, isFetching: wsFetching, isError: wsError, error: wsQueryError, refetch: refetchWorkspace } = useQuery({
     queryKey: keys.tools(wsId, showDisabled),
     queryFn: () => fetchTools({ workspaceId: wsId, includeInactive: showDisabled ? true : null }),
     enabled: !!wsId,
-    placeholderData: keepPreviousData,
   })
 
   const { data: publicTools, isLoading: pubLoading, isError: pubError, error: pubQueryError, refetch: refetchPublic } = useQuery({
@@ -478,6 +479,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
       </div>
 
       {isError && shownCount > 0 && <StaleBadge onRetry={refetchList} />}
+      {tab === 'workspace' && wsFetching && !wsLoading && <UpdatingBadge />}
       {isLoading ? (
         <div className="grid gap-3">{[1, 2, 3].map((i) => <SkeletonCard key={i} />)}</div>
       ) : isError && shownCount === 0 ? (

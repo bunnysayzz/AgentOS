@@ -7,6 +7,7 @@ import ErrorBoundary from '@/components/ErrorBoundary'
 import { queryClient } from '@/query/client'
 import { attachAuthStateSync } from '@/services/firebase'
 import { isLocalMode } from '@/utils/localMode'
+import { applyThemeClass, useUIStore } from '@/stores/uiStore'
 import './index.css'
 
 // ─── Error tracking (env-gated) ────────────────────────────────────────
@@ -56,6 +57,11 @@ if (analyticsUrl) {
 // entirely in local mode (VITE_LOCAL_MODE=1), where the store already holds
 // the constant local user and there is no Firebase session to sync.
 if (!isLocalMode()) attachAuthStateSync()
+
+// Theme before first paint, on every route (#441): the 404 and
+// public pages sit outside Layout, which used to be the only place
+// applying the persisted light/dark class.
+applyThemeClass(useUIStore.getState().theme)
 
 // The shared client lives in @/query/client: proper stale/gc times,
 // retries, and a persisted cache for lists and counts, so navigation

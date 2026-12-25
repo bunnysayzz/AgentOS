@@ -35,8 +35,9 @@ import MyInvites from '@/components/MyInvites'
 import UpdateBanner from '@/components/UpdateBanner'
 import { cn } from '@/utils/cn'
 import { apiErrorDetail, apiErrorStatus, describeFailure, errorMessage, isQuotaFailure, QUOTA_MESSAGE, type FailureDetail } from '../utils/apiError'
-import { ListErrorCard } from '@/components/StaleBadge'
+import { ListErrorCard, UpdatingBadge } from '@/components/StaleBadge'
 import { keys } from '@/api/keys'
+import { formatCostUsd } from '../utils/cost'
 
 // ─── REST fallback for dashboard stats ───────────────────────────
 // The REST twin GET /api/v1/dashboard/stats returns the same payload
@@ -961,7 +962,7 @@ export default function Dashboard() {
     },
     {
       label: 'Total Spend', icon: DollarSignIcon, color: 'text-rose-400',
-      value: usageCost > 0 ? `$${usageCost.toFixed(6)}` : '$0', sub: `${DASHBOARD_WINDOW_DAYS}-day total · ${usageScope}`, path: isGuest ? '/login?next=/budget&reason=Budget+settings+need+an+account' : '/budget',
+      value: usageCost > 0 ? `${formatCostUsd(usageCost)}` : '$0', sub: `${DASHBOARD_WINDOW_DAYS}-day total · ${usageScope}`, path: isGuest ? '/login?next=/budget&reason=Budget+settings+need+an+account' : '/budget',
     },
   ]
 
@@ -1017,7 +1018,7 @@ export default function Dashboard() {
                 {(run.failed_calls ?? 0)} failed call{(run.failed_calls ?? 0) === 1 ? '' : 's'}
               </span>
             )}
-            <span className="text-xs text-emerald-400 tabular-nums">${(run.cost_usd ?? 0).toFixed(4)}</span>
+            <span className="text-xs text-emerald-400 tabular-nums">{formatCostUsd((run.cost_usd ?? 0))}</span>
             {run.created_at ? <span className="text-xs text-surface-500 ml-auto">{new Date(run.created_at).toLocaleString()}</span> : null}
           </div>
         ))}
@@ -1029,6 +1030,7 @@ export default function Dashboard() {
   return (
     <div className="space-y-8">
       <UpdateBanner />
+      {globalStatsQuery.isFetching && !isLoading && <UpdatingBadge />}
       {/* ── One-time welcome - only right after a fresh login ─────── */}
       {isAuthenticated && showWelcome && (
         <motion.div
@@ -1520,7 +1522,7 @@ export default function Dashboard() {
                   <p className="text-xs text-surface-500 mt-1">Tokens (7d)</p>
                 </div>
                 <div className="rounded-2xl bg-surface-800/40 border border-surface-700/25 p-5">
-                  <p className="text-2xl font-bold text-emerald-400 tabular-nums">{usageCost > 0 ? `$${usageCost.toFixed(4)}` : '$0'}</p>
+                  <p className="text-2xl font-bold text-emerald-400 tabular-nums">{usageCost > 0 ? `${formatCostUsd(usageCost)}` : '$0'}</p>
                   <p className="text-xs text-surface-500 mt-1">Spend (7d)</p>
                 </div>
               </div>

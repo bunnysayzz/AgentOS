@@ -77,3 +77,15 @@ export function ListErrorCard({ title, description, error, isQuota: isQuotaProp,
     </div>
   )
 }
+
+/** Shown while a page refetches over cached data (#435): the totals
+ * on screen are the previous snapshot until this clears, so they
+ * never read as current while a run's spend is still syncing. */
+export function UpdatingBadge() {
+  return (
+    <p role="status" className="flex items-center gap-1.5 text-xs text-surface-500">
+      <RefreshCwIcon size={12} className="animate-spin" />
+      Updating usage...
+    </p>
+  )
+}

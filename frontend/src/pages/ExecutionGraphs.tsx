@@ -11,6 +11,7 @@ import ExecutionGraphView from '@/components/ExecutionGraphView'
 import { cn } from '@/utils/cn'
 import type { ExecutionGraph, ExecutionTrace } from '@/types/api'
 import { keys } from '@/api/keys'
+import { formatCostUsd } from '../utils/cost'
 
 const EXECUTION_STATUS_COLORS: Record<string, string> = {
   completed: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20',
@@ -172,8 +173,8 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
             <span className={cn('chip', trace.totals.totals_agree ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20' : 'text-amber-400 bg-amber-500/10 border-amber-500/20')}>
               {trace.totals.totals_agree ? 'Totals agree' : 'Totals differ, see below'}
             </span>
-            <span className="text-surface-300">{trace.totals.tokens} {trace.totals.tokens === 1 ? 'token' : 'tokens'} · ${trace.totals.cost_usd.toFixed(6)}</span>
-            <span className="text-surface-500">ledger ${trace.totals.ledger_cost_usd.toFixed(6)} · graph ${trace.totals.graph_cost_usd.toFixed(6)} · runs ${trace.totals.run_cost_usd.toFixed(6)}</span>
+            <span className="text-surface-300">{trace.totals.tokens} {trace.totals.tokens === 1 ? 'token' : 'tokens'} · {formatCostUsd(trace.totals.cost_usd)}</span>
+            <span className="text-surface-500">ledger {formatCostUsd(trace.totals.ledger_cost_usd)} · graph {formatCostUsd(trace.totals.graph_cost_usd)} · runs {formatCostUsd(trace.totals.run_cost_usd)}</span>
           </div>
           <div className="mt-3 grid sm:grid-cols-3 gap-2 text-sm">
             <div className="rounded-lg border border-surface-700/30 p-3">
@@ -181,7 +182,7 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
               <p className="text-surface-100">{trace.llm_calls.length} {trace.llm_calls.length === 1 ? 'call' : 'calls'}</p>
               {trace.llm_calls.map((c) => (
                 <p key={c.id} className="text-xs text-surface-400 truncate">
-                  {c.model_name} · {c.total_tokens} tokens · ${c.cost_usd.toFixed(6)}
+                  {c.model_name} · {c.total_tokens} tokens · {formatCostUsd(c.cost_usd)}
                   {c.cost_known === false ? ' · cost unknown' : ''}
                 </p>
               ))}
