@@ -138,3 +138,32 @@ class TestOrchestratorErrorSurfacing:
         ])
         assert "API Runner" in error
         assert "HTTP 401" in error
+
+
+class TestDeadKeyFallback:
+    def test_dead_key_error_detection(self):
+        from app.services.provider_metadata import is_dead_key_error
+
+        assert is_dead_key_error("OpenAI rejected the API key (HTTP 401). Update the key")
+        assert is_dead_key_error("Groq rejected the API key (HTTP 403).")
+        assert not is_dead_key_error("Mistral hit a rate or quota limit (HTTP 429).")
+        assert not is_dead_key_error("")
+
+    def test_dead_key_member_not_retried(self):
+        from app.services.agent_runtime import _is_all_providers_error
+
+        assert _is_all_providers_error(
+            "OpenAI rejected the API key (HTTP 401). Update the key on the Providers page"
+        )
+
+    def test_negative_per_agent_cap_rejected(self):
+        import pytest
+        from pydantic import ValidationError
+
+        from app.api.budgets import BudgetUpdate
+
+        with pytest.raises(ValidationError):
+            BudgetUpdate(per_agent_limits={"agent-1": -5})
+        with pytest.raises(ValidationError):
+            BudgetUpdate(per_user_limits={"user-1": -1})
+        assert BudgetUpdate(per_agent_limits={"agent-1": 5}).per_agent_limits == {"agent-1": 5}

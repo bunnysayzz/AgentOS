@@ -15,6 +15,7 @@ from app.schemas.mcp import ChatCompletionRequest, ChatCompletionResponse, ChatM
 from app.services.provider_metadata import (
     get_fallback_chain,
     get_provider_metadata,
+    is_dead_key_error,
     is_rate_limit_error,
 )
 from app.services.provider_service import (
@@ -2048,7 +2049,7 @@ async def route(
                     )
                     continue  # same provider_idx: retry this provider
             rate_limit_retries = 0
-            if is_fallback or (is_rate_limit_error(error_str) and len(providers_to_try) > 1):
+            if is_fallback or ((is_rate_limit_error(error_str) or is_dead_key_error(error_str)) and len(providers_to_try) > 1):
                 provider_idx += 1
                 continue
             break
@@ -2574,7 +2575,7 @@ async def stream_chat_completion(
                     )
                     continue  # same provider_idx: retry this provider
             rate_limit_retries = 0
-            if is_fallback or (is_rate_limit_error(error_str) and len(providers_to_try) > 1):
+            if is_fallback or ((is_rate_limit_error(error_str) or is_dead_key_error(error_str)) and len(providers_to_try) > 1):
                 provider_idx += 1
                 continue
             break
