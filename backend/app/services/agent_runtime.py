@@ -1101,6 +1101,8 @@ def _is_all_providers_error(content: str) -> bool:
         "is having server issues (HTTP 5" in content
         or "Couldn't reach " in content
         or "No configured providers" in content
+        or "rejected the API key (HTTP 401)" in content
+        or "rejected the API key (HTTP 403)" in content
     )
 
 

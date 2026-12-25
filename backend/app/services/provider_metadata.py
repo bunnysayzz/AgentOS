@@ -438,3 +438,22 @@ def is_rate_limit_error(error_message: str) -> bool:
         "limit reached",
     ]
     return any(signal in error_lower for signal in retryable_signals)
+
+
+def is_dead_key_error(error_message: str) -> bool:
+    """True when a provider rejected the key itself (401/403).
+
+    A dead key never clears on retry and says nothing about the
+    other configured providers, so the gateway must continue the
+    fallback chain instead of failing the call on the primary
+    provider alone (#434: member agent on a rejected key while a
+    working provider was configured).
+    """
+    low = (error_message or "").lower()
+    return (
+        "(http 401)" in low
+        or "(http 403)" in low
+        or "rejected the api key" in low
+        or "invalid api key" in low
+        or "incorrect api key" in low
+    )

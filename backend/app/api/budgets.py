@@ -3,6 +3,8 @@
 import asyncio
 
 from fastapi import APIRouter, Depends, HTTPException
+from typing import Annotated
+
 from pydantic import BaseModel, Field
 
 from app.api.deps import get_current_active_user
@@ -25,8 +27,8 @@ class BudgetUpdate(BaseModel):
     alert_webhook: str | None = Field(None, description="Webhook URL for alerts")
     # Monthly caps that bind one agent or one user only. Other agents
     # and users keep running when one of them hits its cap.
-    per_agent_limits: dict[str, float] | None = Field(None, description="Monthly cap per agent id (USD)")
-    per_user_limits: dict[str, float] | None = Field(None, description="Monthly cap per user id (USD)")
+    per_agent_limits: dict[str, Annotated[float, Field(ge=0)]] | None = Field(None, description="Monthly cap per agent id (USD)")
+    per_user_limits: dict[str, Annotated[float, Field(ge=0)]] | None = Field(None, description="Monthly cap per user id (USD)")
 
 
 @router.get("")

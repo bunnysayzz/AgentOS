@@ -2,6 +2,16 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.55 - 2026-12-25
+
+- Root-cause follow-up to #434: when the primary provider rejects
+  the API key (401/403), the gateway now continues the fallback
+  chain to other configured providers instead of failing the call
+  on the dead key alone, in both the sync and streaming paths. A
+  member that failed on a dead key is no longer retried once for
+  the same 401. Negative per-agent and per-user budget caps are
+  rejected with validation detail like the workspace caps (#439).
+
 ## v0.4.54 - 2026-12-25
 
 - Deep UI fixes (#434 to #441). Orchestrator and team runs surface
