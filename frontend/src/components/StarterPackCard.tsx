@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
+import { keys } from '@/api/keys'
 import { toast } from '@/stores/toastStore'
 import { apiErrorDetail } from '@/types/api'
 
@@ -10,7 +11,7 @@ import { apiErrorDetail } from '@/types/api'
 export default function StarterPackCard({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
   const { data: status } = useQuery({
-    queryKey: ['starter-pack', wsId],
+    queryKey: keys.starterPack(wsId),
     queryFn: () => api.get(`/workspaces/${wsId}/starter-pack`).then((r) => r.data),
     enabled: !!wsId,
     retry: false,

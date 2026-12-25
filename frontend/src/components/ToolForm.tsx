@@ -177,7 +177,7 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
   const [testResult, setTestResult] = useState<string>('')
   const [testing, setTesting] = useState(false)
   const { data: sandboxStatus } = useQuery({
-    queryKey: ['sandbox-status', wsId],
+    queryKey: keys.sandboxStatus(wsId),
     queryFn: () => api.get(`/workspaces/${wsId}/tools/sandbox-status`).then((r) => r.data),
     enabled: kind === 'python',
   })

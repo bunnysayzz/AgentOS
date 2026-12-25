@@ -158,7 +158,7 @@ async def agui_run(
                         include_output=not sent_text):
                     yield _sse(translated)
         except Exception as exc:  # noqa: BLE001 - stream must end clean
-            yield _sse({"type": "RUN_ERROR", "message": str(exc)[:500],
+            yield _sse({"type": "RUN_ERROR", "message": "Run failed. Check the run in AgentOS for detail.",
                         "code": "run_error"})
 
     return StreamingResponse(

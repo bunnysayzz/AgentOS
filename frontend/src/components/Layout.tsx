@@ -108,7 +108,7 @@ export default function Layout() {
   // App-wide deletion banner (batch 12): a scheduled account deletion
   // shows on every page, not only in Settings, with the cancel path.
   const { data: securityStatus } = useQuery({
-    queryKey: ['security-status-banner'],
+    queryKey: keys.securityStatusBanner,
     queryFn: () => api.get('/users/me/security-status').then((r) => r.data),
     enabled: !isGuest,
     retry: false,

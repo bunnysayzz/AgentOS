@@ -173,7 +173,7 @@ async def test_whatsapp_send_text_mocked(monkeypatch):
     out = await action.handler(ctx, {"to": "+91 99999 99999", "text": "hi"})
     assert out["ok"] is True
     assert out["message_id"] == "wamid.123"
-    assert "graph.facebook.com" in seen["url"]
+    assert seen["url"].startswith("https://graph.facebook.com/")
     assert seen["body"]["to"] == "919999999999"
 
 
