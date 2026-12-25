@@ -57,10 +57,19 @@ runs, polling with `a2aTask`, and OTel GenAI trace ingest with
 `ingestExternalTrace` (API-key scoped, spans land as an external run
 in the same trace view, marked external).
 
-Not in this batch, stated plainly: AG-UI event streaming and
-importing an external agent by card URL. A2A is Apache-2.0 and
-AG-UI is MIT; the shapes here are implemented from the public
-specs, no code was copied.
+Importing an external agent by card URL shipped in batch 11:
+paste a card URL (or a bare origin, the
+`/.well-known/agent-card.json` path is added) in the governance
+panel, the card is fetched through the SSRF guard, both the 1.0
+`supportedInterfaces` shape and the legacy top-level `url` shape
+are accepted, and a draft agent is created with the card's skills
+in its config. Importing the same card again returns the existing
+draft. Nothing runs until a person reviews and activates it.
+
+Not shipped, stated plainly: AG-UI event streaming. External
+access stays GraphQL and MCP only. A2A is Apache-2.0 and AG-UI is
+MIT; the shapes here are implemented from the public specs, no
+code was copied.
 
 ## Incident mode (#413)
 

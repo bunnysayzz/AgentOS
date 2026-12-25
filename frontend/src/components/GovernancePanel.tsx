@@ -83,6 +83,8 @@ export default function GovernancePanel({
   const [killKind, setKillKind] = useState('agent')
   const [killTarget, setKillTarget] = useState(agentId ?? '')
   const [card, setCard] = useState<unknown>(null)
+  const [cardUrl, setCardUrl] = useState('')
+  const [imported, setImported] = useState<string | null>(null)
 
   const overview = useQuery({
     queryKey: keys.governance(wsId),
@@ -200,6 +202,28 @@ export default function GovernancePanel({
     mutationFn: () =>
       api.get(`/workspaces/${wsId}/governance/agents/${agentId}/card`).then((r) => r.data),
     onSuccess: (data) => setCard(data),
+    onError: fail,
+  })
+
+  const importCard = useMutation({
+    mutationFn: () =>
+      api
+        .post(`/workspaces/${wsId}/governance/a2a/import`, { url: cardUrl.trim() })
+        .then((r) => r.data as {
+          created: boolean
+          duplicate: boolean
+          card_url: string
+          agent: { id: string; name: string; status: string }
+        }),
+    onSuccess: (data) => {
+      setImported(
+        data.duplicate
+          ? `${data.agent.name} was already imported from this card, nothing new was created.`
+          : `Imported ${data.agent.name} as a draft agent. Review it on the Agents page, pick a provider and model, then activate it.`,
+      )
+      toast.success(data.duplicate ? 'Already imported' : 'Agent imported as draft')
+      refresh()
+    },
     onError: fail,
   })
 
@@ -448,6 +472,44 @@ export default function GovernancePanel({
               </div>
             ))}
           </div>
+        )}
+      </section>
+
+      <section className="glass-panel p-5" aria-label="Import A2A agent">
+        <h3 className="font-medium mb-2 flex items-center gap-2">
+          <GlobeIcon size={16} className="text-primary-400" />
+          Import an A2A agent
+        </h3>
+        <p className="text-sm text-surface-500 mb-3">
+          Paste an agent card URL, or just the site origin and the
+          /.well-known/agent-card.json path is added. The card is fetched
+          through the SSRF guard and imported as a draft agent with its
+          skills. Nothing runs until you review and activate the draft.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <input
+            type="url"
+            placeholder="https://example.com or https://example.com/.well-known/agent-card.json"
+            value={cardUrl}
+            onChange={(e) => { setCardUrl(e.target.value); setImported(null) }}
+            className="input-field flex-1 min-w-[240px]"
+            data-testid="a2a-import-url"
+            aria-label="A2A agent card URL"
+          />
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={!cardUrl.trim() || importCard.isPending}
+            onClick={() => importCard.mutate()}
+            data-testid="a2a-import"
+          >
+            {importCard.isPending ? 'Importing…' : 'Import as draft'}
+          </button>
+        </div>
+        {imported && (
+          <p className="text-sm text-surface-300 mt-3" data-testid="a2a-import-result">
+            {imported}
+          </p>
         )}
       </section>
 

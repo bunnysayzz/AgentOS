@@ -69,7 +69,7 @@ on the exact click, and the same capture pipeline lives in
 | Workflows | DAG workflows on a visual canvas with manual, webhook, form, and schedule triggers |
 | Chat | LLM chat completions through your own providers (OpenAI-compatible) |
 | Memory | Session-based persistent memory with search, consolidation, and importance scoring. Facts are temporal: superseding a fact keeps the old one as history with its validity window, search returns current facts, as_of asks what was true then. Chats write it, agents read it |
-| Knowledge | Documents with parse preview before ingest, chunk-level citations, and cited answers for agents with knowledge on. Keyword retrieval today, stated plainly |
+| Knowledge | Documents with parse preview before ingest, chunk-level citations, and cited answers for agents with knowledge on. Text, Markdown, CSV, JSON and PDF (page-numbered citations, no OCR for scanned PDFs). Keyword retrieval by default, optional embeddings |
 | Drafts | Agent, workflow and prompt edits save as drafts with a diff review; live runs never see a draft until it is published |
 | Tools | Versioned tool definitions with per-agent binding, a function design report on every tool (score, issues, typed parameters, read/write, approval, idempotency, visible retry policy), live design preview in the tool form, standard error shape with code and hint |
 | Prompts | Version-controlled prompt templates with variables and rollback |

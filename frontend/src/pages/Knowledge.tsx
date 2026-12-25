@@ -20,10 +20,13 @@ interface Chunk {
   char_start: number
   char_end: number
   heading?: string | null
+  page_number?: number | null
 }
 
 interface Preview {
   name: string
+  source_format?: string
+  page_count?: number
   char_count: number
   chunk_count: number
   chunks: Chunk[]
@@ -34,6 +37,8 @@ interface Preview {
 interface Doc {
   id: string
   name: string
+  source_format?: string
+  page_count?: number
   char_count: number
   chunk_count: number
   created_at?: string
@@ -59,6 +64,7 @@ interface Citation {
   document_name: string
   chunk_index: number
   heading?: string | null
+  page_number?: number | null
   excerpt: string
   score: number
   match?: 'keyword' | 'semantic' | 'hybrid'
@@ -81,6 +87,7 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
   const [name, setName] = useState('')
   const [content, setContent] = useState('')
+  const [pdfFile, setPdfFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
   const [query, setQuery] = useState('')
   const [citations, setCitations] = useState<Citation[] | null>(null)
@@ -118,19 +125,39 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
   })
 
   const runPreview = useMutation({
-    mutationFn: () =>
-      api
+    mutationFn: () => {
+      if (pdfFile) {
+        const fd = new FormData()
+        fd.append('file', pdfFile)
+        return api
+          .post<Preview>(`/workspaces/${wsId}/knowledge/parse-preview/pdf`, fd, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+          })
+          .then((r) => r.data)
+      }
+      return api
         .post<Preview>(`/workspaces/${wsId}/knowledge/parse-preview`, { name, content })
-        .then((r) => r.data),
+        .then((r) => r.data)
+    },
     onSuccess: (data) => setPreview(data),
     onError: (err: unknown) => toast.error('Parse failed', apiErrorMessage(err)),
   })
 
   const ingest = useMutation({
-    mutationFn: () =>
-      api
+    mutationFn: () => {
+      if (pdfFile) {
+        const fd = new FormData()
+        fd.append('file', pdfFile)
+        return api
+          .post<Doc>(`/workspaces/${wsId}/knowledge/documents/pdf`, fd, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+          })
+          .then((r) => r.data)
+      }
+      return api
         .post<Doc>(`/workspaces/${wsId}/knowledge/documents`, { name, content })
-        .then((r) => r.data),
+        .then((r) => r.data)
+    },
     onSuccess: (doc) => {
       qc.invalidateQueries({ queryKey: keys.knowledgeDocuments(wsId) })
       // Ingest changes chunk and embedded counts, so the semantic
@@ -139,6 +166,7 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
       setPreview(null)
       setName('')
       setContent('')
+      setPdfFile(null)
       const warnings = doc?.warnings || []
       const embedded =
         doc?.embedded_chunk_count != null
@@ -222,6 +250,15 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
     if (!file) return
     setName(file.name)
     setContent(await file.text())
+    setPdfFile(null)
+    setPreview(null)
+  }
+
+  const onPdfFile = (file: File | undefined) => {
+    if (!file) return
+    setName(file.name)
+    setContent('')
+    setPdfFile(file)
     setPreview(null)
   }
 
@@ -246,7 +283,9 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
           <FileTextIcon size={16} /> Add a document
         </h3>
         <p className="text-sm text-surface-400">
-          Paste text or Markdown, or pick a .txt / .md / .csv / .json file.
+          Paste text or Markdown, or pick a .txt / .md / .csv / .json file,
+          or a PDF (text extracted page by page, citations carry the page
+          number; scanned PDFs need OCR first, there is none here).
           Preview shows the exact chunks first. Nothing is stored until you
           add it, and the stored chunks are the ones you previewed.
         </p>
@@ -261,7 +300,7 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
         <textarea
           placeholder="Paste the document text here…"
           value={content}
-          onChange={(e) => { setContent(e.target.value); setPreview(null) }}
+          onChange={(e) => { setContent(e.target.value); setPdfFile(null); setPreview(null) }}
           className="input-field w-full min-h-[140px] font-mono text-sm"
           data-testid="knowledge-content"
         />
@@ -275,10 +314,25 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
               onChange={(e) => void onFile(e.target.files?.[0])}
             />
           </label>
+          <label className="btn-secondary text-sm cursor-pointer">
+            Pick a PDF
+            <input
+              type="file"
+              accept=".pdf,application/pdf"
+              className="hidden"
+              data-testid="knowledge-pdf-file"
+              onChange={(e) => onPdfFile(e.target.files?.[0])}
+            />
+          </label>
+          {pdfFile && (
+            <span className="text-sm text-surface-400" data-testid="knowledge-pdf-name">
+              {pdfFile.name} selected. Preview extracts its text.
+            </span>
+          )}
           <button
             type="button"
             className="btn-secondary"
-            disabled={!name.trim() || !content.trim() || runPreview.isPending}
+            disabled={!name.trim() || (!content.trim() && !pdfFile) || runPreview.isPending}
             onClick={() => runPreview.mutate()}
             data-testid="knowledge-preview"
           >
@@ -300,6 +354,7 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
             <p className="text-sm text-surface-300">
               {preview.chunk_count} chunk{preview.chunk_count === 1 ? '' : 's'} from{' '}
               {preview.char_count} chars
+              {preview.page_count ? ` across ${preview.page_count} page${preview.page_count === 1 ? '' : 's'}` : ''}
               {preview.chunks_truncated ? ' (showing the first 50)' : ''}
             </p>
             {preview.warnings.map((w) => (
@@ -310,6 +365,7 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
                 <div key={chunk.index} className="rounded-xl bg-surface-800/50 p-3">
                   <p className="text-[11px] text-surface-500">
                     Chunk {chunk.index}
+                    {chunk.page_number ? ` · page ${chunk.page_number}` : ''}
                     {chunk.heading ? ` · ${chunk.heading}` : ''} · chars{' '}
                     {chunk.char_start}–{chunk.char_end}
                   </p>
@@ -363,7 +419,8 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
           <div key={cite.n} className="rounded-xl bg-surface-800/50 p-3" data-testid="knowledge-citation">
             <p className="text-xs text-surface-400 break-words">
               [{cite.n}] {cite.document_name}
-              {cite.heading ? ` / ${cite.heading}` : ''} · chunk {cite.chunk_index}
+              {cite.heading ? ` / ${cite.heading}` : ''}
+              {cite.page_number ? ` · page ${cite.page_number}` : ''} · chunk {cite.chunk_index}
               {cite.match && (
                 <span className="chip text-[11px] ml-2" data-testid="knowledge-citation-match">
                   {cite.match}
@@ -525,6 +582,9 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium text-sm min-w-0 break-words">{doc.name}</span>
                   <span className="chip text-[11px]">{doc.chunk_count} chunk{doc.chunk_count === 1 ? '' : 's'}</span>
+                  {doc.source_format === 'pdf' && (
+                    <span className="chip text-[11px]">PDF{doc.page_count ? ` · ${doc.page_count} pages` : ''}</span>
+                  )}
                   {doc.embedding_model && (
                     <span className="chip text-[11px]">
                       {doc.embedded_chunk_count ?? 0}/{doc.chunk_count} embedded
@@ -563,6 +623,7 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
                       <div key={chunk.index} className="rounded-lg bg-surface-900/60 p-3">
                         <p className="text-[11px] text-surface-500">
                           Chunk {chunk.index}
+                          {chunk.page_number ? ` · page ${chunk.page_number}` : ''}
                           {chunk.heading ? ` · ${chunk.heading}` : ''}
                         </p>
                         <p className="text-sm text-surface-300 whitespace-pre-wrap break-words mt-1">{chunk.text}</p>

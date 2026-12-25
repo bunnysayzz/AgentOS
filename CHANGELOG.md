@@ -2,6 +2,19 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.56 - 2026-12-25
+
+- Batch 11: knowledge PDF ingest, A2A card import, backup artifact
+  bytes. Knowledge documents can be uploaded as PDF, text is
+  extracted per page and citations carry the page number. An A2A
+  agent can be imported by pasting its agent card URL (or site
+  origin) in Governance; the card is fetched through the SSRF guard
+  and imported as a draft agent, duplicates are detected, and the
+  rest of #412 is now shipped except AG-UI, which stays deliberately
+  unimplemented because external access is GraphQL and MCP only.
+  Workspace backups now include artifact bytes and restore brings
+  the artifacts back with the rest of the workspace.
+
 ## v0.4.55 - 2026-12-25
 
 - Root-cause follow-up to #434: when the primary provider rejects

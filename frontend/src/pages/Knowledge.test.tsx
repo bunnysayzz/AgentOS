@@ -263,4 +263,47 @@ describe('Knowledge', () => {
     )
     await waitFor(() => expect(statusCalls()).toBeGreaterThan(before))
   })
+
+  it('pdf pick previews page-numbered chunks and ingests the file', async () => {
+    const user = userEvent.setup()
+    ;(api.post as any).mockImplementation((url: string) => {
+      if (url.endsWith('/parse-preview/pdf')) {
+        return Promise.resolve({
+          data: {
+            name: 'policy.pdf', source_format: 'pdf', page_count: 2,
+            char_count: 80, chunk_count: 1, chunks_truncated: false,
+            warnings: [],
+            chunks: [{
+              index: 0, text: 'Refunds within fourteen days.',
+              char_start: 0, char_end: 30, page_number: 2,
+            }],
+          },
+        })
+      }
+      return Promise.resolve({
+        data: { id: 'd2', name: 'policy.pdf', chunk_count: 1, warnings: [] },
+      })
+    })
+    renderKnowledge()
+    const file = new File(['%PDF-fake'], 'policy.pdf', {
+      type: 'application/pdf',
+    })
+    await user.upload(screen.getByTestId('knowledge-pdf-file'), file)
+    expect(await screen.findByTestId('knowledge-pdf-name')).toHaveTextContent(
+      /policy\.pdf selected/,
+    )
+    await user.click(screen.getByTestId('knowledge-preview'))
+    expect(await screen.findByText(/1 chunk from 80 chars across 2 pages/)).toBeInTheDocument()
+    expect(screen.getByText(/Chunk 0 · page 2/)).toBeInTheDocument()
+    await user.click(screen.getByTestId('knowledge-ingest'))
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith(
+        '/workspaces/ws1/knowledge/documents/pdf',
+        expect.any(FormData),
+        expect.objectContaining({
+          headers: { 'Content-Type': 'multipart/form-data' },
+        }),
+      ),
+    )
+  })
 })

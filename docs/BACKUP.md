@@ -73,9 +73,13 @@ typed confirm `RESTORE`.
 - `replace` deletes current rows in the backed-up collections
   first, then writes the backup. This is the disaster path: the
   instance becomes the backup.
-- Artifact bytes in object storage are not in this file. Back up
-  the bucket or the local artifact directory with your normal
-  file backup, next to this file.
+- Artifact bytes are in this file, base64 with a per-file SHA-256
+  and a manifest summary (256 MB total cap; anything past it is
+  named as omitted in the manifest). Rows whose bytes could not
+  be read are named in `artifact_files_missing`, never silently
+  dropped. Backups made before this still verify and restore, but
+  their artifact files do not come back, and the verify report
+  says so.
 
 Practise a restore into a scratch install once, before you need
 it. A backup you have never restored is a hope, not a backup.

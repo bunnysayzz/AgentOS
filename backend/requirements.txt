@@ -57,6 +57,9 @@ orjson>=3.10.0
 pyotp>=2.9.0
 segno>=1.5.0
 
+### Knowledge PDF ingest (pure Python, BSD-3-Clause; no OCR)
+pypdf>=7.0.0,<8.0.0
+
 ### IaC YAML export/import (imported by app/api/iac.py and demo seeder)
 PyYAML>=6.0.5
 
