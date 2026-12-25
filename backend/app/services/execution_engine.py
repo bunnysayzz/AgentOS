@@ -439,6 +439,8 @@ def _retry_config(tool: dict) -> tuple[int, float, float]:
 
 
 def _is_write_tool(tool: dict) -> bool:
+    if str(tool.get("tool_type") or "") == "python":
+        return True
     params = tool.get("parameters") or {}
     if params.get("connector_write"):
         return True
@@ -643,6 +645,26 @@ async def _run_tool_once(
         # Seeded builtin tools run locally in-process. They used to fall
         # through to the HTTP path and fail with "no resolvable source
         # URL" because source is the literal string "builtin".
+        if str(tool.get("tool_type") or "") == "python":
+            from app.services import sandbox_service
+
+            try:
+                output = await sandbox_service.execute_python_tool(tool, params)
+            except sandbox_service.SandboxError as exc:
+                output = {"ok": False, "error": exc.message,
+                          "error_code": "sandbox_unavailable"
+                          if exc.status_code == 503 else "sandbox_refused",
+                          "provider": None,
+                          "code_hash": sandbox_service.code_hash(
+                              str((tool.get("parameters") or {}).get("code") or ""))}
+            if output.get("ok"):
+                tool_exec = await tool_service.complete_tool_execution(db, tool_exec, output_data=output)
+            else:
+                tool_exec = await tool_service.fail_tool_execution(
+                    db, tool_exec, output.get("error") or "Python tool failed"
+                )
+            return output
+
         if builtin_tools.is_builtin_tool(tool):
             output = await builtin_tools.execute_builtin(
                 tool, params, db=db, workspace_id=workspace_id,

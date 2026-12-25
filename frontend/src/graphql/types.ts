@@ -4106,6 +4106,7 @@ export type ToolType =
   | 'CUSTOM'
   | 'HTTP'
   | 'MCP'
+  | 'PYTHON'
   | 'WEBHOOK';
 
 export type ToolUpdateInput = {

@@ -192,6 +192,9 @@ async def scheduler_tick(db: AnyDB, now: datetime | None = None) -> int:
         from app.services import backup_service
 
         backup_service.maybe_run_scheduled_backup(db)
+        from app.services import offsite_backup_service
+
+        offsite_backup_service.maybe_run_offsite_backup(db)
     except Exception:
         pass
     now = now or datetime.now(timezone.utc)

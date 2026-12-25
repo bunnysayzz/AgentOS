@@ -215,6 +215,15 @@ def verify_api_key(
             continue
         if row.get("deleted_at"):
             continue
+        # Rotation grace (batch 12): an old key rotated away from
+        # works until grace_expires_at, then fails even if active.
+        grace = row.get("grace_expires_at")
+        if grace:
+            try:
+                if datetime.fromisoformat(str(grace).replace("Z", "+00:00")) < now:
+                    continue
+            except Exception:
+                continue
         expires = row.get("expires_at")
         if expires:
             try:

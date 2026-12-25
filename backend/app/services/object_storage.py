@@ -357,6 +357,26 @@ class S3ObjectStorage:
         except Exception:
             return False
 
+    def list_keys(self, prefix: str = "") -> list[str]:
+        """All object keys under prefix (offsite backup retention)."""
+        full_prefix = self._object_key(prefix) if prefix else self.prefix
+        keys: list[str] = []
+        token = None
+        while True:
+            kwargs: dict[str, Any] = {"Bucket": self.bucket, "Prefix": full_prefix}
+            if token:
+                kwargs["ContinuationToken"] = token
+            resp = self._client.list_objects_v2(**kwargs)
+            for item in resp.get("Contents") or []:
+                key = item.get("Key") or ""
+                if self.prefix and key.startswith(self.prefix + "/"):
+                    key = key[len(self.prefix) + 1:]
+                keys.append(key)
+            if not resp.get("IsTruncated"):
+                break
+            token = resp.get("NextContinuationToken")
+        return sorted(keys)
+
     def download_url(self, key: str, expires_in: int = 300) -> str | None:
         return self._client.generate_presigned_url(
             "get_object",

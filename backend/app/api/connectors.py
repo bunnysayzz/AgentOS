@@ -12,7 +12,7 @@ guests never reach those routes.
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from fastapi.responses import RedirectResponse
+from fastapi.responses import PlainTextResponse, RedirectResponse
 
 from app.api.deps import get_current_active_user, require_superuser
 from app.core.config import settings
@@ -391,3 +391,57 @@ async def oauth_callback(
         f"{base}/connectors?connected={quote(exchanged['connector_id'])}",
         status_code=302,
     )
+
+
+# ─── WhatsApp webhook (Meta calls this, no session) ────────────────
+# Signature verification is the auth. The handler acks fast after
+# dedupe + queue; it never runs agent work inline.
+
+@oauth_router.get("/whatsapp/webhook/{connection_id}")
+async def whatsapp_webhook_verify(
+    connection_id: str,
+    request: Request,
+    db: AnyDB = Depends(get_db),
+):
+    from app.services import whatsapp_service
+
+    params = request.query_params
+    try:
+        challenge = whatsapp_service.verify_challenge(
+            db, connection_id,
+            params.get("hub.mode") or "",
+            params.get("hub.verify_token") or "",
+            params.get("hub.challenge") or "",
+        )
+    except whatsapp_service.WhatsAppError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+    return PlainTextResponse(challenge)
+
+
+@oauth_router.post("/whatsapp/webhook/{connection_id}")
+async def whatsapp_webhook_receive(
+    connection_id: str,
+    request: Request,
+    db: AnyDB = Depends(get_db),
+):
+    from app.services import whatsapp_service
+
+    raw = await request.body()
+    try:
+        return whatsapp_service.receive_webhook(
+            db, connection_id, raw,
+            request.headers.get("x-hub-signature-256"),
+        )
+    except whatsapp_service.WhatsAppError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+
+@router.get("/whatsapp/events")
+async def whatsapp_events(
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
+):
+    """Queued WhatsApp webhook events for this workspace (Member+)."""
+    from app.services import whatsapp_service
+
+    return {"events": whatsapp_service.list_events(db, str(workspace.id))}

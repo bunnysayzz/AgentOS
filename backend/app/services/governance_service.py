@@ -1026,7 +1026,7 @@ def agent_card(agent: dict, workspace_id: str, base_url: str = "") -> dict:
         "url": f"{base_url}/graphql" if base_url else "/graphql",
         "version": settings.VERSION,
         "protocolVersion": "0.3.0",
-        "capabilities": {"streaming": False, "pushNotifications": False,
+        "capabilities": {"streaming": True, "pushNotifications": False,
                          "stateTransitionHistory": True},
         "defaultInputModes": ["text/plain"],
         "defaultOutputModes": ["text/plain"],
@@ -1038,10 +1038,12 @@ def agent_card(agent: dict, workspace_id: str, base_url: str = "") -> dict:
                     "workspace_id": str(workspace_id),
                     "delegate_mutation": "delegateA2aTask",
                     "poll_query": "a2aTask",
+                    "agui_endpoint": f"{base_url}/ag-ui/{workspace_id}/{agent['id']}" if base_url else f"/ag-ui/{workspace_id}/{agent['id']}",
                     "note": "Delegated tasks run through the same budget "
-                            "and approval gate as UI runs. AG-UI stream "
-                            "is not offered; external access is "
-                            "GraphQL and MCP only."},
+                            "and approval gate as UI runs. External data "
+                            "access is GraphQL and MCP; AG-UI streaming "
+                            "is the one SSE exception, API-key gated, "
+                            "same budget and approval gate."},
     }
 
 

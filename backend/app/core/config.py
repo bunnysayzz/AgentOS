@@ -18,7 +18,7 @@ class Settings(BaseSettings):
 
     # Project
     PROJECT_NAME: str = "AgentOS"
-    VERSION: str = "0.4.56"
+    VERSION: str = "0.4.57"
     API_V1_PREFIX: str = "/api/v1"
     DEBUG: bool = False
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:3000"]
@@ -369,6 +369,51 @@ class Settings(BaseSettings):
     AGENTOS_BACKUP_INTERVAL_HOURS: float = 0
     AGENTOS_BACKUP_DIR: str = ""
     AGENTOS_BACKUP_KEEP: int = 7
+    # Offsite backup (batch 12): scheduled backups also go to an
+    # S3-compatible bucket when enabled. Dedicated bucket/prefix and
+    # keys are preferred (separate account, object lock on the
+    # bucket side); empty fields fall back to the object-storage S3
+    # settings. Secrets are env-only, never returned by any API.
+    AGENTOS_OFFSITE_BACKUP_ENABLED: bool = False
+    AGENTOS_OFFSITE_BACKUP_BUCKET: str = ""
+    AGENTOS_OFFSITE_BACKUP_PREFIX: str = "agentos-backups/"
+    AGENTOS_OFFSITE_BACKUP_ENDPOINT_URL: str = ""
+    AGENTOS_OFFSITE_BACKUP_REGION: str = ""
+    AGENTOS_OFFSITE_BACKUP_ACCESS_KEY_ID: str = ""
+    AGENTOS_OFFSITE_BACKUP_SECRET_ACCESS_KEY: str = ""
+    AGENTOS_OFFSITE_BACKUP_KEEP: int = 14
+
+    # Python code tools sandbox (batch 12). Provider: auto (default),
+    # microsandbox, e2b, docker_gvisor, pyodide, none. Auto picks the
+    # first real sandbox that is actually available on this host and
+    # refuses to run when none is: user code never runs unsandboxed
+    # on the host by default. pyodide is the labelled capability-
+    # limited pure-Python tier and only runs when explicitly chosen.
+    AGENTOS_SANDBOX_PROVIDER: str = "auto"
+    AGENTOS_SANDBOX_IMAGE: str = "python:3.12-slim"
+    AGENTOS_SANDBOX_TIMEOUT_SECONDS: int = 30
+    AGENTOS_SANDBOX_MEMORY_MB: int = 512
+    AGENTOS_SANDBOX_CPUS: float = 1.0
+    E2B_API_KEY: str = ""
+    AGENTOS_E2B_TEMPLATE: str = ""
+
+    # WhatsApp Meta Cloud API webhook (batch 12). The app secret
+    # verifies X-Hub-Signature-256; the verify token answers Meta's
+    # subscription challenge. Per-connection values stored encrypted
+    # on the connection win over these host defaults. Env-only here,
+    # never returned by any API.
+    WHATSAPP_APP_SECRET: str = ""
+    WHATSAPP_WEBHOOK_VERIFY_TOKEN: str = ""
+    WHATSAPP_GRAPH_API_VERSION: str = "v21.0"
+
+    # Key rotation overlap (batch 12): previous keys stay valid for
+    # decrypt/verify only while a rotation is in flight. New data is
+    # always written with the current key. Remove the previous key
+    # after re-encryption / token expiry to finish the rotation.
+    ENCRYPTION_KEY_PREVIOUS: str = ""
+    SECRET_KEY_PREVIOUS: str = ""
+    SECRET_KEY_KID: str = "current"
+    SECRET_KEY_PREVIOUS_KID: str = "previous"
 
     # OpenTelemetry trace export (T21, G20): off by default. The toggle
     # is a deployment setting (otel_enabled, env OTEL_ENABLED, see

@@ -1,5 +1,5 @@
 import { Suspense, useEffect } from 'react'
-import { Outlet, useLocation } from 'react-router-dom'
+import { Link, Outlet, useLocation } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import Sidebar from './Sidebar'
 import ToastContainer from './Toast'
@@ -18,6 +18,7 @@ import { pickDefaultWorkspace } from '@/utils/defaultWorkspace'
 import { cn } from '@/utils/cn'
 import { MenuIcon, SunIcon, MoonIcon } from '@/components/Icons'
 import { keys } from '@/api/keys'
+import api from '@/services/api'
 
 export default function Layout() {
   const collapsed = useUIStore((s) => s.sidebarCollapsed)
@@ -104,6 +105,20 @@ export default function Layout() {
   })
   const brand = instanceName(setupStatus)
 
+  // App-wide deletion banner (batch 12): a scheduled account deletion
+  // shows on every page, not only in Settings, with the cancel path.
+  const { data: securityStatus } = useQuery({
+    queryKey: ['security-status-banner'],
+    queryFn: () => api.get('/users/me/security-status').then((r) => r.data),
+    enabled: !isGuest,
+    retry: false,
+    staleTime: 60_000,
+  })
+  const deletion = securityStatus?.deletion as
+    | { execute_after: string }
+    | null
+    | undefined
+
   // Per-route document titles so tabs and history stay meaningful.
   // The map lives in Skeleton.tsx and is shared with the loading
   // skeleton label: one system, pages set no title of their own.
@@ -171,6 +186,16 @@ export default function Layout() {
           {/* No fade-in from opacity 0: a navigation that starts
               invisible reads as stuck and delays the click feedback.
               Content (or its skeleton) paints in the first frame. */}
+          {deletion && (
+            <div className="mb-4 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-surface-200" role="alert">
+              Account deletion is scheduled for{' '}
+              {new Date(deletion.execute_after).toLocaleDateString()}.{' '}
+              <Link to="/settings?tab=security" className="text-primary-300 underline">
+                Cancel deletion in Settings
+              </Link>{' '}
+              to keep your account.
+            </div>
+          )}
           <Suspense key={location.pathname} fallback={<RouteSkeleton pathname={location.pathname} />}>
             <Outlet />
           </Suspense>

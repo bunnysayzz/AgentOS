@@ -71,6 +71,9 @@ on the exact click, and the same capture pipeline lives in
 | Memory | Session-based persistent memory with search, consolidation, and importance scoring. Facts are temporal: superseding a fact keeps the old one as history with its validity window, search returns current facts, as_of asks what was true then. Chats write it, agents read it |
 | Knowledge | Documents with parse preview before ingest, chunk-level citations, and cited answers for agents with knowledge on. Text, Markdown, CSV, JSON and PDF (page-numbered citations, no OCR for scanned PDFs). Keyword retrieval by default, optional embeddings |
 | Drafts | Agent, workflow and prompt edits save as drafts with a diff review; live runs never see a draft until it is published |
+| Python code tools | Write Python tools in the Tools UI (code editor, typed params, test run). Code runs only in a sandbox: Microsandbox on a KVM host, E2B, or Docker+gVisor, network off by default with an allowlist option. The capability-limited pyodide tier is explicit opt-in. No provider configured means the tool saves but refuses to run, never unsandboxed on the host. Code tools park for approval in agent runs |
+| Connectors | One-click connectors (Google, GitHub, Slack) plus HTTP, Telegram, Discord, Notion, Postgres and WhatsApp (Meta Cloud API, send text/template behind approval, signed webhook queue) |
+| Starter pack | One click on the Dashboard installs real weather, currency and QR tools, three agents, prompt templates and a Morning Brief workflow into your workspace. Idempotent |
 | Tools | Versioned tool definitions with per-agent binding, a function design report on every tool (score, issues, typed parameters, read/write, approval, idempotency, visible retry policy), live design preview in the tool form, standard error shape with code and hint |
 | Prompts | Version-controlled prompt templates with variables and rollback |
 | Secrets | Encrypted credential storage, workspace and environment scoped |
@@ -285,6 +288,14 @@ API key from Settings > API Keys):
 }
 ```
 
+**AG-UI** (`POST /ag-ui/{workspace_id}/{agent_id}`, SSE): the one
+streaming exception to GraphQL/MCP external access, because AG-UI is
+an SSE protocol and cannot ride GraphQL polling without breaking it.
+API-key gated (write scope, workspace member), same budget and
+approval gate as UI runs. A parked approval ends the stream with an
+`agentos.approval_required` custom event; AG-UI clients never approve
+writes.
+
 The URL is your own deployment's origin plus `/mcp` (the guide on the
 API Keys page fills it in from the app you are looking at). Tools:
 `list_workspaces`, `list_agents`, `run_agent`, `list_tools`,
@@ -322,6 +333,11 @@ API Keys page fills it in from the app you are looking at). Tools:
 | `FIREBASE_SERVICE_ACCOUNT_JSON` | | Full service-account JSON; preferred over the individual fields above |
 | `FIREBASE_REFRESH_TOKEN` / `FIREBASE_CLIENT_ID` | | Firebase CLI OAuth fallback (local dev) |
 | `FIRST_SUPERUSER_EMAIL` | | Email promoted to admin on first sign-in |
+| `AGENTOS_SANDBOX_PROVIDER` | | Python tool sandbox: `auto` (default), `microsandbox` (KVM), `e2b`, `docker_gvisor`, `pyodide` (capability-limited), or `none` |
+| `E2B_API_KEY` | | E2B sandbox key, when the E2B provider is used |
+| `AGENTOS_OFFSITE_BACKUP_ENABLED` / `AGENTOS_OFFSITE_BACKUP_BUCKET` | | Encrypted offsite backups to S3-compatible storage. See [docs/BACKUP.md](docs/BACKUP.md) |
+| `ENCRYPTION_KEY_PREVIOUS` / `SECRET_KEY_PREVIOUS` | | Previous keys during rotation overlap. See [docs/BACKUP.md](docs/BACKUP.md) |
+| `WHATSAPP_APP_SECRET` / `WHATSAPP_WEBHOOK_VERIFY_TOKEN` | | Host fallback for WhatsApp webhook verification; per-connection values in the connector win |
 
 ### Frontend (`frontend/.env`)
 

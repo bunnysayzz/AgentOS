@@ -259,6 +259,10 @@ def is_destructive_tool(tool: dict) -> bool:
     """
     if tool.get("destructive") is True:
         return True
+    # Python code tools run arbitrary user code in a sandbox: write
+    # and egress class by definition, whatever the code claims.
+    if str(tool.get("tool_type") or "") == "python":
+        return True
     slug = str(tool.get("slug") or "")
     if slug in _WRITE_BUILTIN_SLUGS or any(
         slug.startswith(s + "-") for s in _WRITE_BUILTIN_SLUGS
@@ -306,6 +310,8 @@ def is_egress_tool(tool: dict) -> bool:
     (calculator, datetime, formatters) do not.
     """
     if is_destructive_tool(tool):
+        return True
+    if str(tool.get("tool_type") or "") == "python":
         return True
     slug = str(tool.get("slug") or "")
     if slug in _EGRESS_BUILTIN_SLUGS or any(
@@ -380,6 +386,8 @@ def requires_approval(tool: dict, agent: dict | None) -> tuple[bool, str]:
         annotations = tool.get("annotations") or {}
         if isinstance(annotations, dict) and annotations.get("destructiveHint") is True:
             return True, f"tool '{label}' is marked destructive"
+        if str(tool.get("tool_type") or "") == "python":
+            return True, f"tool '{label}' runs Python code in a sandbox"
         method = str((tool.get("parameters") or {}).get("method") or "GET").upper()
         if method in _WRITE_METHODS:
             return True, f"tool '{label}' uses {method}, a write method"

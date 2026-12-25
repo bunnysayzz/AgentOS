@@ -547,7 +547,7 @@ export default function Sidebar() {
                       Agent<span className="text-primary-400">OS</span>
                     </span>
                     <span className="microlabel block mt-0.5">
-                      {tagline || 'control plane'}
+                      {tagline || 'studio'}
                     </span>
                   </>
                 ) : (
@@ -556,7 +556,7 @@ export default function Sidebar() {
                       {brand}
                     </span>
                     <span className="microlabel block mt-0.5 truncate">
-                      {tagline || 'control plane'}
+                      {tagline || 'studio'}
                     </span>
                   </>
                 )}

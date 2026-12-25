@@ -56,6 +56,7 @@ GALLERY_SNAPSHOTS = "gallery_snapshots"
 CORRECTION_LESSONS = "correction_lessons"
 AGENT_SKILLS = "agent_skills"
 ORDERS = "orders"
+WHATSAPP_EVENTS = "whatsapp_events"
 
 # ─── Runs, costs, telemetry ────────────────────────────────────────
 RUNS = "agent_runs"
@@ -142,6 +143,7 @@ ALL_COLLECTIONS = frozenset(
         CORRECTION_LESSONS,
         AGENT_SKILLS,
         ORDERS,
+        WHATSAPP_EVENTS,
         RUNS,
         RUN_STEPS,
         LLM_CALLS,

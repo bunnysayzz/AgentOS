@@ -65,6 +65,13 @@ const HTTP = (
   </g>
 )
 
+const WHATSAPP = (
+  <>
+    <circle cx="12" cy="12" r="10" fill="#25D366" />
+    <path fill="#fff" d="M12 5.2a6.7 6.7 0 0 0-5.7 10.2L5.4 19l3.7-1A6.7 6.7 0 1 0 12 5.2zm3.4 9.3c-.1.4-.8.8-1.1.8-.3.1-.7.1-2.2-.5-1.9-.7-3-2.6-3.1-2.8-.1-.1-.7-1-.7-1.9s.4-1.3.6-1.5c.2-.2.4-.2.5-.2h.4c.1 0 .3 0 .4.3l.6 1.4c.1.1.1.3 0 .4l-.3.4-.3.4c-.1.1-.2.3-.1.5.5.9 1.1 1.5 2 1.9.2.1.4.1.5-.1l.7-.8c.1-.2.3-.2.5-.1l1.4.7c.2.1.4.2.4.3 0 .1 0 .4-.2.6z" />
+  </>
+)
+
 const MARKS: Record<string, React.ReactNode> = {
   google: GOOGLE,
   github: GITHUB,
@@ -74,6 +81,7 @@ const MARKS: Record<string, React.ReactNode> = {
   notion: NOTION,
   postgres: POSTGRES,
   http: HTTP,
+  whatsapp: WHATSAPP,
 }
 
 export default function ConnectorLogo({

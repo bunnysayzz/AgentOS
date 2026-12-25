@@ -314,6 +314,42 @@ async def get_workspace_stats(
     return WorkspaceStatsResponse(**counts)
 
 
+@router.get("/{workspace_id}/starter-pack")
+async def starter_pack_status(
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
+):
+    """Starter pack state for this workspace (Member+)."""
+    from app.services import starter_pack_service
+
+    return starter_pack_service.starter_status(db, str(workspace.id))
+
+
+@router.post("/{workspace_id}/starter-pack")
+async def install_starter_pack(
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
+):
+    """One-click starter pack (Admin+): real tools, agents, prompts
+    and a workflow in this workspace. Idempotent, never the demo."""
+    from app.services import audit_service, starter_pack_service
+
+    try:
+        result = await starter_pack_service.install_starter_pack(
+            db, dict(workspace), user_id=str(current_user.id)
+        )
+    except starter_pack_service.StarterPackError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+    audit_service.record_security_event(
+        db, "starter_pack.installed",
+        user_id=str(current_user.id), workspace_id=str(workspace.id),
+        resource_type="workspace", resource_id=str(workspace.id),
+        details={"created": result["created"]},
+    )
+    return result
+
+
 @router.patch("/{workspace_id}", response_model=WorkspaceResponse)
 @router.patch("/{workspace_id}/", response_model=WorkspaceResponse)
 async def update_workspace(

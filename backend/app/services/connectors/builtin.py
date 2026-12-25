@@ -773,6 +773,139 @@ NOTION_CONNECTOR = Connector(
     test_handler=_notion_test,
 )
 
+# ─── WhatsApp (Meta Cloud API) ─────────────────────────────────────
+# Official route only: no linked-device/session scraping. Sends are
+# write actions, so the approval gate parks them in agent runs and
+# the direct execute path refuses them. Outside the 24h customer
+# window Meta requires an approved template; send_text failing there
+# is Meta saying so, surfaced as-is, never faked.
+
+def _whatsapp_base(ctx: ConnectorContext) -> str:
+    from app.core.config import settings
+
+    version = ctx.cred("graph_api_version") or settings.WHATSAPP_GRAPH_API_VERSION or "v21.0"
+    phone_number_id = ctx.require("phone_number_id")
+    if not phone_number_id.isdigit():
+        raise ConnectorError("phone_number_id must be the numeric Meta phone number ID.", status_code=400)
+    return f"https://graph.facebook.com/{version}/{phone_number_id}"
+
+
+def _whatsapp_headers(ctx: ConnectorContext) -> dict:
+    return {"Authorization": f"Bearer {ctx.require('access_token')}"}
+
+
+async def _whatsapp_test(ctx: ConnectorContext) -> str:
+    data = await http_json(
+        ctx, "GET", _whatsapp_base(ctx), service="WhatsApp",
+        headers=_whatsapp_headers(ctx),
+        params={"fields": "display_phone_number,verified_name,quality_rating"},
+    )
+    number = data.get("display_phone_number") if isinstance(data, dict) else None
+    name = data.get("verified_name") if isinstance(data, dict) else None
+    if number:
+        return f"Connected as {name or 'WhatsApp'} ({number})"
+    return "Meta accepted the access token for this phone number ID."
+
+
+def _whatsapp_recipient(params: dict) -> str:
+    to = str(params.get("to") or "").strip().lstrip("+").replace(" ", "").replace("-", "")
+    if not to.isdigit() or not (7 <= len(to) <= 15):
+        raise ConnectorError(
+            "Recipient 'to' must be a phone number in international format, digits only (for example 919876543210).",
+            status_code=400,
+        )
+    return to
+
+
+async def _whatsapp_send_text(ctx: ConnectorContext, params: dict) -> dict:
+    data = await http_json(
+        ctx, "POST", f"{_whatsapp_base(ctx)}/messages", service="WhatsApp",
+        headers=_whatsapp_headers(ctx),
+        json_body={
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": _whatsapp_recipient(params),
+            "type": "text",
+            "text": {"preview_url": bool(params.get("preview_url")), "body": params["text"][:4096]},
+        },
+    )
+    messages = data.get("messages") if isinstance(data, dict) else None
+    first = messages[0] if messages else {}
+    return {"ok": True, "message_id": first.get("id"), "to": _whatsapp_recipient(params)}
+
+
+async def _whatsapp_send_template(ctx: ConnectorContext, params: dict) -> dict:
+    template: dict = {
+        "name": params["template_name"],
+        "language": {"code": params.get("language_code") or "en_US"},
+    }
+    body_params = params.get("body_params") or []
+    if body_params:
+        template["components"] = [{
+            "type": "body",
+            "parameters": [{"type": "text", "text": str(v)} for v in body_params],
+        }]
+    data = await http_json(
+        ctx, "POST", f"{_whatsapp_base(ctx)}/messages", service="WhatsApp",
+        headers=_whatsapp_headers(ctx),
+        json_body={
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": _whatsapp_recipient(params),
+            "type": "template",
+            "template": template,
+        },
+    )
+    messages = data.get("messages") if isinstance(data, dict) else None
+    first = messages[0] if messages else {}
+    return {"ok": True, "message_id": first.get("id"),
+            "template": params["template_name"], "to": _whatsapp_recipient(params)}
+
+
+WHATSAPP_CONNECTOR = Connector(
+    id="whatsapp",
+    name="WhatsApp",
+    description="Send WhatsApp messages through the official Meta Cloud API. "
+    "Text inside the 24 hour customer window, approved templates outside it. "
+    "Webhook events are signature checked and deduped.",
+    category="communication",
+    auth_type="token",
+    auth_fields=(
+        AuthField("phone_number_id", "Phone number ID", "text", True,
+                  "Numeric ID from Meta WhatsApp Manager, not the phone number itself."),
+        AuthField("access_token", "Access token", "password", True,
+                  "Meta system user token with whatsapp_business_messaging. Stored encrypted, never shown again."),
+        AuthField("app_secret", "App secret", "password", False,
+                  "Meta app secret, verifies webhook signatures. Required to receive events."),
+        AuthField("webhook_verify_token", "Webhook verify token", "password", False,
+                  "Any string you choose; paste the same value in Meta webhook setup."),
+        AuthField("graph_api_version", "Graph API version", "text", False,
+                  "Optional, default v21.0."),
+    ),
+    actions=(
+        ConnectorAction(
+            "send_text", "Send a text message (24 hour customer window).",
+            schema({
+                "to": prop("string", "Recipient, international digits, for example 919876543210"),
+                "text": prop("string", "Message text"),
+                "preview_url": prop("boolean", "Show link previews"),
+            }, ["to", "text"]),
+            True, _whatsapp_send_text,
+        ),
+        ConnectorAction(
+            "send_template", "Send an approved template message.",
+            schema({
+                "to": prop("string", "Recipient, international digits"),
+                "template_name": prop("string", "Approved template name"),
+                "language_code": prop("string", "Template language, default en_US"),
+                "body_params": prop("array", "Template body parameters in order"),
+            }, ["to", "template_name"]),
+            True, _whatsapp_send_template,
+        ),
+    ),
+    test_handler=_whatsapp_test,
+)
+
 CONNECTORS = [
     HTTP_CONNECTOR,
     GITHUB_CONNECTOR,
@@ -780,4 +913,5 @@ CONNECTORS = [
     TELEGRAM_CONNECTOR,
     DISCORD_CONNECTOR,
     NOTION_CONNECTOR,
+    WHATSAPP_CONNECTOR,
 ]

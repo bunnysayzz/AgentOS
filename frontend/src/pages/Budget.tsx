@@ -162,6 +162,10 @@ function BudgetContent({ wsId }: { wsId: string }) {
     queryKey: keys.budget(wsId, budgetAuthScope),
     queryFn: () => fetchBudget({ workspaceId: wsId }),
     enabled: !!wsId,
+    // #445: Today and the breakdown must read the same ledger state.
+    // No stale window on either query, both refetch on mount.
+    staleTime: 0,
+    refetchOnMount: 'always',
   })
 
   // The headline stats read the monthly/daily totals straight off
@@ -174,12 +178,14 @@ function BudgetContent({ wsId }: { wsId: string }) {
   // does not carry the accepted-outcome fields yet, and asking it
   // for fields it lacks would fail the whole query.
   const { data: breakdown, isError: breakdownIsError, refetch: refetchBreakdown } = useQuery({
-    queryKey: keys.budgetBreakdown(wsId, 'monthly'),
+    queryKey: keys.budgetBreakdown(wsId, 'monthly', budgetAuthScope),
     queryFn: () =>
       api
         .get<CostBreakdown>(`/workspaces/${wsId}/budget/costs/breakdown`, { params: { period: 'monthly' } })
         .then((r) => r.data),
     enabled: !!wsId,
+    staleTime: 0,
+    refetchOnMount: 'always',
   })
 
   const { mutate: updateBudget, isPending } = useMutation({
@@ -436,7 +442,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
         <div className="card">
           <DollarSignIcon size={18} className="text-amber-400 mb-2" />
           <p className="text-2xl font-bold">{isLoading || (budgetIsError && !daily) ? '—' : formatSpend(daily?.total_cost_usd ?? 0)}</p>
-          <p className="text-xs text-surface-500">Today</p>
+          <p className="text-xs text-surface-500">Today (UTC)</p>
         </div>
         <div className="card">
           <TrendingUpIcon size={18} className="text-blue-400 mb-2" />
