@@ -27,6 +27,7 @@ cannot promise chunks the ingest then changes.
 from __future__ import annotations
 
 import hashlib
+import io
 import re
 
 from app.core.collections import KNOWLEDGE_CHUNKS, KNOWLEDGE_DOCUMENTS
@@ -36,6 +37,10 @@ MAX_CONTENT_CHARS = 2_000_000
 CHUNK_TARGET_CHARS = 1200
 CHUNK_OVERLAP_CHARS = 150
 PREVIEW_CHUNK_LIMIT = 50
+# PDF ingest caps: bytes in, pages parsed. Extracted text still has
+# to fit MAX_CONTENT_CHARS, so a small file cannot expand unbounded.
+MAX_PDF_BYTES = 10 * 1024 * 1024
+MAX_PDF_PAGES = 200
 
 TEXT_EXTENSIONS = (".txt", ".md", ".markdown", ".csv", ".json", ".log", ".rst")
 
@@ -68,8 +73,8 @@ def _validate(name: str, content: str) -> str:
     if "\x00" in content:
         raise KnowledgeError(
             "This looks like a binary file, not text. Knowledge ingest "
-            "takes text, Markdown, CSV or JSON today; export the "
-            "document to one of those first."
+            "takes text, Markdown, CSV, JSON or PDF; for a PDF use the "
+            "PDF upload so its text is extracted page by page."
         )
     return content
 
@@ -214,25 +219,14 @@ def _embed_texts(embedder, texts: list[str]) -> list[list[float]]:
     return [[float(v) for v in vec] for vec in vectors]
 
 
-def ingest(
-    db: AnyDB,
-    workspace_id: str,
-    name: str,
-    content: str,
-    *,
-    user_id: str | None,
-    embedder=None,
-    resolve_embeddings: bool = True,
-) -> dict:
-    """Store the document and its chunks. Same parse as the preview.
+def _store_document(db, workspace_id, name, content, chunks, warnings, *,
+                    user_id, embedder, resolve_embeddings, extra_doc=None):
+    """Store parsed chunks (text or PDF) with optional embeddings.
 
-    When the workspace has an embedding provider configured, each
-    chunk also stores its vector. An embedding failure never loses
-    the document: it is stored keyword-only with a warning saying
-    so, and reindex can fill the vectors in later.
+    An embedding failure never loses the document: it is stored
+    keyword-only with a warning saying so, and reindex can fill the
+    vectors in later.
     """
-    content = _validate(name, content)
-    chunks, warnings = chunk_text(content)
     if not chunks:
         raise KnowledgeError("No chunks produced; nothing was stored.")
     resolved = _resolve_embedder(db, workspace_id, embedder, resolve_embeddings)
@@ -257,6 +251,7 @@ def ingest(
             "content_hash": hashlib.sha256(content.encode()).hexdigest(),
             "warnings": warnings,
             "created_by": str(user_id) if user_id else None,
+            **(extra_doc or {}),
         }
     )
     if resolved is not None:
@@ -273,6 +268,7 @@ def ingest(
             "char_start": chunk["char_start"],
             "char_end": chunk["char_end"],
             "heading": chunk["heading"],
+            "page_number": chunk.get("page_number"),
         }
         if vectors is not None:
             row["embedding"] = vectors[i]
@@ -280,6 +276,193 @@ def ingest(
         db.add(KNOWLEDGE_CHUNKS, stamp(row))
     return {**doc, "chunks": chunks[:PREVIEW_CHUNK_LIMIT]}
 
+
+def ingest(
+    db: AnyDB,
+    workspace_id: str,
+    name: str,
+    content: str,
+    *,
+    user_id: str | None,
+    embedder=None,
+    resolve_embeddings: bool = True,
+) -> dict:
+    """Store the document and its chunks. Same parse as the preview."""
+    content = _validate(name, content)
+    chunks, warnings = chunk_text(content)
+    return _store_document(
+        db, workspace_id, name, content, chunks, warnings,
+        user_id=user_id, embedder=embedder,
+        resolve_embeddings=resolve_embeddings,
+        extra_doc={"source_format": "text"},
+    )
+
+
+# ─── PDF ingest ──────────────────────────────────────────────────────
+# pypdf (BSD-3-Clause, pure Python) extracts the text layer page by
+# page. PyMuPDF is faster but AGPL/commercial, so it stays out. There
+# is no OCR here: a scanned or image-only PDF has no text layer and
+# is refused honestly instead of storing empty chunks.
+
+def extract_pdf_pages(data: bytes) -> list[tuple[int, str]]:
+    """(1-based page number, extracted text) for every page."""
+    if not data:
+        raise KnowledgeError("PDF file is empty. Nothing was stored.")
+    if len(data) > MAX_PDF_BYTES:
+        raise KnowledgeError(
+            f"PDF is too large ({len(data)} bytes, {MAX_PDF_BYTES} max). "
+            "Split it and ingest the parts.",
+            status_code=413,
+        )
+    if not data.lstrip().startswith(b"%PDF"):
+        raise KnowledgeError(
+            "This file is not a PDF (no %PDF header). Upload a real "
+            "PDF, or paste its text instead."
+        )
+    try:
+        from pypdf import PdfReader
+        from pypdf.errors import PdfReadError
+    except ImportError:
+        raise KnowledgeError(
+            "PDF support is not installed on this server (pypdf missing).",
+            status_code=503,
+        ) from None
+    try:
+        reader = PdfReader(io.BytesIO(data))
+        if reader.is_encrypted:
+            # Try the empty password some producers set; a real
+            # password means we cannot read it and say so.
+            try:
+                unlocked = reader.decrypt("")
+            except Exception:  # noqa: BLE001 - any decrypt failure means locked
+                unlocked = 0
+            if not unlocked:
+                raise KnowledgeError(
+                    "This PDF is password protected, so its text cannot "
+                    "be extracted. Remove the password and upload again."
+                )
+        if len(reader.pages) > MAX_PDF_PAGES:
+            raise KnowledgeError(
+                f"PDF has {len(reader.pages)} pages ({MAX_PDF_PAGES} max). "
+                "Split it and ingest the parts.",
+                status_code=413,
+            )
+        pages = []
+        for number, page in enumerate(reader.pages, start=1):
+            try:
+                text = page.extract_text() or ""
+            except Exception:  # noqa: BLE001 - one bad page, others still count
+                text = ""
+            pages.append((number, text.strip()))
+    except KnowledgeError:
+        raise
+    except PdfReadError as exc:
+        raise KnowledgeError(
+            f"Could not parse this PDF ({exc}). It may be corrupt; "
+            "export it again and retry."
+        ) from None
+    except Exception as exc:  # noqa: BLE001 - malformed xref tables etc.
+        raise KnowledgeError(
+            f"Could not parse this PDF ({exc}). It may be corrupt; "
+            "export it again and retry."
+        ) from None
+    if not any(text for _n, text in pages):
+        raise KnowledgeError(
+            "No extractable text in this PDF. It looks scanned or "
+            "image-only, and AgentOS does not run OCR, so nothing was "
+            "stored. Run OCR elsewhere or paste the text instead."
+        )
+    return pages
+
+
+def _chunk_pdf_pages(pages: list[tuple[int, str]]):
+    """Chunk per page so every chunk knows its page number.
+
+    Char offsets point into the joined extracted text (pages joined
+    with a blank line), same contract as text ingest.
+    """
+    chunks: list[dict] = []
+    warnings: list[str] = []
+    parts: list[str] = []
+    offset = 0
+    empty_pages = []
+    for number, text in pages:
+        if not text:
+            empty_pages.append(number)
+            continue
+        page_chunks, page_warnings = chunk_text(text)
+        warnings.extend(page_warnings)
+        for chunk in page_chunks:
+            chunks.append({
+                **chunk,
+                "index": len(chunks),
+                "char_start": offset + chunk["char_start"],
+                "char_end": offset + chunk["char_end"],
+                "page_number": number,
+            })
+        parts.append(text)
+        offset += len(text) + 2
+    if empty_pages:
+        shown = ", ".join(str(n) for n in empty_pages[:10])
+        warnings.append(
+            f"{len(empty_pages)} page(s) had no extractable text "
+            f"(page {shown}); they contribute no chunks. Scanned "
+            "pages need OCR before ingest."
+        )
+    return "\n\n".join(parts), chunks, warnings
+
+
+def _parse_pdf(name: str, data: bytes):
+    name = (name or "").strip()
+    if not name:
+        raise KnowledgeError("Document needs a name")
+    if len(name) > 256:
+        raise KnowledgeError("Document name is too long (256 chars max)")
+    pages = extract_pdf_pages(data)
+    content, chunks, warnings = _chunk_pdf_pages(pages)
+    if len(content) > MAX_CONTENT_CHARS:
+        raise KnowledgeError(
+            f"Extracted PDF text is too large ({len(content)} chars, "
+            f"{MAX_CONTENT_CHARS} max). Split it and ingest the parts.",
+            status_code=413,
+        )
+    return name, content, chunks, warnings, len(pages)
+
+
+def parse_preview_pdf(name: str, data: bytes) -> dict:
+    """Real PDF parse + chunk, nothing stored. Same code as ingest."""
+    name, content, chunks, warnings, page_count = _parse_pdf(name, data)
+    return {
+        "name": name,
+        "source_format": "pdf",
+        "page_count": page_count,
+        "char_count": len(content),
+        "chunk_count": len(chunks),
+        "chunks": chunks[:PREVIEW_CHUNK_LIMIT],
+        "chunks_truncated": len(chunks) > PREVIEW_CHUNK_LIMIT,
+        "warnings": warnings,
+        "content_hash": hashlib.sha256(content.encode()).hexdigest(),
+    }
+
+
+def ingest_pdf(
+    db: AnyDB,
+    workspace_id: str,
+    name: str,
+    data: bytes,
+    *,
+    user_id: str | None,
+    embedder=None,
+    resolve_embeddings: bool = True,
+) -> dict:
+    """Store a PDF as page-numbered chunks. Same parse as preview."""
+    name, content, chunks, warnings, page_count = _parse_pdf(name, data)
+    return _store_document(
+        db, workspace_id, name, content, chunks, warnings,
+        user_id=user_id, embedder=embedder,
+        resolve_embeddings=resolve_embeddings,
+        extra_doc={"source_format": "pdf", "page_count": page_count},
+    )
 
 def list_documents(db: AnyDB, workspace_id: str) -> list[dict]:
     rows = [
@@ -357,6 +540,7 @@ def _citation(n: int, row: dict, score: float) -> dict:
         "document_name": row.get("document_name"),
         "chunk_index": row.get("index"),
         "heading": row.get("heading"),
+        "page_number": row.get("page_number"),
         "char_start": row.get("char_start"),
         "char_end": row.get("char_end"),
         "excerpt": text[:600],
@@ -579,6 +763,8 @@ def citation_context(citations: list[dict]) -> str:
         where = cite.get("document_name") or "document"
         if cite.get("heading"):
             where += f" / {cite['heading']}"
+        if cite.get("page_number"):
+            where += f", page {cite['page_number']}"
         lines.append(f"[{cite['n']}] {where} (chunk {cite.get('chunk_index')})")
         lines.append(str(cite.get("excerpt") or ""))
         lines.append("")

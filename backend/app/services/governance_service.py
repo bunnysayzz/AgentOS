@@ -13,8 +13,9 @@ Honest limits, stated where they bite:
   provider is in PROVIDERS_WITH_USAGE_API and a key is configured.
   Otherwise the answer is unknown, never zero.
 - A2A and OTel shapes are implemented here from the public specs
-  (A2A Apache-2.0, AG-UI MIT, both noted in #412). AG-UI streaming
-  and import-by-card-URL are not in this batch.
+  (A2A Apache-2.0, AG-UI MIT, both noted in #412). Import by
+  card URL lands in batch 11; AG-UI streaming stays out, since
+  external access is GraphQL and MCP only.
 - Agent identity tokens are minted and verified server side. The
   token value is never returned by the API, shown in the UI, logged,
   or exported; only identity metadata is.
@@ -44,6 +45,7 @@ from app.core.collections import (
     WORKSPACES,
 )
 from app.core.config import settings
+from app.core.deployment import DEFAULT_MODEL
 from app.core.db import AnyDB, new_id, now_iso, stamp
 from app.services import audit_service
 
@@ -1038,7 +1040,8 @@ def agent_card(agent: dict, workspace_id: str, base_url: str = "") -> dict:
                     "poll_query": "a2aTask",
                     "note": "Delegated tasks run through the same budget "
                             "and approval gate as UI runs. AG-UI stream "
-                            "and import-by-card-URL are a later slice."},
+                            "is not offered; external access is "
+                            "GraphQL and MCP only."},
     }
 
 
@@ -1090,6 +1093,273 @@ async def delegate_a2a_task(db, workspace_id: str, agent: dict, message: str,
                            "cost_usd": (result.get("usage") or {}).get("cost_usd"),
                            "pending_approval": result.get("pending_approval")})
     return view
+
+
+
+# ─── #412 remainder: import an agent by A2A card URL ────────────────
+# Cards live at /.well-known/agent-card.json (A2A 0.3+, still 1.0;
+# 0.2 used agent.json). A bare origin URL gets the well-known path
+# appended; a full card URL is fetched as given. Both card shapes
+# are accepted: 1.0 supportedInterfaces and the legacy top-level
+# url/protocolVersion/preferredTransport. The fetch goes through
+# the SSRF guard pinned to the checked IP, redirects re-run the
+# guard per hop, and the body is size capped. Import creates a
+# draft agent only: nothing is called, no credential from the card
+# is stored (cards must not carry secrets), and running the draft
+# still needs a provider/model picked by a person.
+
+MAX_CARD_BYTES = 256 * 1024
+WELL_KNOWN_CARD_PATH = "/.well-known/agent-card.json"
+
+
+def normalize_card_url(url: str) -> str:
+    """Bare origin in, well-known card URL out; full URL untouched."""
+    from urllib.parse import urlparse, urlunparse
+
+    clean = (url or "").strip()
+    if not clean:
+        raise GovernanceError("Card URL is required")
+    parsed = urlparse(clean)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise GovernanceError("Card URL must be an http(s) URL with a host")
+    if parsed.username or parsed.password:
+        raise GovernanceError("Card URL must not carry credentials")
+    if parsed.path in ("", "/"):
+        clean = urlunparse(parsed._replace(path=WELL_KNOWN_CARD_PATH))
+    return clean
+
+
+def _card_str(card: dict, field: str, limit: int, required: bool = False) -> str:
+    value = card.get(field)
+    if value is None:
+        if required:
+            raise GovernanceError(f"Agent card is missing {field!r}")
+        return ""
+    if not isinstance(value, str) or not value.strip():
+        raise GovernanceError(f"Agent card field {field!r} must be text")
+    return value.strip()[:limit]
+
+
+def validate_agent_card(card) -> dict:
+    """Validate and normalize a fetched card. Raises GovernanceError."""
+    from urllib.parse import urlparse
+
+    if not isinstance(card, dict):
+        raise GovernanceError("Agent card is not a JSON object")
+    name = _card_str(card, "name", 256, required=True)
+    description = _card_str(card, "description", 4096)
+    version = _card_str(card, "version", 64)
+
+    endpoint = ""
+    protocol_version = ""
+    transport = ""
+    interfaces = card.get("supportedInterfaces")
+    if isinstance(interfaces, list) and interfaces:
+        first = interfaces[0] if isinstance(interfaces[0], dict) else {}
+        endpoint = str(first.get("url") or "").strip()
+        transport = str(first.get("protocolBinding") or "").strip()
+        protocol_version = str(first.get("protocolVersion") or "").strip()
+    if not endpoint:
+        endpoint = str(card.get("url") or "").strip()
+        transport = str(card.get("preferredTransport") or "").strip()
+        protocol_version = str(card.get("protocolVersion") or "").strip()
+    if not endpoint:
+        raise GovernanceError(
+            "Agent card has no endpoint (supportedInterfaces[0].url "
+            "or legacy url), so there is nothing to import."
+        )
+    parsed = urlparse(endpoint)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise GovernanceError("Agent card endpoint must be an http(s) URL")
+    if parsed.username or parsed.password:
+        raise GovernanceError(
+            "Agent card endpoint carries credentials; refusing to store it"
+        )
+
+    raw_skills = card.get("skills")
+    if raw_skills is not None and not isinstance(raw_skills, list):
+        raise GovernanceError("Agent card skills must be a list")
+    skills = []
+    for raw in (raw_skills or [])[:50]:
+        if not isinstance(raw, dict):
+            continue
+        skill_name = str(raw.get("name") or "").strip()[:256]
+        if not skill_name:
+            continue
+        skills.append({
+            "id": str(raw.get("id") or skill_name).strip()[:128],
+            "name": skill_name,
+            "description": str(raw.get("description") or "").strip()[:1024],
+            "tags": [str(t)[:64] for t in (raw.get("tags") or [])
+                     if isinstance(t, str)][:20],
+            "examples": [str(e)[:512] for e in (raw.get("examples") or [])
+                         if isinstance(e, str)][:10],
+        })
+    capabilities = card.get("capabilities")
+    return {
+        "name": name,
+        "description": description,
+        "version": version,
+        "endpoint": endpoint,
+        "transport": transport or "JSONRPC",
+        "protocol_version": protocol_version,
+        "skills": skills,
+        "capabilities": capabilities if isinstance(capabilities, dict) else {},
+        "default_input_modes": [
+            str(m)[:128] for m in (card.get("defaultInputModes") or [])
+            if isinstance(m, str)
+        ][:10],
+        "default_output_modes": [
+            str(m)[:128] for m in (card.get("defaultOutputModes") or [])
+            if isinstance(m, str)
+        ][:10],
+    }
+
+
+def fetch_agent_card(url: str) -> dict:
+    """Fetch card JSON through the SSRF guard. No silent redirects."""
+    import httpx
+
+    from app.services.ssrf_guard import SSRFBlockedError, pinned_target
+
+    current = normalize_card_url(url)
+    for _hop in range(4):
+        try:
+            target = pinned_target(current)
+        except SSRFBlockedError as exc:
+            raise GovernanceError(
+                f"Blocked by the SSRF guard: {exc}", 403
+            ) from None
+        try:
+            with httpx.Client(timeout=10.0, follow_redirects=False) as client, \
+                    client.stream(
+                        "GET", target.url,
+                        headers={"Accept": "application/json", **target.headers},
+                        extensions=target.extensions,
+                    ) as resp:
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    location = resp.headers.get("location") or ""
+                    if not location:
+                        raise GovernanceError(
+                            "Card URL redirected without a Location"
+                        )
+                    from urllib.parse import urljoin
+
+                    current = normalize_card_url(urljoin(current, location))
+                    continue
+                if resp.status_code != 200:
+                    raise GovernanceError(
+                        f"Card fetch failed: HTTP {resp.status_code} "
+                        f"from {current}",
+                        502,
+                    )
+                body = b""
+                for chunk in resp.iter_bytes():
+                    body += chunk
+                    if len(body) > MAX_CARD_BYTES:
+                        raise GovernanceError(
+                            f"Agent card is too large "
+                            f"({MAX_CARD_BYTES} bytes max)",
+                            413,
+                        )
+        except GovernanceError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - any fetch failure is a 502
+            raise GovernanceError(
+                f"Could not fetch agent card from {current}: {exc}", 502
+            ) from None
+        try:
+            return json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise GovernanceError(
+                "Agent card URL did not return JSON", 502
+            ) from None
+    raise GovernanceError("Agent card URL redirected too many times", 502)
+
+
+def import_agent_card(db, workspace_id: str, url: str,
+                      user_id: str | None, *, fetcher=None) -> dict:
+    """Import a card as a draft agent in this workspace.
+
+    Duplicate means an existing non-deleted agent in the same
+    workspace already imported from this card URL, or pointing at
+    the same endpoint with the same name. A duplicate returns the
+    existing agent with created=False and writes nothing.
+    """
+    card_url = normalize_card_url(url)
+    card = validate_agent_card(
+        fetcher(card_url) if fetcher is not None else fetch_agent_card(card_url)
+    )
+    for agent in db.query(AGENTS, "workspace_id", str(workspace_id)):
+        if agent.get("deleted_at"):
+            continue
+        a2a = ((agent.get("config") or {}).get("a2a") or {})
+        if a2a.get("card_url") == card_url or (
+            a2a.get("endpoint") == card["endpoint"]
+            and str(agent.get("name") or "") == card["name"]
+        ):
+            return {"agent": agent, "created": False, "duplicate": True,
+                    "card_url": card_url, "card": card}
+
+    skill_lines = [
+        f"- {s['name']}: {s['description']}".rstrip(": ")
+        for s in card["skills"]
+    ]
+    system_prompt = (
+        f"You were imported from an A2A agent card ({card_url}). "
+        f"Remote endpoint: {card['endpoint']} "
+        f"({card['transport']}"
+        + (f", protocol {card['protocol_version']}" if card["protocol_version"] else "")
+        + "). This draft does not call the remote agent by itself; "
+        "a person must pick a provider and model, review this "
+        "prompt, and activate the agent before it can run."
+        + ("\n\nAdvertised skills:\n" + "\n".join(skill_lines)
+           if skill_lines else "")
+    )
+    agent = stamp({
+        "workspace_id": str(workspace_id),
+        "name": card["name"],
+        "description": card["description"] or None,
+        "system_prompt": system_prompt,
+        "prompt_id": None,
+        "prompt_version": None,
+        "model_provider": "openai",
+        "model_name": DEFAULT_MODEL,  # same default as a hand-made draft
+        "temperature": 0.7,
+        "max_tokens": 4096,
+        "config": {
+            "tags": sorted({t for s in card["skills"] for t in s["tags"]}),
+            "examples": [e for s in card["skills"] for e in s["examples"]][:10],
+            "a2a": {
+                "card_url": card_url,
+                "endpoint": card["endpoint"],
+                "transport": card["transport"],
+                "protocol_version": card["protocol_version"],
+                "card_version": card["version"],
+                "skills": card["skills"],
+                "capabilities": card["capabilities"],
+                "default_input_modes": card["default_input_modes"],
+                "default_output_modes": card["default_output_modes"],
+                "imported_by": str(user_id) if user_id else None,
+                "imported_at": now_iso(),
+            },
+        },
+        "tool_ids": [],
+        "save_output_as_artifact": False,
+        "status": "draft",
+        "version": 1,
+        "published": False,
+        "published_at": None,
+        "cloned_from": None,
+    })
+    db.add(AGENTS, agent)
+    _audit(db, "a2a.card_imported", workspace_id=workspace_id,
+           user_id=user_id, resource_type="agent",
+           resource_id=str(agent["id"]),
+           details={"card_url": card_url, "endpoint": card["endpoint"],
+                    "skills": len(card["skills"])})
+    return {"agent": agent, "created": True, "duplicate": False,
+            "card_url": card_url, "card": card}
 
 
 def ingest_otel_trace(db, workspace_id: str, payload: dict,

@@ -30,6 +30,15 @@ vi.mock('@/services/api', () => ({
       return Promise.resolve({ data: { revoked: false, latest: null } })
     }),
     post: vi.fn((url: string) => {
+      if (url.includes('/a2a/import')) {
+        return Promise.resolve({
+          data: {
+            created: true, duplicate: false,
+            card_url: 'https://weather.example.com/.well-known/agent-card.json',
+            agent: { id: 'a9', name: 'Weather Agent', status: 'draft' },
+          },
+        })
+      }
       if (url.includes('/policy/simulate')) {
         return Promise.resolve({
           data: {
@@ -74,6 +83,16 @@ describe('GovernancePanel', () => {
     await userEvent.click(screen.getByRole('button', { name: /Simulate/ }))
     await waitFor(() => expect(screen.getByText(/3 runs replayed/)).toBeTruthy())
     expect(screen.getByText(/Money saved \$0.000042/)).toBeTruthy()
+  })
+
+  it('imports an A2A agent by card URL as a draft', async () => {
+    renderPanel()
+    const input = await screen.findByTestId('a2a-import-url')
+    await userEvent.type(input, 'https://weather.example.com')
+    await userEvent.click(screen.getByTestId('a2a-import'))
+    expect(await screen.findByTestId('a2a-import-result')).toHaveTextContent(
+      /Imported Weather Agent as a draft/,
+    )
   })
 
   it('agent view shows identity section', async () => {

@@ -19,7 +19,16 @@ immediately.
 
 import asyncio
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from fastapi import (
+    APIRouter,
+    Body,
+    Depends,
+    File,
+    HTTPException,
+    Query,
+    UploadFile,
+    status,
+)
 
 from app.api.deps import get_current_active_user
 from app.api.workspaces import workspace_access
@@ -86,6 +95,59 @@ async def ingest_document(
             str(workspace.id),
             str(body.get("name") or ""),
             body.get("content") or "",
+            user_id=str(current_user.id),
+        )
+    except knowledge_service.KnowledgeError as exc:
+        raise _raise(exc) from None
+
+
+async def _read_pdf_upload(file: UploadFile) -> tuple[str, bytes]:
+    # Read one byte past the cap so an oversized upload is refused
+    # by the service with a clear message, not truncated silently.
+    data = await file.read(knowledge_service.MAX_PDF_BYTES + 1)
+    return (file.filename or "document.pdf"), data
+
+
+@router.post("/parse-preview/pdf")
+async def parse_preview_pdf(
+    file: UploadFile = File(...),
+    workspace: WorkspaceRow = Depends(
+        workspace_access(minimum_role=MembershipRole.MEMBER)
+    ),
+):
+    """Parse a PDF and chunk it without storing anything (Member+).
+
+    Same extractor ingest runs, so previewed chunks (with page
+    numbers) are the chunks that will be stored. Scanned PDFs with
+    no text layer are refused: there is no OCR here.
+    """
+    name, data = await _read_pdf_upload(file)
+    try:
+        return await asyncio.to_thread(
+            knowledge_service.parse_preview_pdf, name, data
+        )
+    except knowledge_service.KnowledgeError as exc:
+        raise _raise(exc) from None
+
+
+@router.post("/documents/pdf", status_code=status.HTTP_201_CREATED)
+async def ingest_pdf_document(
+    file: UploadFile = File(...),
+    workspace: WorkspaceRow = Depends(
+        workspace_access(minimum_role=MembershipRole.MEMBER)
+    ),
+    current_user: UserRow = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Ingest a PDF as page-numbered cited chunks (Member+)."""
+    name, data = await _read_pdf_upload(file)
+    try:
+        return await asyncio.to_thread(
+            knowledge_service.ingest_pdf,
+            db,
+            str(workspace.id),
+            name,
+            data,
             user_id=str(current_user.id),
         )
     except knowledge_service.KnowledgeError as exc:

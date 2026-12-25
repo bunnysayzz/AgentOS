@@ -26,6 +26,7 @@ dependencies = [
     "google-auth>=2.29.0",
     "google-cloud-firestore>=2.16.0",
     "requests>=2.31.0",
+    "pypdf>=7.0.0,<8.0.0",
 ]
 
 [project.optional-dependencies]

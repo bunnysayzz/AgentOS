@@ -1,5 +1,13 @@
 """Instance backup and restore with a checksummed manifest.
 
+Artifact bytes ride along base64 in ``artifact_files`` with a
+per-file SHA-256 and a manifest summary, so a restore is not
+silently missing files whose rows came back. Rows whose bytes
+cannot be read are named in ``manifest.artifact_files_missing``
+instead of vanishing. Backups made before this (no
+``artifact_files`` key) still verify and restore; the report
+says so plainly.
+
 One JSON file holds every collection the app owns, minus the
 ephemeral rows that must never come back from a restore (sessions,
 SSO states, scheduler claims, idempotency keys, queued run jobs,
@@ -18,12 +26,14 @@ decrypted, backup or not. Keep the key in a password manager,
 separate from the backup file. See docs/BACKUP.md.
 """
 
+import base64
 import hashlib
 import json
 import os
 
 from app.core.collections import (
     ACCOUNT_SECURITY,
+    ARTIFACTS,
     CONNECTOR_APPROVALS,
     CONNECTOR_OAUTH_APPS,
     CONNECTOR_OAUTH_STATES,
@@ -42,6 +52,10 @@ from app.core.db import AnyDB, now_iso
 
 BACKUP_FORMAT = "agentos-backup"
 BACKUP_VERSION = 1
+# Artifact bytes are base64 in the same JSON file. Cap the total
+# so one huge artifact store cannot make an unusable backup;
+# anything past the cap is named as omitted, never silent.
+MAX_BACKUP_ARTIFACT_BYTES = 256 * 1024 * 1024
 
 # Never backed up, never restored: live sessions and one-time codes
 # resurrecting from an old file would hand back access that was
@@ -94,6 +108,88 @@ def _collection_checksum(rows: list) -> str:
     return hashlib.sha256(_canonical(ordered)).hexdigest()
 
 
+
+def _read_artifact_bytes_sync(db: AnyDB, artifact: dict) -> bytes | None:
+    """Stored bytes, recorded backend first, then current. Sync twin
+    of artifact_service.read_artifact_bytes for the backup path."""
+    from app.services import object_storage
+
+    key = object_storage.storage_key_for_artifact(artifact)
+    backends = []
+    recorded = (artifact.get("storage_backend") or "").strip()
+    if recorded:
+        backends.append(recorded)
+    try:
+        current, _ = object_storage.get_object_storage(db)
+    except Exception:  # noqa: BLE001 - unreadable storage means missing bytes
+        current = None
+    if current and current not in backends:
+        backends.append(current)
+    for name in backends:
+        try:
+            _, storage = object_storage.get_named_storage(name, db)
+            data = storage.get_file(key)
+        except Exception:  # noqa: BLE001, S112 - try the next backend
+            continue
+        if data is not None:
+            return data
+    return None
+
+
+def _artifact_files_summary(entries: list[dict]) -> dict:
+    """Manifest summary over file entries, data excluded."""
+    meta = sorted(
+        (
+            {
+                "artifact_id": e.get("artifact_id"),
+                "sha256": e.get("sha256"),
+                "size_bytes": e.get("size_bytes"),
+            }
+            for e in entries
+        ),
+        key=lambda e: str(e.get("artifact_id") or ""),
+    )
+    return {
+        "count": len(entries),
+        "total_bytes": sum(int(e.get("size_bytes") or 0) for e in entries),
+        "sha256": hashlib.sha256(_canonical(meta)).hexdigest(),
+    }
+
+
+def _collect_artifact_files(db: AnyDB, rows: list[dict]):
+    """(entries, missing_ids, omitted_ids) for artifact rows."""
+    from app.services import object_storage
+
+    entries: list[dict] = []
+    missing: list[str] = []
+    omitted: list[str] = []
+    total = 0
+    for row in rows:
+        if row.get("deleted_at"):
+            continue
+        size = int(row.get("size_bytes") or 0)
+        if size <= 0 and not row.get("checksum"):
+            continue  # register-only row, no bytes were ever stored
+        data = _read_artifact_bytes_sync(db, row)
+        if data is None:
+            missing.append(str(row.get("id")))
+            continue
+        if total + len(data) > MAX_BACKUP_ARTIFACT_BYTES:
+            omitted.append(str(row.get("id")))
+            continue
+        total += len(data)
+        entries.append({
+            "artifact_id": str(row.get("id")),
+            "storage_path": object_storage.storage_key_for_artifact(row),
+            "storage_backend": row.get("storage_backend"),
+            "content_type": row.get("content_type"),
+            "size_bytes": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "data_base64": base64.b64encode(data).decode("ascii"),
+        })
+    return entries, missing, omitted
+
+
 def create_backup(db: AnyDB, created_by: str | None = None) -> dict:
     """Snapshot every backup collection into one manifest dict."""
     collections: dict[str, list] = {}
@@ -112,6 +208,9 @@ def create_backup(db: AnyDB, created_by: str | None = None) -> dict:
             "sha256": _collection_checksum(rows),
         }
         total += len(rows)
+    artifact_files, artifact_missing, artifact_omitted = (
+        _collect_artifact_files(db, collections.get(ARTIFACTS) or [])
+    )
     manifest = {
         "format": BACKUP_FORMAT,
         "version": BACKUP_VERSION,
@@ -122,9 +221,13 @@ def create_backup(db: AnyDB, created_by: str | None = None) -> dict:
         "collections": manifest_collections,
         "total_rows": total,
         "excluded_collections": sorted(EXCLUDED_COLLECTIONS),
+        "artifact_files": _artifact_files_summary(artifact_files),
+        "artifact_files_missing": artifact_missing,
+        "artifact_files_omitted": artifact_omitted,
     }
     manifest["sha256"] = hashlib.sha256(_canonical(manifest_collections)).hexdigest()
-    backup = {"manifest": manifest, "collections": collections}
+    backup = {"manifest": manifest, "collections": collections,
+              "artifact_files": artifact_files}
     try:
         db.set(SYSTEM_STATE, "last_backup", {
             "id": "last_backup",
@@ -132,6 +235,8 @@ def create_backup(db: AnyDB, created_by: str | None = None) -> dict:
             "created_by": manifest["created_by"],
             "total_rows": total,
             "sha256": manifest["sha256"],
+            "artifact_files": manifest["artifact_files"]["count"],
+            "artifact_files_missing": len(artifact_missing),
         })
     except Exception:
         pass  # the backup file is the product, the marker is a hint
@@ -207,6 +312,51 @@ def verify_backup(backup) -> dict:
         _canonical(manifest_collections)
     ).hexdigest():
         problems.append("manifest checksum mismatch")
+    artifact_files = backup.get("artifact_files")
+    artifact_count = 0
+    artifact_bytes = 0
+    if artifact_files is None:
+        # Pre-artifact-bytes backup: still valid, reported honestly.
+        artifact_note = (
+            "old backup without artifact bytes: artifact rows "
+            "restore, their files do not"
+        )
+    elif not isinstance(artifact_files, list):
+        problems.append("artifact_files is not a list")
+        artifact_note = None
+    else:
+        artifact_note = None
+        seen_ids = set()
+        for entry in artifact_files:
+            if not isinstance(entry, dict):
+                problems.append("artifact file entry is not an object")
+                continue
+            artifact_id = str(entry.get("artifact_id") or "")
+            if not artifact_id or artifact_id in seen_ids:
+                problems.append(f"duplicate or missing artifact id: {artifact_id}")
+                continue
+            seen_ids.add(artifact_id)
+            try:
+                data = base64.b64decode(
+                    str(entry.get("data_base64") or ""), validate=True
+                )
+            except Exception:  # noqa: BLE001 - any decode failure is corruption
+                problems.append(f"artifact {artifact_id}: bad base64")
+                continue
+            if len(data) != int(entry.get("size_bytes") or -1):
+                problems.append(f"artifact {artifact_id}: size mismatch")
+            if hashlib.sha256(data).hexdigest() != entry.get("sha256"):
+                problems.append(f"artifact {artifact_id}: checksum mismatch")
+            artifact_count += 1
+            artifact_bytes += len(data)
+        summary = manifest.get("artifact_files") or {}
+        expected = _artifact_files_summary(
+            [e for e in artifact_files if isinstance(e, dict)]
+        )
+        if summary.get("sha256") != expected["sha256"]:
+            problems.append("artifact files manifest checksum mismatch")
+        if summary.get("count") != expected["count"]:
+            problems.append("artifact files count mismatch")
     fingerprint = manifest.get("encryption_key_fingerprint")
     return {
         "ok": not problems,
@@ -217,6 +367,11 @@ def verify_backup(backup) -> dict:
         "counts": counts,
         "encryption_key_fingerprint": fingerprint,
         "key_matches_this_install": fingerprint == key_fingerprint(),
+        "artifact_files": artifact_count,
+        "artifact_bytes": artifact_bytes,
+        "artifact_files_missing": manifest.get("artifact_files_missing") or [],
+        "artifact_files_omitted": manifest.get("artifact_files_omitted") or [],
+        "artifact_note": artifact_note,
     }
 
 
@@ -262,12 +417,37 @@ def restore_backup(
             if isinstance(row, dict) and row.get("id"):
                 db.set(name, str(row["id"]), dict(row))
         restored[name] = len(rows)
+    artifact_restored = 0
+    artifact_bytes = 0
+    entries = backup.get("artifact_files") or []
+    if entries:
+        from app.services import object_storage
+
+        backend_name, storage = object_storage.get_object_storage(db)
+        for entry in entries:
+            data = base64.b64decode(str(entry.get("data_base64") or ""))
+            key = str(entry.get("storage_path") or "")
+            if not key:
+                row = db.get(ARTIFACTS, str(entry.get("artifact_id"))) or {}
+                key = object_storage.storage_key_for_artifact(row)
+            storage.upload_file(key, data, entry.get("content_type"))
+            artifact_restored += 1
+            artifact_bytes += len(data)
+            row = db.get(ARTIFACTS, str(entry.get("artifact_id")))
+            if row is not None and row.get("storage_backend") != backend_name:
+                row["storage_backend"] = backend_name
+                db.set(ARTIFACTS, str(row["id"]), row)
     return {
         "mode": mode,
         "restored": restored,
         "total_rows": sum(restored.values()),
         "deleted_rows": deleted,
         "key_matches_this_install": report["key_matches_this_install"],
+        "artifact_files_restored": artifact_restored,
+        "artifact_bytes_restored": artifact_bytes,
+        "artifact_files_missing": report.get("artifact_files_missing") or [],
+        "artifact_files_omitted": report.get("artifact_files_omitted") or [],
+        "artifact_note": report.get("artifact_note"),
     }
 
 

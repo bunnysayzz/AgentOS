@@ -62,6 +62,10 @@ class ArgPolicyIn(BaseModel):
     policy: dict = {}
 
 
+class A2aImportIn(BaseModel):
+    url: str
+
+
 @router.get("")
 async def overview(
     workspace: WorkspaceRow = Depends(workspace_access()),
@@ -211,6 +215,33 @@ async def agent_card(
     if agent is None or str(agent.get("workspace_id")) != str(workspace.id):
         raise HTTPException(status_code=404, detail="Agent not found")
     return gov.agent_card(agent, str(workspace.id))
+
+
+@router.post("/a2a/import")
+async def import_a2a_card(
+    body: A2aImportIn,
+    workspace: WorkspaceRow = Depends(
+        workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
+):
+    """Import an agent by A2A card URL as a draft (Member+).
+
+    A bare origin gets /.well-known/agent-card.json appended. The
+    fetch runs through the SSRF guard. A card already imported into
+    this workspace returns the existing agent with duplicate=true
+    and creates nothing. The draft cannot run until a person
+    reviews and activates it.
+    """
+    import asyncio
+
+    try:
+        return await asyncio.to_thread(
+            gov.import_agent_card, db, str(workspace.id), body.url,
+            str(current_user.id),
+        )
+    except gov.GovernanceError as exc:
+        _raise(exc)
 
 
 @router.post("/mcp-servers/{server_id}/tools/{tool_name}/reapprove")
