@@ -280,11 +280,11 @@ class LocalObjectStorage:
         self.root.mkdir(parents=True, exist_ok=True)
 
     def _path(self, key: str) -> Path:
-        root = self.root.resolve()
-        path = (root / _safe_key(key)).resolve()
-        if path != root and root not in path.parents:
+        root = os.path.realpath(self.root)
+        path = os.path.realpath(os.path.join(root, _safe_key(key)))
+        if path != root and not path.startswith(root + os.sep):
             raise ValueError("Invalid storage key")
-        return path
+        return Path(path)
 
     def upload_file(self, key: str, data: bytes, content_type: str | None = None) -> str:
         path = self._path(key)
