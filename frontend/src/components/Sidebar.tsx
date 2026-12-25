@@ -464,11 +464,24 @@ export default function Sidebar() {
   // reachable by scrolling the sidebar, and the active entry can sit
   // below the fold unseen. Bring it into view on every navigation so
   // the current page is always visible without a manual scroll.
+  // #437: scroll ONLY the nav container, by hand. scrollIntoView
+  // scrolls every scrollable ancestor: it matched the footer
+  // Settings button (also .nav-active) and yanked the whole aside,
+  // hiding the top entries and overlapping the footer over nav
+  // labels, and the offset survived reloads. The header and footer
+  // are fixed flex rows; the nav between them is the one scroller.
   const navRef = useRef<HTMLElement | null>(null)
   useEffect(() => {
-    navRef.current
-      ?.querySelector('.nav-active')
-      ?.scrollIntoView({ block: 'nearest' })
+    const nav = navRef.current
+    const el = nav?.querySelector('.nav-active')
+    if (!nav || !el) return
+    const navRect = nav.getBoundingClientRect()
+    const elRect = el.getBoundingClientRect()
+    if (elRect.top < navRect.top) {
+      nav.scrollTop -= navRect.top - elRect.top
+    } else if (elRect.bottom > navRect.bottom) {
+      nav.scrollTop += elRect.bottom - navRect.bottom
+    }
   }, [location.pathname])
 
   useEffect(() => {
@@ -505,7 +518,7 @@ export default function Sidebar() {
         aria-hidden={sidebarHidden || undefined}
         inert={sidebarHidden || undefined}
         className={cn(
-          'fixed left-0 top-0 h-full z-40 flex flex-col overflow-x-hidden',
+          'fixed left-0 top-0 h-full max-h-dvh z-40 flex flex-col overflow-hidden',
           'app-sidebar border-r border-surface-700/30',
           // Native-app feel: a spring-like curve instead of linear ease
           'transition-[width,transform] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]',
@@ -572,7 +585,7 @@ export default function Sidebar() {
         </div>
 
         {/* Navigation */}
-        <nav ref={navRef} className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain py-3 px-2 pb-6 space-y-4 [scrollbar-gutter:stable] [mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]">
+        <nav ref={navRef} className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain py-3 px-2 pb-6 space-y-4 [scrollbar-gutter:stable]">
           {shownSections.map((section) => (
             <div key={section.label}>
               {/* Label stays in the DOM when collapsed, just

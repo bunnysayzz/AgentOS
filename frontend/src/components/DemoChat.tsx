@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
+import { QueryClientContext } from '@tanstack/react-query'
+import { invalidateSpend } from '@/api/invalidateSpend'
 import { Link } from 'react-router-dom'
 import { demoChat, type DemoAgent, type DemoChatMessage } from '@/services/demo'
 import Panel from '@/components/Panel'
@@ -13,6 +15,7 @@ import {
   StopIcon,
 } from '@/components/Icons'
 import { apiErrorDetail, apiErrorStatus, isAbortOrTimeoutError } from '../utils/apiError'
+import { formatCostUsd } from '../utils/cost'
 
 /** Guest chat with one published demo agent (P1: capped demo-provider chat).
 
@@ -63,6 +66,9 @@ export default function DemoChat({
    * dashboard usage cards from the same ledger this reply came from. */
   onRunComplete?: () => void
 }) {
+  // Optional: DemoChat also renders standalone (tests, embeds)
+  // without a QueryClientProvider; spend invalidation is best effort.
+  const queryClient = useContext(QueryClientContext)
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [input, setInput] = useState(() => initialMessage || sessionStorage.getItem(draftKey(agent.id)) || '')
   const [sending, setSending] = useState(false)
@@ -150,6 +156,10 @@ export default function DemoChat({
           costUsd: data.cost_usd,
         },
       ])
+      // Guest chat spend lands in the demo workspace ledger (#441):
+      // mark usage stale here so every host page agrees, not only
+      // the dashboard that remembered to pass onRunComplete.
+      if (queryClient) invalidateSpend(queryClient)
       onRunComplete?.()
       if (data.remainingMinute != null || data.remainingHour != null) {
         setRemaining({ minute: data.remainingMinute, hour: data.remainingHour })
@@ -399,7 +409,7 @@ export default function DemoChat({
                       {'completed'}
                       {(m.totalTokens != null || m.costUsd != null || m.runId) && ' Receipt'}
                       {m.totalTokens != null && ` · ${m.totalTokens.toLocaleString()} tokens`}
-                      {m.costUsd != null && ` · $${m.costUsd.toFixed(6)}`}
+                      {m.costUsd != null && ` · ${formatCostUsd(m.costUsd)}`}
                       {m.runId && ` · run ${m.runId.slice(0, 8)}`}
                     </p>
                     <button

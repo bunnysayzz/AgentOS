@@ -101,6 +101,20 @@ async def _link_child_run(
         run_store.refresh_child_usage(db, run)
 
 
+def _all_members_failed_error(member_results: list) -> str:
+    """Envelope error when every member failed, with the first cause.
+
+    "all members failed" alone hid the provider/key reason that was
+    sitting in the child run (#434); name the first failing member
+    and its error so the run panel shows what to fix.
+    """
+    for member, summary in member_results:
+        if summary.get("status") != "completed" and summary.get("error"):
+            name = member.get("agent_name") or summary.get("agent_name") or "member"
+            return f"all members failed; first failure: {name}: {summary['error']}"[:500]
+    return "all members failed"
+
+
 class OrchestratorRunError(Exception):
     """An orchestrator run failed for a reason the caller should report."""
 
@@ -638,7 +652,7 @@ async def _run_sequential(
     if await _parent_cancel_requested(db, run):
         return None, "Run cancelled.", child_runs, attempts, "cancelled", None
     if failures == len(members):
-        return None, "all members failed", child_runs, attempts, None, None
+        return None, _all_members_failed_error(member_results), child_runs, attempts, None, None
     if supervisor is not None:
         synthesis = await _synthesize(
             db, run, orchestrator, supervisor, input_text, member_results,
@@ -740,7 +754,7 @@ async def _run_parallel(
             member_results, child_runs, attempts, input_text,
         )
     if all(s.get("status") != "completed" for _, s in member_results):
-        return None, "all members failed", child_runs, attempts, None, None
+        return None, _all_members_failed_error(member_results), child_runs, attempts, None, None
     if supervisor is not None:
         synthesis = await _synthesize(
             db, run, orchestrator, supervisor, input_text, member_results,
@@ -793,16 +807,30 @@ async def run_orchestrator(
             # here, clearly, instead of dying inside the team loop
             # on a supervisor that no longer exists.
             raise OrchestratorRunError("supervisor deleted, rebind a supervisor")
-        result = await supervisor_service.run_team(
-            db, orchestrator, input_text,
-            session_id=session_id,
-            user_id=user_id,
-            budget_overrides=budget_overrides,
-            max_handoffs=max_handoffs,
-            existing_run=existing_run,
-            trigger_source=trigger_source,
-            orchestrator_id=str(orchestrator["id"]),
-        )
+        try:
+            result = await supervisor_service.run_team(
+                db, orchestrator, input_text,
+                session_id=session_id,
+                user_id=user_id,
+                budget_overrides=budget_overrides,
+                max_handoffs=max_handoffs,
+                existing_run=existing_run,
+                trigger_source=trigger_source,
+                orchestrator_id=str(orchestrator["id"]),
+            )
+        except supervisor_service.TeamRunError as exc:
+            # run_team raises TeamRunError for pre-run failures (a
+            # member/supervisor that is gone, paused, or has no usable
+            # provider). The orchestrator endpoint only maps
+            # OrchestratorRunError to a readable 400; letting
+            # TeamRunError escape landed as a generic 500 with the
+            # cause only in logs (#434).
+            raise OrchestratorRunError(str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 - surface the cause, never a bare 500
+            logger.exception("supervisor orchestrator run failed: %s", exc)
+            raise OrchestratorRunError(
+                f"orchestrator run failed: {exc}"[:500]
+            ) from exc
         result["strategy"] = "supervisor"
         return result
 

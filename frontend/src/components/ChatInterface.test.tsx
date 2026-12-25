@@ -431,7 +431,7 @@ describe('ChatInterface receipt (#431)', () => {
     expect(receipt).toHaveAttribute('title', 'Run 12345678-aaaa')
     const invalidated = invalidate.mock.calls.map((c) => (c[0] as any)?.queryKey)
     expect(invalidated).toContainEqual(['budget', 'ws-1'])
-    expect(invalidated).toContainEqual(['budget-breakdown', 'ws-1', 'monthly'])
+    expect(invalidated).toContainEqual(['budget-breakdown', 'ws-1'])
     expect(invalidated).toContainEqual(['dashboard-stats'])
     invalidate.mockRestore()
     vi.unstubAllGlobals()
@@ -456,5 +456,16 @@ describe('ChatInterface receipt (#431)', () => {
     await user.type(await screen.findByPlaceholderText('Type a message...'), 'do it{enter}')
     const receipt = await screen.findByTestId('chat-receipt')
     expect(receipt.textContent).toBe('Receipt · 850 ms · 8 tokens · $0.02 · run abcdef12')
+  })
+  it('a paused agent reads Paused, not green Ready (#441)', async () => {
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <ChatInterface title="Agent Chat" placeholder="Type a message..." workspaceId="ws-1" agentId="agent-1" agentStatus="paused" showProviderSelector={false} />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('Paused')).toBeInTheDocument()
+    expect(screen.queryByText('Ready')).not.toBeInTheDocument()
   })
 })

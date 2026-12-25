@@ -56,7 +56,7 @@ describe('ModelCatalog counts', () => {
     })
     expect(screen.getAllByText('2')).toHaveLength(2) // Total Models + Active
     expect(screen.getByText('1')).toBeInTheDocument() // Total Calls
-    expect(screen.getByText('$0.500000')).toBeInTheDocument() // Total Cost
+    expect(screen.getByText('$0.50')).toBeInTheDocument() // Total Cost
     expect(screen.getByText('150 tokens')).toBeInTheDocument()
     expect(screen.queryByText('…')).not.toBeInTheDocument()
   })

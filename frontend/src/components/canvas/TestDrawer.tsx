@@ -6,6 +6,8 @@ import { toast } from '@/stores/toastStore'
 import { executeCanvasWorkflow, startCanvasWorkflow } from '@/services/graphql'
 import type { WF } from '@/pages/WorkflowDetail'
 import { keys } from '@/api/keys'
+import { invalidateSpend } from '@/api/invalidateSpend'
+import { formatCostUsd } from '../../utils/cost'
 
 interface FormField {
   name: string
@@ -33,7 +35,7 @@ interface TestPreflight {
 
 function fmtUsd(n: number | null | undefined): string {
   if (n === null || n === undefined) return 'unlimited'
-  return `$${Number(n).toFixed(4)}`
+  return `${formatCostUsd(Number(n))}`
 }
 
 /**
@@ -181,6 +183,7 @@ export default function TestDrawer({
       return execution
     },
     onSuccess: (execution) => {
+      invalidateSpend(qc, wsId)
       setLastRunId(execution.id)
       toast.success('Test run started', 'Watch the nodes light up on the canvas.')
       onRunStarted(execution.id)

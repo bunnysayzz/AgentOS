@@ -41,6 +41,7 @@ import type { WF } from './WorkflowDetail'
 import { keys } from '@/api/keys'
 import { useIsGuest } from '@/utils/guest'
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
+import { formatCostUsd } from '../utils/cost'
 
 const nodeTypes = { canvas: NodeCard, trigger: TriggerNode }
 const edgeTypes = { canvas: CanvasEdge }
@@ -1177,7 +1178,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           </button>
           {lastRun && lastRun.total_cost_usd != null && (
             <span className="chip text-xs" title="Cost of the last run">
-              Last run: ${Number(lastRun.total_cost_usd).toFixed(4)}
+              Last run: {formatCostUsd(Number(lastRun.total_cost_usd))}
             </span>
           )}
           <button
@@ -1355,7 +1356,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             <span className="text-surface-300">{activeExecution.total_tokens} tokens</span>
           )}
           {activeExecution.total_cost_usd != null && (
-            <span className="text-surface-300">${Number(activeExecution.total_cost_usd).toFixed(4)}</span>
+            <span className="text-surface-300">{formatCostUsd(Number(activeExecution.total_cost_usd))}</span>
           )}
           {failedNode && (
             // V-P2-12: the failure reason wraps to two lines at full

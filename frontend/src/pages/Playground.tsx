@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { useQuery, useMutation } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { buildRunContinuePath } from '@/api/streaming'
 import { apiErrorMessage } from '@/types/api'
@@ -17,12 +17,14 @@ import { postRunOutcome } from '@/api/runOutcome'
 import TabBar from '@/components/TabBar'
 import { BotIcon, GitBranchIcon, LogInIcon, PlayIcon, UsersIcon } from '@/components/Icons'
 import { keys } from '@/api/keys'
+import { invalidateSpend } from '@/api/invalidateSpend'
 
 type PlaygroundKind = 'agent' | 'orchestrator' | 'team'
 
 interface AgentItem {
   id: string
   name: string
+  status?: string
 }
 
 interface OrchestratorItem {
@@ -209,6 +211,7 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
   // chat bubble and the inspector, through the runs continue
   // endpoint (the same mechanism the agent runs API already had;
   // the team and orchestrator routers got it in this change too).
+  const qc = useQueryClient()
   const decideMutation = useMutation({
     mutationFn: async ({ decision, runId, editedArgs }: { decision: 'approve' | 'reject' | 'edit'; runId: string; editedArgs?: Record<string, unknown> }) => {
       const sel = selectionRef.current
@@ -228,6 +231,7 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
       return data as { status?: string; output?: string | null; error?: string | null; usage?: RunEvent['usage'] }
     },
     onSuccess: (data, { runId }) => {
+      invalidateSpend(qc, wsId)
       const status = data?.status
       if (status === 'completed' || data?.output) {
         handleRunEvent({ type: 'run_completed', run_id: runId, status: status || 'completed', output: data.output ?? undefined, usage: data.usage })
@@ -362,6 +366,7 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
             onRunEvent={handleRunEvent}
             onRunDecision={handleRunDecision}
             runStatus={status}
+            agentStatus={kind === 'agent' ? (selected as AgentItem).status : undefined}
             showProviderSelector={false}
             title={selected.name}
             height="560px"

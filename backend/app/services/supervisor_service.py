@@ -363,12 +363,30 @@ async def run_team(
         parts.append(f"Original request: {handoff['original_request']}")
         parts.append("Reply with only the result of this task.")
         worker_input = "\n\n".join(parts)
-        result = await agent_runtime.run_agent(
-            db, member["agent"], worker_input,
-            session_id=str(run["session_id"]),
-            user_id=user_id, store_memory=False,
-            trigger_source=trigger_source,
-        )
+        try:
+            result = await agent_runtime.run_agent(
+                db, member["agent"], worker_input,
+                session_id=str(run["session_id"]),
+                user_id=user_id, store_memory=False,
+                trigger_source=trigger_source,
+            )
+        except Exception as exc:  # noqa: BLE001 - a member crash fails its task, not the run
+            # run_agent normally returns a failed envelope (provider
+            # 401 included); if it ever raises instead, the supervisor
+            # still gets the cause as a tool result instead of the
+            # whole run dying as a generic 500 (#434).
+            logger.exception("member run for %s raised: %s", member["agent_name"], exc)
+            result = {
+                "run_id": None,
+                "status": "failed",
+                "output": None,
+                "error": (
+                    f"{member['agent_name']} could not run: {exc}. "
+                    "Check that agent's provider and model in Providers, "
+                    "then retry."
+                )[:500],
+                "usage": {},
+            }
         child_id = result.get("run_id")
         child_row = await run_store.get_run(db, str(child_id)) if child_id else None
         if child_row is not None:

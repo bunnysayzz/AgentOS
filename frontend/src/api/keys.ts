@@ -155,6 +155,9 @@ export const keys = {
     ['budget-costs', wsId, period] as const,
   budgetBreakdown: (wsId: QueryKeyId, period: 'daily' | 'monthly') =>
     ['budget-breakdown', wsId, period] as const,
+  // Prefix forms for invalidateSpend (#435): both periods at once.
+  budgetBreakdownPrefix: (wsId: QueryKeyId) => ['budget-breakdown', wsId] as const,
+  budgetCostsPrefix: (wsId: QueryKeyId) => ['budget-costs', wsId] as const,
   mcpModels: (provider?: string) =>
     (provider === undefined ? ['mcp-models'] as const : ['mcp-models', provider] as const),
   mcpCalls: ['mcp-calls'] as const,

@@ -1499,6 +1499,7 @@ type Mutation {
   updateBudget(workspaceId: ID!, input: BudgetUpdateInput!): Budget!
   invokeConnectorAction(workspaceId: ID!, connectionId: ID!, actionName: String!, params: JSON = null): ConnectorActionResult!
   createEvaluationSuite(workspaceId: ID!, input: EvaluationSuiteCreateInput!): EvaluationSuite!
+  deleteEvaluationSuite(workspaceId: ID!, suiteId: ID!): EvaluationSuite!
   addEvaluationTestCase(workspaceId: ID!, suiteId: ID!, input: EvaluationTestCaseInput!): EvaluationTestCase!
   createEvaluationRun(workspaceId: ID!, input: EvaluationRunCreateInput!): EvaluationRun!
   addEvaluationResult(workspaceId: ID!, runId: ID!, input: EvaluationResultInput!): EvaluationResult!

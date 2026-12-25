@@ -68,6 +68,29 @@ def get_eval_suite(db: AnyDB, suite_id: str) -> dict | None:
     return db.get(EVAL_SUITES, suite_id)
 
 
+def delete_eval_suite(db: AnyDB, workspace_id: str, suite_id: str) -> dict | None:
+    """Delete a suite and every run that belongs to it (#438).
+
+    Returns the deleted suite row with ``deleted_runs`` counted, or
+    None when the suite does not exist in this workspace. Runs are
+    deleted first so a failure mid-way never leaves orphan runs
+    pointing at a suite that is gone. Spend ledger rows are not
+    touched: deleting a suite cleans up the suite, it does not
+    rewrite what past runs cost.
+    """
+    suite = db.get(EVAL_SUITES, suite_id)
+    if not suite or str(suite.get("workspace_id") or "") != str(workspace_id):
+        return None
+    runs = [
+        r for r in db.query(EVAL_RUNS, "suite_id", suite_id)
+        if str(r.get("workspace_id") or "") == str(workspace_id)
+    ]
+    for run in runs:
+        db.delete(EVAL_RUNS, str(run["id"]))
+    db.delete(EVAL_SUITES, suite_id)
+    return {**suite, "deleted_runs": len(runs)}
+
+
 def add_test_case(
     db: AnyDB,
     suite_id: str,

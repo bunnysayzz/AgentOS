@@ -54,7 +54,7 @@ describe('ABTesting', () => {
 
   it.each([
     ['string detail', 'Test not found', 'Test not found'],
-    ['validation error list', [{ msg: 'Name is too long' }], undefined],
+    ['validation error list', [{ msg: 'Name is too long' }], 'Name is too long'],
   ])('handles a create failure with %s', async (_, detail, message) => {
     const error = Object.assign(new AxiosError('Create failed'), { response: { data: { detail } } })
     vi.mocked(api.post).mockRejectedValueOnce(error)

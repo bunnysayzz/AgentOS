@@ -7,10 +7,10 @@
  * toast.error('…', apiErrorMessage(err))` and never touch `any`.
  */
 
-import { isSafeDisplayMessage } from '@/utils/apiError'
+import { formatValidationDetail, isSafeDisplayMessage } from '@/utils/apiError'
 
 export interface ApiErrorBody {
-  detail?: string
+  detail?: string | { loc?: unknown; msg?: unknown }[]
   message?: string
 }
 
@@ -43,6 +43,8 @@ export function apiErrorMessage(err: unknown, fallback = 'Something went wrong')
     if (typeof data === 'string' && data) return isSafeDisplayMessage(data) ? data : fallback
     if (data && typeof data === 'object') {
       if (typeof data.detail === 'string' && data.detail) return isSafeDisplayMessage(data.detail) ? data.detail : fallback
+      const validation = formatValidationDetail(data.detail)
+      if (validation) return validation
       if (typeof data.message === 'string' && data.message) return isSafeDisplayMessage(data.message) ? data.message : fallback
     }
     // A GraphQL errors array carries the server's own short message;
@@ -65,9 +67,9 @@ export function apiErrorMessage(err: unknown, fallback = 'Something went wrong')
 /**
  * Like apiErrorMessage, but returns undefined when there is no detail -
  * for `toast.error(title, apiErrorDetail(err))`, preserving the old
- * behaviour of showing no message instead of a generic one. Only a
- * string detail counts: a validation-error list is not a message, and
- * the Error's own message is not the server's detail.
+ * behaviour of showing no message instead of a generic one. A 422
+ * validation list is formatted field by field (#439); the Error's
+ * own message is not the server's detail.
  */
 export function apiErrorDetail(err: unknown): string | undefined {
   if (typeof err === 'string') return isSafeDisplayMessage(err) ? err || undefined : undefined
@@ -75,6 +77,7 @@ export function apiErrorDetail(err: unknown): string | undefined {
     const data = err.response?.data
     if (typeof data === 'string') return isSafeDisplayMessage(data) ? data || undefined : undefined
     if (data && typeof data === 'object' && typeof data.detail === 'string') return isSafeDisplayMessage(data.detail) ? data.detail || undefined : undefined
+    if (data && typeof data === 'object') return formatValidationDetail(data.detail)
     return undefined
   }
   return undefined

@@ -314,18 +314,25 @@ describe('Sidebar brand link', () => {
     }
   })
 
-  it('scrolls the active entry into view on navigation (bug 17)', async () => {
-    // In a short window the entries below the fold are only reachable by
-    // scrolling the sidebar, and the active entry can sit below the fold
-    // unseen. Navigation brings the active entry into view.
+  it('scrolls only the nav container to the active entry (#437)', async () => {
+    // In a short window the active entry can sit below the fold.
+    // Navigation scrolls the nav container itself, never
+    // scrollIntoView: that scrolled every ancestor (the aside and
+    // the page), hid the top entries, and matched the footer
+    // Settings button too.
     const scrollSpy = vi.fn()
     Element.prototype.scrollIntoView = scrollSpy as unknown as typeof Element.prototype.scrollIntoView
     renderSidebar('/providers')
 
     const providers = await screen.findByRole('link', { name: 'Providers' })
     expect(providers).toHaveClass('nav-active')
-    expect(scrollSpy).toHaveBeenCalled()
-    expect(scrollSpy.mock.instances[0]).toBe(providers)
+    expect(scrollSpy).not.toHaveBeenCalled()
+    // One scroller only: the aside clips, the nav scrolls, and the
+    // footer stays a fixed row below it.
+    const aside = providers.closest('aside')
+    expect(aside).toHaveClass('overflow-hidden')
+    expect(providers.closest('nav')).toHaveClass('overflow-y-auto')
+    expect(screen.getByRole('button', { name: 'Settings' }).closest('nav')).toBeNull()
   })
 
   it('section labels are visible when the sidebar is expanded', async () => {

@@ -9,6 +9,7 @@ import api from '@/services/api'
 import { keys } from '@/api/keys'
 import { toast } from '@/stores/toastStore'
 import { apiErrorDetail } from '@/types/api'
+import { formatCostUsd } from '../utils/cost'
 
 /* Batch 10 governance panel (#409 to #414). One component, two homes:
    the Budget page gets the workspace view (simulator, cost truth,
@@ -17,11 +18,7 @@ import { apiErrorDetail } from '@/types/api'
    real governance API; nothing here is decorative. */
 
 export function formatCost(value: number | null | undefined): string {
-  if (value == null) return 'unknown'
-  if (value === 0) return '$0.00'
-  const text = value.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')
-  const decimals = text.split('.')[1]?.length ?? 0
-  return '$' + (decimals < 2 ? value.toFixed(2) : text)
+  return formatCostUsd(value)
 }
 
 interface Quarantine {

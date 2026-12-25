@@ -5,6 +5,7 @@ import {
 } from '@/components/Icons'
 import { cn } from '@/utils/cn'
 import { EVAL_STATUS_COLOR, fmtDate, type EvalRun, type Regression } from '@/components/evaluations/types'
+import { formatCostUsd } from '../../utils/cost'
 
 interface RunDetailProps {
   run: EvalRun
@@ -80,7 +81,7 @@ export default function RunDetail({
           </div>
           <div className="p-3 rounded-xl bg-surface-800/50 border border-surface-700/30">
             <p className="text-[11px] text-surface-500">Spend</p>
-            <p className="text-lg font-bold text-surface-100">${(run.summary.total_cost_usd ?? 0).toFixed(4)}</p>
+            <p className="text-lg font-bold text-surface-100">{formatCostUsd((run.summary.total_cost_usd ?? 0))}</p>
             <p className="text-[11px] text-surface-500">{(run.summary.total_tokens ?? 0).toLocaleString()} tokens</p>
           </div>
           <div className="p-3 rounded-xl bg-surface-800/50 border border-surface-700/30">

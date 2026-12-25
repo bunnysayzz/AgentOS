@@ -24,6 +24,8 @@ import { deletedWithUndo } from '@/utils/trash'
 import { cn } from '@/utils/cn'
 import { apiErrorMessage, type ExecutionGraph, type WorkflowExecution } from '@/types/api'
 import { keys } from '@/api/keys'
+import { invalidateSpend } from '@/api/invalidateSpend'
+import { formatCostUsd } from '../utils/cost'
 
 export interface WF {
   id: string
@@ -128,7 +130,7 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
     },
   })
 
-  const invalidateExecs = () => qc.invalidateQueries({ queryKey: keys.wfExecutions(workflowId) })
+  const invalidateExecs = () => { qc.invalidateQueries({ queryKey: keys.wfExecutions(workflowId) }); invalidateSpend(qc, wsId) }
 
   // Test run: executes the workflow for real with test input and opens the
   // new execution's live graph. There is no server-side dry-run endpoint
@@ -421,7 +423,7 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
                           <span className="chip text-xs capitalize flex-shrink-0">{child.status ?? 'unknown'}</span>
                           <span className="truncate">{child.agent_name ?? child.agent_id ?? 'agent'}</span>
                           <span className="text-surface-500 ml-auto flex-shrink-0">
-                            {child.total_tokens ?? 0} tokens · ${Number(child.cost_usd || 0).toFixed(5)}
+                            {child.total_tokens ?? 0} tokens · {formatCostUsd(Number(child.cost_usd || 0))}
                           </span>
                         </div>
                       ))}

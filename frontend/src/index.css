@@ -468,6 +468,18 @@
            disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100;
   }
 
+  /* Read-only surfaces disable a whole fieldset (guest canvas
+     inspector, #441): native controls dim, but our custom
+     input/button styling overrides that, so disabled controls
+     looked enabled. Dim them explicitly. */
+  fieldset:disabled input,
+  fieldset:disabled select,
+  fieldset:disabled textarea,
+  fieldset:disabled button {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
   .icon-btn:focus-visible {
     outline: 2px solid hsl(var(--primary-400));
     outline-offset: 1px;

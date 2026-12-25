@@ -94,6 +94,24 @@ async def get_suite(
     return suite
 
 
+@router.delete("/suites/{suite_id}")
+async def delete_suite(
+    workspace_id: str,
+    suite_id: str,
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
+):
+    """Delete a suite and its runs (Admin+, #438)."""
+    workspace = await require_workspace_access(
+        db, current_user, workspace_id,
+        required_scope="admin", minimum_role=MembershipRole.ADMIN,
+    )
+    deleted = eval_service.delete_eval_suite(db, workspace["id"], suite_id)
+    if deleted is None:
+        raise HTTPException(status_code=404, detail="Suite not found")
+    return {"deleted": True, "suite_id": suite_id, "deleted_runs": deleted["deleted_runs"]}
+
+
 @router.post("/suites/{suite_id}/test-cases")
 async def add_test_case(
     workspace_id: str,

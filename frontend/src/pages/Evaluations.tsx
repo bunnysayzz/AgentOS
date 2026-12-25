@@ -14,8 +14,11 @@ import SuiteDetail from '@/components/evaluations/SuiteDetail'
 import RunDetail from '@/components/evaluations/RunDetail'
 import type { EvalAgent, EvalRun, EvalSuite, Regression } from '@/components/evaluations/types'
 import { keys } from '@/api/keys'
+import { invalidateSpend } from '@/api/invalidateSpend'
 import { SkeletonCard } from '@/components/Skeleton'
 import { ListErrorCard } from '@/components/StaleBadge'
+import { confirm } from '@/stores/confirmStore'
+import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
 
 export default function Evaluations() {
   const wsId = useWorkspaceId()
@@ -28,6 +31,7 @@ export default function Evaluations() {
 
 function EvaluationsContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
+  const { canAdmin } = useWorkspaceRole(wsId)
 
   const [showCreateSuite, setShowCreateSuite] = useState(false)
   const [suiteName, setSuiteName] = useState('')
@@ -77,6 +81,23 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
     onError: (err: unknown) => toast.error('Failed to create suite', apiErrorMessage(err)),
   })
 
+  const { mutate: deleteSuite } = useMutation({
+    mutationFn: (suiteId: string) =>
+      api.delete(`/workspaces/${wsId}/evaluations/suites/${suiteId}`).then((r) => r.data),
+    onSuccess: (data, suiteId) => {
+      qc.invalidateQueries({ queryKey: keys.evalSuites(wsId) })
+      qc.invalidateQueries({ queryKey: keys.evalRuns(wsId, suiteId) })
+      if (selectedSuiteId === suiteId) {
+        setSelectedSuiteId(null)
+        setSelectedRunId(null)
+        setRegression(null)
+      }
+      const runs = Number(data?.deleted_runs ?? 0)
+      toast.success('Suite deleted', runs ? `Deleted with ${runs} run${runs === 1 ? '' : 's'}.` : 'The suite was deleted.')
+    },
+    onError: (err: unknown) => toast.error('Failed to delete suite', apiErrorMessage(err)),
+  })
+
   const { mutateAsync: addTestCase, isPending: addingTc } = useMutation({
     mutationFn: (d: { input: string; expected_output?: string; criteria?: string }) =>
       api.post(`/workspaces/${wsId}/evaluations/suites/${selectedSuiteId}/test-cases`, d).then((r) => r.data),
@@ -113,6 +134,7 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
     mutationFn: () => api.post<EvalRun>(`/workspaces/${wsId}/evaluations/runs/${selectedRunId}/complete`).then((r) => r.data),
     onSuccess: (run) => {
       qc.invalidateQueries({ queryKey: keys.evalRuns(wsId, selectedSuiteId) })
+      invalidateSpend(qc, wsId)
       setSelectedRunId(run.id)
       setRegression(null)
       toast.success('Run completed')
@@ -124,6 +146,7 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
     mutationFn: () => api.post<EvalRun>(`/workspaces/${wsId}/evaluations/runs/${selectedRunId}/execute`).then((r) => r.data),
     onSuccess: (run) => {
       qc.invalidateQueries({ queryKey: keys.evalRuns(wsId, selectedSuiteId) })
+      invalidateSpend(qc, wsId)
       setSelectedRunId(run.id)
       setRegression(null)
       toast.success('Run executed', `Pass rate ${run.summary?.pass_rate ?? 0}%`)
@@ -235,6 +258,12 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
           onSelect={(id) => { setSelectedSuiteId(id); setSelectedRunId(null); setRegression(null) }}
           onRefresh={() => qc.invalidateQueries({ queryKey: keys.evalSuites(wsId) })}
           onNewSuite={() => setShowCreateSuite(true)}
+          onDeleteSuite={canAdmin ? (suite) => confirm.danger(
+            'Delete suite?',
+            `Delete "${suite.name}" and all its runs? This cannot be undone. Spend already recorded stays in the budget ledger.`,
+            async () => deleteSuite(suite.id),
+            'Delete suite',
+          ) : undefined}
         />
         <SuiteDetail
           suite={selectedSuite}

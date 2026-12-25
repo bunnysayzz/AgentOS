@@ -93,3 +93,54 @@ describe('describeFailure', () => {
     expect(describeFailure('Agents', err).message).toBe('Workspace not found')
   })
 })
+
+describe('422 validation detail (#439)', () => {
+  const budgetErr = {
+    response: {
+      status: 422,
+      data: {
+        detail: [
+          {
+            loc: ['body', 'monthly_limit_usd'],
+            msg: 'Input should be greater than or equal to 0',
+            type: 'greater_than_equal',
+          },
+        ],
+      },
+    },
+  }
+
+  it('formats the validation list field by field instead of dropping it', async () => {
+    const { apiErrorDetail, apiFieldErrors } = await import('./apiError')
+    expect(apiErrorDetail(budgetErr)).toBe(
+      'Monthly limit: Input should be greater than or equal to 0',
+    )
+    expect(apiFieldErrors(budgetErr)).toEqual({
+      monthly_limit_usd: 'Input should be greater than or equal to 0',
+    })
+  })
+
+  it('shows the invite email reason', async () => {
+    const { apiErrorDetail } = await import('./apiError')
+    const inviteErr = {
+      response: {
+        status: 422,
+        data: {
+          detail: [
+            { loc: ['body', 'email'], msg: 'value is not a valid email address', type: 'value_error' },
+          ],
+        },
+      },
+    }
+    expect(apiErrorDetail(inviteErr)).toBe('Email: value is not a valid email address')
+  })
+
+  it('caps a long validation list', async () => {
+    const { formatValidationDetail } = await import('./apiError')
+    const detail = ['a', 'b', 'c', 'd', 'e'].map((f) => ({
+      loc: ['body', f],
+      msg: 'is required',
+    }))
+    expect(formatValidationDetail(detail)).toContain('and 2 more')
+  })
+})

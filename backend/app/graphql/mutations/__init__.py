@@ -52,6 +52,7 @@ from app.graphql.mutations.evaluations import (
     resolve_complete_evaluation_run,
     resolve_create_evaluation_run,
     resolve_create_evaluation_suite,
+    resolve_delete_evaluation_suite,
     resolve_execute_evaluation_run,
 )
 from app.graphql.mutations.executions import (
@@ -203,6 +204,7 @@ __all__ = [
     "resolve_create_artifact",
     "resolve_create_evaluation_run",
     "resolve_create_evaluation_suite",
+    "resolve_delete_evaluation_suite",
     "resolve_create_invite",
     "InvokeMcpToolPayload",
     "resolve_create_mcp_server",

@@ -18,8 +18,10 @@ import { toast } from '@/stores/toastStore'
 import { confirm } from '@/stores/confirmStore'
 import { apiErrorMessage } from '@/types/api'
 import { keys } from '@/api/keys'
+import { invalidateSpend } from '@/api/invalidateSpend'
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
 import { useIsGuest } from '@/utils/guest'
+import { formatCostUsd } from '../utils/cost'
 
 interface TeamMember {
   agent_id: string
@@ -97,6 +99,7 @@ function TeamsContent({ wsId }: { wsId: string }) {
   const [form, setForm] = useState(DEFAULT_FORM)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [runInput, setRunInput] = useState('')
+  const [runError, setRunError] = useState<string | null>(null)
   const [runResult, setRunResult] = useState<TeamRunResult | null>(null)
 
   const { data: teamsData, isLoading, isError, refetch } = useQuery({
@@ -198,15 +201,20 @@ function TeamsContent({ wsId }: { wsId: string }) {
   const { mutate: runTeam, isPending: running } = useMutation({
     mutationFn: (input: string) =>
       api.post<TeamRunResult>(`/workspaces/${wsId}/teams/${selectedId}/runs`, { input }).then((r) => r.data),
+    onMutate: () => { setRunResult(null); setRunError(null) },
     onSuccess: (data) => {
       setRunResult(data)
       qc.invalidateQueries({ queryKey: keys.teamRuns(wsId, selectedId) })
-      qc.invalidateQueries({ queryKey: keys.dashboardStats(wsId) })
+      invalidateSpend(qc, wsId)
       if (data.status !== 'completed') {
         toast.error('Team run failed', data.error || 'The supervisor run failed.')
       }
     },
-    onError: (err: unknown) => toast.error('Could not run team', apiErrorMessage(err)),
+    onError: (err: unknown) => {
+      const message = apiErrorMessage(err, 'Could not run team')
+      setRunError(message)
+      toast.error('Could not run team', message)
+    },
   })
 
   // Runs for the selected team, newest first, with trigger source.
@@ -242,7 +250,7 @@ function TeamsContent({ wsId }: { wsId: string }) {
               className="btn-primary flex items-center gap-2"
               title="Creating teams needs an account"
             >
-              <PlusIcon size={16} /> New team
+              Sign in to create a team
             </Link>
           ) : canWrite && !agentsLoading && agents.length === 0 ? (
             <Link to="/agents" className="btn-primary flex items-center gap-2">
@@ -376,12 +384,22 @@ function TeamsContent({ wsId }: { wsId: string }) {
               >
                 <PlayIcon size={14} /> Open in Playground
               </Link>
+              {runError && (
+                <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3" role="alert">
+                  <p className="text-sm text-red-300 break-words whitespace-pre-wrap">{runError}</p>
+                  <p className="mt-2 flex flex-wrap gap-3 text-xs">
+                    <Link to="/logs" className="text-primary-400 hover:underline">View logs</Link>
+                    <Link to="/graphs" className="text-primary-400 hover:underline">View traces</Link>
+                    <Link to="/providers" className="text-primary-400 hover:underline">Check provider keys</Link>
+                  </p>
+                </div>
+              )}
               {runResult && (
                 <div className="space-y-3">
                   <p className="text-sm">
                     Status: <strong>{runResult.status}</strong>
                     {' · '}Handoffs: {runResult.handoffs}/{runResult.max_handoffs}
-                    {' · '}Total: {runResult.total_usage.total_tokens} tokens, ${runResult.total_usage.cost_usd.toFixed(5)}
+                    {' · '}Total: {runResult.total_usage?.total_tokens ?? 0} tokens, {formatCostUsd(runResult.total_usage?.cost_usd)}
                   </p>
                   {runResult.output && (
                     <div>
@@ -390,7 +408,7 @@ function TeamsContent({ wsId }: { wsId: string }) {
                     </div>
                   )}
                   {runResult.error && (
-                    <p className="text-sm text-red-600">{runResult.error}</p>
+                    <p className="text-sm text-red-600 break-words whitespace-pre-wrap" role="alert">{runResult.error}</p>
                   )}
                   <div>
                     <p className="microlabel">Sub-runs</p>
@@ -399,10 +417,10 @@ function TeamsContent({ wsId }: { wsId: string }) {
                         <li key={child.run_id} className="rounded border border-[var(--hatch-widget-border)] p-2 text-sm">
                           <p>
                             <strong>{child.agent_name}</strong> ({child.role}) - {child.status}
-                            {' · '}{child.usage.total_tokens} tokens, ${child.usage.cost_usd.toFixed(5)}
+                            {' · '}{child.usage?.total_tokens ?? 0} tokens, {formatCostUsd(child.usage?.cost_usd)}
                           </p>
                           {child.output && <p className="whitespace-pre-wrap text-[var(--hatch-widget-muted)]">{child.output}</p>}
-                          {child.error && <p className="text-red-600">{child.error}</p>}
+                          {child.error && <p className="text-red-600 break-words whitespace-pre-wrap">{child.error}</p>}
                         </li>
                       ))}
                     </ul>

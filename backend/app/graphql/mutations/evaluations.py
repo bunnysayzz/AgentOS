@@ -193,3 +193,17 @@ async def resolve_execute_evaluation_run(
     except WorkspaceError as exc:
         raise map_service_error(exc)
     return EvaluationRun.from_row(row)
+
+
+async def resolve_delete_evaluation_suite(
+    info: Info[GraphQLContext, None], workspace_id: str, suite_id: str
+) -> EvaluationSuite:
+    """Delete a suite and its runs. REST twin: DELETE .../suites/{id} (Admin+)."""
+    ctx = info.context
+    require_signed_in(ctx)
+    workspace = await require_workspace(ctx, str(workspace_id), "admin")
+    await _suite_in_workspace(ctx, workspace, suite_id)
+    row = eval_service.delete_eval_suite(ctx.db, str(workspace["id"]), str(suite_id))
+    if row is None:
+        raise _not_found("Suite not found")
+    return EvaluationSuite.from_row(row)

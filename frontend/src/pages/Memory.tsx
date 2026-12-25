@@ -87,31 +87,32 @@ function MemoryContent({ wsId }: { wsId: string }) {
   }
 
   const { mutate: clearSession } = useMutation({
-    mutationFn: () => api.delete(`/workspaces/${wsId}/memory/sessions/${sessionId}`),
+    mutationFn: (targetSessionId: string) => api.delete(`/workspaces/${wsId}/memory/sessions/${targetSessionId}`),
     // Optimistic clear: the entries and the session row leave the
     // caches at once, come back if the delete fails. The invalidate
     // still refetches so the server wins.
-    onMutate: async () => {
-      await qc.cancelQueries({ queryKey: keys.sessionMemory(wsId, sessionId) })
+    onMutate: async (targetSessionId) => {
+      await qc.cancelQueries({ queryKey: keys.sessionMemory(wsId, targetSessionId) })
       await qc.cancelQueries({ queryKey: keys.memorySessions(wsId) })
-      const previousEntries = qc.getQueryData<Entry[]>(keys.sessionMemory(wsId, sessionId))
+      const previousEntries = qc.getQueryData<Entry[]>(keys.sessionMemory(wsId, targetSessionId))
       const previousSessions = qc.getQueryData<SessionSummary[]>(keys.memorySessions(wsId))
-      qc.setQueryData<Entry[]>(keys.sessionMemory(wsId, sessionId), [])
+      qc.setQueryData<Entry[]>(keys.sessionMemory(wsId, targetSessionId), [])
       qc.setQueryData<SessionSummary[]>(keys.memorySessions(wsId), (old) =>
-        Array.isArray(old) ? old.filter((s) => s.session_id !== sessionId) : old,
+        Array.isArray(old) ? old.filter((s) => s.session_id !== targetSessionId) : old,
       )
       return { previousEntries, previousSessions }
     },
-    onError: (_e, _vars, context) => {
-      if (context?.previousEntries) qc.setQueryData(keys.sessionMemory(wsId, sessionId), context.previousEntries)
+    onError: (_e, targetSessionId, context) => {
+      if (context?.previousEntries) qc.setQueryData(keys.sessionMemory(wsId, targetSessionId), context.previousEntries)
       if (context?.previousSessions) qc.setQueryData(keys.memorySessions(wsId), context.previousSessions)
     },
-    onSettled: () => {
-      qc.invalidateQueries({ queryKey: keys.sessionMemory(wsId, sessionId) })
+    onSettled: (_data, _err, targetSessionId) => {
+      qc.invalidateQueries({ queryKey: keys.sessionMemory(wsId, targetSessionId) })
       qc.invalidateQueries({ queryKey: keys.memorySessions(wsId) })
     },
-    onSuccess: () => {
-      setSessionId('')
+    onSuccess: (_data, targetSessionId) => {
+      if (sessionId === targetSessionId) setSessionId('')
+      toast.success('Session deleted', 'Unpinned entries in that session were removed. Pinned entries stay.')
     },
   })
 
@@ -263,7 +264,7 @@ function MemoryContent({ wsId }: { wsId: string }) {
                 Compress old entries (keeps the last 50, summarises the rest)
               </button>
               )}
-              {!isGuest && <button onClick={() => confirm.danger('Clear Session?','This will permanently delete all unpinned memory entries for this session. Pinned entries stay.',async () => clearSession())} className="btn-secondary flex items-center gap-1 text-red-400 hover:text-red-300"><Trash2Icon size={14} />Clear</button>}
+              {!isGuest && <button onClick={() => confirm.danger('Clear Session?','This will permanently delete all unpinned memory entries for this session. Pinned entries stay.',async () => clearSession(sessionId))} className="btn-secondary flex items-center gap-1 text-red-400 hover:text-red-300"><Trash2Icon size={14} />Clear</button>}
             </div>
           )}
         </div>
@@ -315,12 +316,28 @@ function MemoryContent({ wsId }: { wsId: string }) {
                     : 'bg-surface-800/50 border-surface-700/30 hover:border-surface-600',
                 )}
               >
+                <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <p className="text-sm text-surface-200 truncate">{s.preview || 'Untitled session'}</p>
                   <p className="text-[11px] text-surface-500 mt-1">
                     {agentLabel(s)} · {s.entry_count} {s.entry_count === 1 ? 'entry' : 'entries'}
                     {s.first_created_at && ` · started ${new Date(s.first_created_at).toLocaleString()}`}
                   </p>
+                </div>
+                {!isGuest && (
+                  <button
+                    type="button"
+                    aria-label={`Delete session ${s.preview || s.session_id}`}
+                    title="Delete this session"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      confirm.danger('Delete session?', 'This permanently deletes all unpinned memory entries in this session. Pinned entries stay.', async () => clearSession(s.session_id), 'Delete session')
+                    }}
+                    className="p-1.5 rounded-lg text-surface-500 hover:text-red-400 hover:bg-red-500/10 transition-all shrink-0"
+                  >
+                    <Trash2Icon size={14} />
+                  </button>
+                )}
                 </div>
               </div>
             ))}

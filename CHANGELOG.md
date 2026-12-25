@@ -2,6 +2,32 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.54 - 2026-12-25
+
+- Deep UI fixes (#434 to #441). Orchestrator and team runs surface
+  the real failure cause (provider/key errors included) in the run
+  panel with logs, traces and provider links, instead of a generic
+  Internal server error; a member crash fails its task, not the run,
+  and all-members-failed names the first cause. Every run path
+  (chat, playground, eval, orchestrator, team, workflow, approvals,
+  demo guest chat) now invalidates dashboard, budget, breakdown,
+  telemetry and recent-execution usage, and Dashboard/Budget show an
+  updating indicator while refetching instead of stale totals. Tab
+  highlight no longer chases a rebuilding tab strip, Activate and
+  orchestrator Delete no longer clip. The sidebar has one scroller
+  (the nav), fixed header and footer, and no fade overlap. Eval
+  suites can be deleted with their runs (admin, confirm, REST and
+  GraphQL), memory sessions delete from the session list, and the
+  tools Show disabled toggle shows the true list and count. FastAPI
+  422 validation detail is formatted field by field everywhere
+  (budget caps, invites), with field errors in the budget form. One
+  shared micro-cost formatter keeps $0.000005 visible on every
+  surface instead of $0.0000. The 404 and public pages respect the
+  saved light theme, guest create buttons say sign in instead of
+  looking enabled, read-only inspector controls dim, a paused agent
+  reads Paused instead of green Ready, and a stale agent deep link
+  explains the demo reseed and links back to current agents.
+
 ## v0.4.53 - 2026-12-25
 
 - Signed-in chat receipt and budget truth (#431, #432). Assistant

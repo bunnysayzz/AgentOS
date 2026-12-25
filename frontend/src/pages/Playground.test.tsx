@@ -201,7 +201,7 @@ describe('Playground', () => {
 
     // Completion usage from the run_completed event.
     expect(await within(inspector).findByText('150 tokens')).toBeInTheDocument()
-    expect(within(inspector).getByText('$0.00200')).toBeInTheDocument()
+    expect(within(inspector).getByText('$0.002')).toBeInTheDocument()
 
     // The inspector then fetches the stored trace from the same
     // GET .../runs/{runId} payload RunList uses, and renders the
@@ -211,7 +211,7 @@ describe('Playground', () => {
       expect(api.get).toHaveBeenCalledWith('/workspaces/ws1/agents/agent-1/runs/run-1')
     })
     expect(await within(inspector).findByText('Stored trace')).toBeInTheDocument()
-    expect(within(inspector).getByText('$0.00100')).toBeInTheDocument()
+    expect(within(inspector).getByText('$0.001')).toBeInTheDocument()
     expect(within(inspector).getByText('50 tokens')).toBeInTheDocument()
     // The tool name shows in both the live row and the stored trace step.
     expect(within(inspector).getAllByText('web-search')).toHaveLength(2)
@@ -386,7 +386,7 @@ describe('Playground', () => {
     // The run spent real tokens before it ended, and the failed event
     // carries its usage now, so the numbers show.
     expect(await within(inspector).findByText('150 tokens')).toBeInTheDocument()
-    expect(within(inspector).getByText('$0.00200')).toBeInTheDocument()
+    expect(within(inspector).getByText('$0.002')).toBeInTheDocument()
     // And the trace still loads.
     await waitFor(() => {
       expect(api.get).toHaveBeenCalledWith('/workspaces/ws1/agents/agent-1/runs/run-1')

@@ -802,7 +802,7 @@ class TestRetryOnlyOnGenuineFailure:
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["status"] == "failed", body
-        assert body["error"] == "all members failed", body
+        assert body["error"].startswith("all members failed; first failure:"), body
         assert body["handoffs"] == 2, body
         assert [c["agent_name"] for c in body["child_runs"]] == ["Researcher", "Writer"]
         assert [c["status"] for c in body["child_runs"]] == ["failed", "failed"]
@@ -823,7 +823,7 @@ class TestRetryOnlyOnGenuineFailure:
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["status"] == "failed", body
-        assert body["error"] == "all members failed", body
+        assert body["error"].startswith("all members failed; first failure:"), body
         assert body["handoffs"] == 2, body
         assert len(body["child_runs"]) == 2
         assert {c["agent_name"] for c in body["child_runs"]} == {"Researcher", "Writer"}
@@ -865,7 +865,7 @@ class TestRetryOnlyOnGenuineFailure:
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["status"] == "failed", body
-        assert body["error"] == "all members failed", body
+        assert body["error"].startswith("all members failed; first failure:"), body
         assert body["handoffs"] == 7, body
         assert len(body["child_runs"]) == 7, body
         assert {c["status"] for c in body["child_runs"]} == {"failed"}

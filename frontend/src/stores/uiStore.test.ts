@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { useUIStore } from './uiStore'
+import { applyThemeClass, useUIStore } from './uiStore'
 
 describe('uiStore', () => {
   beforeEach(() => {
@@ -42,5 +42,13 @@ describe('uiStore', () => {
     useUIStore.getState().toggleTheme()
     expect(useUIStore.getState().theme).toBe('dark')
     expect(document.documentElement.classList.contains('dark')).toBe(true)
+  })
+  it('applyThemeClass sets the saved theme before Layout mounts (404/login)', () => {
+    applyThemeClass('light')
+    expect(document.documentElement.classList.contains('light')).toBe(true)
+    expect(document.documentElement.classList.contains('dark')).toBe(false)
+    applyThemeClass('dark')
+    expect(document.documentElement.classList.contains('dark')).toBe(true)
+    expect(document.documentElement.classList.contains('light')).toBe(false)
   })
 })

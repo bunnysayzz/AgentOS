@@ -96,7 +96,7 @@ describe('RunList', () => {
     renderWithClient(<RunList runs={runs} />)
     expect(screen.getByText('Schedule')).toBeInTheDocument()
     expect(screen.getByText('API')).toBeInTheDocument()
-    expect(screen.getByText(/150 tokens · \$0.00100/)).toBeInTheDocument()
+    expect(screen.getByText(/150 tokens · \$0.001/)).toBeInTheDocument()
     expect(screen.getByText('Summarize the inbox.')).toBeInTheDocument()
   })
 

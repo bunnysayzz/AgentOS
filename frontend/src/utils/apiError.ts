@@ -19,10 +19,71 @@ function asAxiosLike(error: unknown): AxiosLike | undefined {
   return error as AxiosLike
 }
 
-/** String `detail` from a FastAPI error response, if the error has one. */
+/** Human label for a validation field name: monthly_limit_usd reads
+ * as "Monthly limit", email as "Email". */
+function fieldLabel(field: string): string {
+  const words = field.replace(/_usd$/, '').replace(/_/g, ' ').trim()
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : 'Value'
+}
+
+interface ValidationItem {
+  loc?: unknown
+  msg?: unknown
+}
+
+/** Field-level validation messages from a FastAPI 422 body, keyed by
+ * the raw field name (last `loc` segment) so forms can attach each
+ * message to its input. Empty object when the error is not a 422. */
+export function apiFieldErrors(error: unknown): Record<string, string> {
+  const detail: unknown = asAxiosLike(error)?.response?.data?.detail
+  if (!Array.isArray(detail)) return {}
+  const out: Record<string, string> = {}
+  for (const item of detail as ValidationItem[]) {
+    if (typeof item !== 'object' || item === null) continue
+    const msg = typeof item.msg === 'string' ? item.msg : undefined
+    if (!msg) continue
+    const loc = Array.isArray(item.loc) ? item.loc : []
+    const field = [...loc].reverse().find((part) => typeof part === 'string') as
+      | string
+      | undefined
+    const key = field && !['body', 'query', 'path'].includes(field) ? field : '_form'
+    if (!out[key]) out[key] = msg
+  }
+  return out
+}
+
+/** One readable line for a FastAPI 422 validation list, e.g.
+ * "Monthly limit: Input should be greater than or equal to 0".
+ * Capped at three fields so a toast stays a sentence, not a dump. */
+export function formatValidationDetail(detail: unknown): string | undefined {
+  if (!Array.isArray(detail)) return undefined
+  const parts: string[] = []
+  for (const item of detail as ValidationItem[]) {
+    if (typeof item !== 'object' || item === null) continue
+    const msg = typeof item.msg === 'string' ? item.msg : undefined
+    if (!msg) continue
+    const loc = Array.isArray(item.loc) ? item.loc : []
+    const field = [...loc].reverse().find((part) => typeof part === 'string') as
+      | string
+      | undefined
+    parts.push(
+      field && !['body', 'query', 'path'].includes(field)
+        ? `${fieldLabel(field)}: ${msg}`
+        : msg,
+    )
+  }
+  if (!parts.length) return undefined
+  const shown = parts.slice(0, 3).join('; ')
+  return parts.length > 3 ? `${shown}; and ${parts.length - 3} more` : shown
+}
+
+/** `detail` from a FastAPI error response as display text: a plain
+ * string detail as-is, a 422 validation list formatted field by
+ * field (#439: dropping the list left only "Update failed"). */
 export function apiErrorDetail(error: unknown): string | undefined {
   const detail: unknown = asAxiosLike(error)?.response?.data?.detail
-  return typeof detail === 'string' ? detail : undefined
+  if (typeof detail === 'string') return detail
+  return formatValidationDetail(detail)
 }
 
 /** HTTP status from an Axios error, if it has one. */

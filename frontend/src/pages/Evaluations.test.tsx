@@ -140,7 +140,7 @@ describe('Evaluations', () => {
     fireEvent.click(await screen.findByText('run-1'))
 
     expect(await screen.findByText('Spend')).toBeInTheDocument()
-    expect(await screen.findByText('$0.0000')).toBeInTheDocument()
+    expect(await screen.findByText('$0.00')).toBeInTheDocument()
     expect(await screen.findByText('0 tokens')).toBeInTheDocument()
   })
 

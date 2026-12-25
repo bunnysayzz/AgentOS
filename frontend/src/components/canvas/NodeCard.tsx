@@ -9,6 +9,7 @@ import { GROUP_BORDER, TRIGGER_NODE_ID, type CanvasNodeData } from '@/types/canv
 import { normalizeSwitchCases } from '@/utils/switchCases'
 import { useCanvasStore } from '@/stores/canvas'
 import { cn } from '@/utils/cn'
+import { formatCostUsd } from '../../utils/cost'
 
 function GroupIcon({ group, nodeType }: { group: string | null; nodeType: string }) {
   const size = 18
@@ -199,7 +200,7 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
                 {' '}
                 · {run.tokens != null ? `${run.tokens} tok` : ''}
                 {run.tokens != null && run.cost != null ? ' · ' : ''}
-                {run.cost != null ? `$${Number(run.cost).toFixed(4)}` : ''}
+                {run.cost != null ? `${formatCostUsd(Number(run.cost))}` : ''}
               </span>
             )}
           </p>
