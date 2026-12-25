@@ -153,7 +153,7 @@ class TestCatalog:
         connectors = await catalog(client, auth_headers, test_workspace)
         assert {c["id"] for c in connectors} == {
             "http", "github", "slack", "telegram", "discord",
-            "notion", "google", "postgres",
+            "notion", "google", "postgres", "whatsapp",
         }
         for connector in connectors:
             assert connector["name"]
@@ -175,6 +175,7 @@ class TestCatalog:
             ("telegram", "send_message"), ("discord", "send_message"),
             ("notion", "create_page"), ("google", "gmail_send"),
             ("google", "calendar_create_event"), ("http", "request"),
+            ("whatsapp", "send_text"), ("whatsapp", "send_template"),
         }
         for connector in REGISTRY.all():
             for action in connector.actions:
@@ -455,7 +456,7 @@ class TestIsolation:
         connectors = resp.json()["connectors"]
         assert {c["id"] for c in connectors} == {
             "http", "github", "slack", "telegram", "discord",
-            "notion", "google", "postgres",
+            "notion", "google", "postgres", "whatsapp",
         }
         for connector in connectors:
             assert connector["connected"] is False

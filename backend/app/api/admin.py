@@ -773,3 +773,97 @@ async def restore_backup(
         {"mode": body.mode, "total_rows": result["total_rows"]},
     )
     return result
+
+
+# ─── Batch 12: offsite backup, key rotation, audit chain ───────────
+
+
+@router.get("/backup/offsite/status")
+async def offsite_backup_status(
+    db=Depends(get_db),
+    current_user: UserRow = Depends(require_superuser),
+):
+    from app.services import offsite_backup_service
+
+    return offsite_backup_service.offsite_status(db)
+
+
+@router.post("/backup/offsite/run")
+async def offsite_backup_run(
+    db=Depends(get_db),
+    current_user: UserRow = Depends(require_superuser),
+):
+    from app.services import audit_service, offsite_backup_service
+
+    try:
+        result = offsite_backup_service.run_offsite_backup(
+            db, created_by=str(current_user.get("id"))
+        )
+    except offsite_backup_service.OffsiteBackupError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    audit_service.record_security_event(
+        db, "backup.offsite_created",
+        user_id=str(current_user.get("id")), resource_type="backup",
+        details={"key": result.get("key"), "sha256": result.get("sha256")},
+    )
+    return result
+
+
+@router.post("/backup/offsite/verify")
+async def offsite_backup_verify(
+    body: dict = {},
+    db=Depends(get_db),
+    current_user: UserRow = Depends(require_superuser),
+):
+    from app.services import offsite_backup_service
+
+    try:
+        return offsite_backup_service.verify_offsite_backup(
+            db, key=(body or {}).get("key")
+        )
+    except offsite_backup_service.OffsiteBackupError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/key-rotation/status")
+async def key_rotation_status(
+    db=Depends(get_db),
+    current_user: UserRow = Depends(require_superuser),
+):
+    from app.services import key_rotation_service
+
+    return key_rotation_service.rotation_status(db)
+
+
+@router.post("/key-rotation/reencrypt")
+async def key_rotation_reencrypt(
+    body: dict = {},
+    db=Depends(get_db),
+    current_user: UserRow = Depends(require_superuser),
+):
+    """Rotate stored secrets onto the current ENCRYPTION_KEY.
+    Dry run by default; pass {"dry_run": false} to write."""
+    from app.services import audit_service, key_rotation_service
+
+    dry_run = bool((body or {}).get("dry_run", True))
+    result = key_rotation_service.reencrypt_all(db, dry_run=dry_run)
+    if not dry_run:
+        audit_service.record_security_event(
+            db, "key_rotation.reencrypted",
+            user_id=str(current_user.get("id")), resource_type="key",
+            details={"values_rotated": result["values_rotated"],
+                     "rows_changed": result["rows_changed"]},
+        )
+    return result
+
+
+@router.get("/audit-chain/export")
+async def audit_chain_export(
+    workspace_id: str | None = None,
+    db=Depends(get_db),
+    current_user: UserRow = Depends(require_superuser),
+):
+    """Hash-chained audit export with verification report."""
+    from app.services import audit_service
+
+    return audit_service.export_audit_chain(db, workspace_id=workspace_id)

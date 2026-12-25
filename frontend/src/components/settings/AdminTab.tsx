@@ -387,6 +387,72 @@ function BackupSection() {
   )
 }
 
+function OpsSection() {
+  const [offsite, setOffsite] = useState<{ enabled: boolean; configured: boolean; bucket: string | null; last_backup_at: string | null; last_error: string | null; note: string } | null>(null)
+  const [rotation, setRotation] = useState<{ encryption: { previous_configured: boolean; note: string }; jwt: { current_kid: string; previous_configured: boolean; note: string } } | null>(null)
+  const [busy, setBusy] = useState('')
+  const [report, setReport] = useState('')
+
+  useEffect(() => {
+    let live = true
+    Promise.resolve(api.get('/admin/backup/offsite/status')).then(({ data }) => { if (live) setOffsite(data) }).catch(() => {})
+    Promise.resolve(api.get('/admin/key-rotation/status')).then(({ data }) => { if (live) setRotation(data) }).catch(() => {})
+    return () => { live = false }
+  }, [])
+
+  const act = async (label: string, fn: () => Promise<{ data: Record<string, unknown> }>) => {
+    setBusy(label)
+    setReport('')
+    try {
+      const { data } = await fn()
+      setReport(JSON.stringify(data, null, 2).slice(0, 2000))
+    } catch (e) {
+      setReport(apiErrorDetail(e) || 'That did not run.')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  return (
+    <section className="glass-panel p-6 min-w-0 space-y-3">
+      <h2 className="font-medium">Offsite backup, key rotation, audit chain</h2>
+      {offsite && (
+        <p className="text-sm text-surface-400 break-words">
+          Offsite backup {offsite.enabled && offsite.configured
+            ? <>on, bucket <span className="text-surface-200">{offsite.bucket}</span>{offsite.last_backup_at ? <>, last {offsite.last_backup_at}</> : ', none yet'}</>
+            : 'off or not configured'}. {offsite.note}
+          {offsite.last_error ? <> Last error: {offsite.last_error}</> : null}
+        </p>
+      )}
+      {rotation && (
+        <p className="text-sm text-surface-400 break-words">
+          Encryption previous key {rotation.encryption?.previous_configured ? 'set (rotation in flight)' : 'not set'}.
+          JWT kid {rotation.jwt?.current_kid}, previous {rotation.jwt?.previous_configured ? 'set' : 'not set'}.
+          {' '}{rotation.encryption?.note}
+        </p>
+      )}
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+        <button className="btn-secondary" disabled={busy !== ''} onClick={() => act('offsite-run', () => api.post('/admin/backup/offsite/run'))}>
+          {busy === 'offsite-run' ? 'Uploading...' : 'Run offsite backup now'}
+        </button>
+        <button className="btn-secondary" disabled={busy !== ''} onClick={() => act('offsite-verify', () => api.post('/admin/backup/offsite/verify', {}))}>
+          Verify latest offsite backup
+        </button>
+        <button className="btn-secondary" disabled={busy !== ''} onClick={() => act('reencrypt-dry', () => api.post('/admin/key-rotation/reencrypt', { dry_run: true }))}>
+          Re-encryption dry run
+        </button>
+        <button className="btn-secondary" disabled={busy !== ''} onClick={() => act('reencrypt', () => api.post('/admin/key-rotation/reencrypt', { dry_run: false }))}>
+          Re-encrypt secrets now
+        </button>
+        <button className="btn-secondary" disabled={busy !== ''} onClick={() => act('audit', () => api.get('/admin/audit-chain/export'))}>
+          Verify audit chain
+        </button>
+      </div>
+      {report && <pre className="text-xs bg-surface-900/70 border border-surface-700 rounded-lg p-3 overflow-x-auto whitespace-pre-wrap" aria-live="polite">{report}</pre>}
+    </section>
+  )
+}
+
 export default function AdminTab() {
   const qc = useQueryClient()
   const user = useAuthStore((s) => s.user)
@@ -610,7 +676,7 @@ export default function AdminTab() {
           search, or when the Storage section is picked. */}
       {(!query.trim() && (activeSection === 'All' || activeSection === 'Storage')) && <ObjectStorageSection />}
 
-      {!query.trim() && activeSection === 'All' && <BackupSection />}
+      {!query.trim() && activeSection === 'All' && <><BackupSection /><OpsSection /></>}
 
       {/* Single sign-on and two-factor auth are live: SSO is configured
           in the section above (client secret stays env-only), and 2FA

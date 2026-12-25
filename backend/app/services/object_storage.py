@@ -280,7 +280,11 @@ class LocalObjectStorage:
         self.root.mkdir(parents=True, exist_ok=True)
 
     def _path(self, key: str) -> Path:
-        return self.root / _safe_key(key)
+        root = os.path.realpath(self.root)
+        path = os.path.realpath(os.path.join(root, _safe_key(key)))
+        if path != root and not path.startswith(root + os.sep):
+            raise ValueError("Invalid storage key")
+        return Path(path)
 
     def upload_file(self, key: str, data: bytes, content_type: str | None = None) -> str:
         path = self._path(key)
@@ -356,6 +360,26 @@ class S3ObjectStorage:
             return True
         except Exception:
             return False
+
+    def list_keys(self, prefix: str = "") -> list[str]:
+        """All object keys under prefix (offsite backup retention)."""
+        full_prefix = self._object_key(prefix) if prefix else self.prefix
+        keys: list[str] = []
+        token = None
+        while True:
+            kwargs: dict[str, Any] = {"Bucket": self.bucket, "Prefix": full_prefix}
+            if token:
+                kwargs["ContinuationToken"] = token
+            resp = self._client.list_objects_v2(**kwargs)
+            for item in resp.get("Contents") or []:
+                key = item.get("Key") or ""
+                if self.prefix and key.startswith(self.prefix + "/"):
+                    key = key[len(self.prefix) + 1:]
+                keys.append(key)
+            if not resp.get("IsTruncated"):
+                break
+            token = resp.get("NextContinuationToken")
+        return sorted(keys)
 
     def download_url(self, key: str, expires_in: int = 300) -> str | None:
         return self._client.generate_presigned_url(

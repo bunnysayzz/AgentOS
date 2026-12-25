@@ -132,6 +132,9 @@ class ApiKeyResponse(BaseModel):
     last_used_at: datetime | None
     expires_at: datetime | None
     created_at: datetime
+    grace_expires_at: datetime | None = None
+    rotated_from: str | None = None
+    rotated_to: str | None = None
 
     model_config = {"from_attributes": True}
 

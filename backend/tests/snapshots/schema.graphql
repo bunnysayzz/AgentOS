@@ -2541,6 +2541,7 @@ enum ToolType {
   WEBHOOK
   HTTP
   CONNECTOR
+  PYTHON
 }
 
 input ToolUpdateInput {

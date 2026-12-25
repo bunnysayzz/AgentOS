@@ -268,6 +268,17 @@ async def create_tool(
     from app.services.agent_runtime import validate_tool_schema
 
     _reject_reserved(tool_in, server_managed)
+    if str(getattr(tool_in.tool_type, "value", tool_in.tool_type)) == "python":
+        from app.services import sandbox_service
+
+        if tool_in.is_public and not server_managed:
+            raise ToolError("Python code tools cannot be public. Keep them in your workspace.")
+        try:
+            tool_in.parameters = sandbox_service.validate_python_tool_params(
+                tool_in.parameters
+            )
+        except sandbox_service.SandboxError as exc:
+            raise ToolError(exc.message, status_code=exc.status_code)
     schema_problems = validate_tool_schema({"schema_definition": tool_in.schema_definition})
     if schema_problems:
         raise ToolError("Invalid tool schema: " + "; ".join(schema_problems))
@@ -461,6 +472,23 @@ async def update_tool(
         merged_auth = update_data.get("auth_config", tool.get("auth_config"))
         await validate_secret_refs(db, tool.get("workspace_id"), merged_parameters, merged_auth)
 
+    merged_type = update_data.get("tool_type", tool.get("tool_type"))
+    merged_type = getattr(merged_type, "value", merged_type)
+    if str(merged_type or "") == "python" and (
+        "parameters" in update_data or "tool_type" in update_data
+    ):
+        from app.services import sandbox_service
+
+        try:
+            update_data["parameters"] = sandbox_service.validate_python_tool_params(
+                update_data.get("parameters", tool.get("parameters"))
+            )
+        except sandbox_service.SandboxError as exc:
+            raise ToolError(exc.message, status_code=exc.status_code)
+    if "tool_type" in update_data and update_data["tool_type"] is not None:
+        update_data["tool_type"] = getattr(
+            update_data["tool_type"], "value", update_data["tool_type"]
+        )
     config_fields = {"schema_definition", "parameters", "auth_config", "retry_config"}
     if config_fields & set(update_data.keys()):
         tool["version"] = (tool.get("version") or 1) + 1

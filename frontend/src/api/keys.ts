@@ -37,6 +37,9 @@ export const keys = {
   workspaceTransfer: (id: QueryKeyId) => ['workspace-transfer', id] as const,
   workspaceTransferReview: (id: QueryKeyId) => ['workspace-transfer-review', id] as const,
   securityStatus: ['security-status'] as const,
+  securityStatusBanner: ['security-status-banner'] as const,
+  sandboxStatus: (wsId: QueryKeyId) => ['sandbox-status', wsId] as const,
+  starterPack: (wsId: QueryKeyId) => ['starter-pack', wsId] as const,
   workspaceRole: (wsId: QueryKeyId) => ['workspace-role', wsId] as const,
   trash: (wsId: QueryKeyId) => ['trash', wsId] as const,
   workspaceProviders: (wsId: QueryKeyId) => ['workspace-providers', wsId] as const,
@@ -153,8 +156,10 @@ export const keys = {
         : ['budget', wsId, authScope] as const),
   budgetCosts: (wsId: QueryKeyId, period: 'daily' | 'monthly') =>
     ['budget-costs', wsId, period] as const,
-  budgetBreakdown: (wsId: QueryKeyId, period: 'daily' | 'monthly') =>
-    ['budget-breakdown', wsId, period] as const,
+  budgetBreakdown: (wsId: QueryKeyId, period: 'daily' | 'monthly', authScope?: string) =>
+    (authScope === undefined
+      ? ['budget-breakdown', wsId, period] as const
+      : ['budget-breakdown', wsId, period, authScope] as const),
   // Prefix forms for invalidateSpend (#435): both periods at once.
   budgetBreakdownPrefix: (wsId: QueryKeyId) => ['budget-breakdown', wsId] as const,
   budgetCostsPrefix: (wsId: QueryKeyId) => ['budget-costs', wsId] as const,

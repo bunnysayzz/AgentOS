@@ -1169,14 +1169,14 @@ export default function ChatInterface({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder={chatReady ? placeholder : 'Configure a provider first...'}
+            placeholder={agentStatus != null && agentStatus !== 'active' ? `Agent is ${agentStatus}. Activate it to chat.` : chatReady ? placeholder : 'Configure a provider first...'}
             className="flex-1 min-w-0 bg-surface-800/50 border border-surface-700/30 rounded-xl text-sm px-4 py-3 resize-none min-h-[44px] max-h-[120px] overscroll-contain touch-pan-y text-surface-100 placeholder:text-surface-500 focus:outline-none focus:border-primary-500/50 focus:ring-1 focus:ring-primary-500/20 transition-all hover:border-surface-600/50"
             rows={1}
-            disabled={!chatReady || isGuest}
+            disabled={!chatReady || isGuest || (agentStatus != null && agentStatus !== 'active')}
           />
           <button
             onClick={isResponding ? stopGenerating : handleSend}
-            disabled={!isResponding && (!input.trim() || sendMutation.isPending || !chatReady || isGuest)}
+            disabled={!isResponding && (!input.trim() || sendMutation.isPending || !chatReady || isGuest || (agentStatus != null && agentStatus !== 'active'))}
             title={isResponding ? 'Stop generating' : 'Send message'}
             aria-label={isResponding ? 'Stop generating' : 'Send message'}
             className={cn(

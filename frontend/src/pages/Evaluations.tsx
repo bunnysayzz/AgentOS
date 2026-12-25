@@ -19,6 +19,7 @@ import { SkeletonCard } from '@/components/Skeleton'
 import { ListErrorCard } from '@/components/StaleBadge'
 import { confirm } from '@/stores/confirmStore'
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
+import { useIsGuest } from '@/utils/guest'
 
 export default function Evaluations() {
   const wsId = useWorkspaceId()
@@ -32,6 +33,7 @@ export default function Evaluations() {
 function EvaluationsContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
   const { canAdmin } = useWorkspaceRole(wsId)
+  const isGuest = useIsGuest()
 
   const [showCreateSuite, setShowCreateSuite] = useState(false)
   const [suiteName, setSuiteName] = useState('')
@@ -174,6 +176,9 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
         subtitle="Suites, test cases, runs, and regression checks"
         workspacePicker
         actions={
+          isGuest ? (
+            <span className="text-sm text-surface-500">Sign in to create suites</span>
+          ) : (
           <button
             onClick={() => setShowCreateSuite(!showCreateSuite)}
             className={showCreateSuite ? 'btn-secondary' : 'btn-primary'}
@@ -181,6 +186,7 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
             {showCreateSuite ? <XIcon size={16} /> : <PlusIcon size={16} />}
             {showCreateSuite ? 'Cancel' : 'New Suite'}
           </button>
+          )
         }
       />
 

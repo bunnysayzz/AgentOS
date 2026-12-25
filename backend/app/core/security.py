@@ -42,7 +42,7 @@ def create_access_token(
     }
     if session_id:
         payload["sid"] = str(session_id)
-    return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+    return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM, headers={"kid": settings.SECRET_KEY_KID or "current"})
 
 
 def create_refresh_token(
@@ -68,15 +68,41 @@ def create_refresh_token(
     }
     if session_id:
         payload["jti"] = str(session_id)
-    return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+    return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM, headers={"kid": settings.SECRET_KEY_KID or "current"})
+
+
+def _jwt_keys_by_kid() -> dict[str, str]:
+    keys = {(settings.SECRET_KEY_KID or "current"): settings.SECRET_KEY}
+    previous = (settings.SECRET_KEY_PREVIOUS or "").strip()
+    if previous:
+        keys[settings.SECRET_KEY_PREVIOUS_KID or "previous"] = previous
+    return keys
 
 
 def decode_token(token: str) -> dict:
-    """Decode and validate a JWT token."""
+    """Decode and validate a JWT token.
+
+    Rotation overlap (batch 12): new tokens carry the current kid,
+    tokens signed with the previous key keep verifying while
+    SECRET_KEY_PREVIOUS is set. A token with an unknown kid is
+    refused; a legacy token with no kid tries current, then previous.
+    """
     try:
-        payload = jwt.decode(
-            token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM]
-        )
-        return payload
+        header = jwt.get_unverified_header(token)
     except JWTError:
         return {}
+    keys = _jwt_keys_by_kid()
+    kid = header.get("kid")
+    if kid:
+        key = keys.get(str(kid))
+        if key is None:
+            return {}
+        candidates = [key]
+    else:
+        candidates = list(keys.values())
+    for key in candidates:
+        try:
+            return jwt.decode(token, key, algorithms=[settings.JWT_ALGORITHM])
+        except JWTError:
+            continue
+    return {}

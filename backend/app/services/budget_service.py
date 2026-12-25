@@ -4,7 +4,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 
 from app.core.collections import AGENTS, LLM_CALLS, RUNS, USERS, WORKSPACES
-from app.core.db import AnyDB, normalize_iso
+from app.core.db import AnyDB, normalize_iso, now_iso
 
 # Key on the workspace budget settings that records which alert state was
 # last delivered, so webhook notifications fire once per threshold crossing
@@ -463,10 +463,32 @@ def check_budget(db: AnyDB, workspace_id: str) -> dict:
         if entry["blocked"]:
             alerts.append({"type": "user_budget_exceeded", "user_id": user_id, "limit": limit, "current": spent})
 
+    # #445: Today total and the per-agent split on the Budget page
+    # must come from the same scan and window. daily_by_agent is
+    # built from the same daily_rows as the daily total, and
+    # generated_at lets the page show both came from one read.
+    daily_by_agent_map: dict[str, dict] = {}
+    for call in daily_rows:
+        key = str(call.get("agent_id") or "unknown")
+        entry = daily_by_agent_map.setdefault(
+            key, {"agent_id": key, "calls": 0, "tokens": 0, "cost_usd": 0.0}
+        )
+        entry["calls"] += 1
+        entry["tokens"] += (call.get("prompt_tokens") or 0) + (call.get("completion_tokens") or 0)
+        entry["cost_usd"] += call.get("cost_usd") or 0
+    daily_by_agent = [
+        {**entry, "name": _agent_display_name(db, entry["agent_id"]),
+         "cost_usd": round(entry["cost_usd"], 8)}
+        for entry in daily_by_agent_map.values()
+    ]
+    daily_by_agent.sort(key=lambda r: r["cost_usd"], reverse=True)
+
     from app.services import guardrails
 
     held = guardrails.held_reservations(db, workspace_id)
     return {
+        "generated_at": now_iso(),
+        "daily_by_agent": daily_by_agent,
         "budget": budget,
         "monthly": monthly,
         "daily": daily,

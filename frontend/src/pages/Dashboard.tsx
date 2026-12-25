@@ -33,6 +33,7 @@ import DemoChat from '@/components/DemoChat'
 import ItemIcon from '@/components/ItemIcon'
 import MyInvites from '@/components/MyInvites'
 import UpdateBanner from '@/components/UpdateBanner'
+import StarterPackCard from '@/components/StarterPackCard'
 import { cn } from '@/utils/cn'
 import { apiErrorDetail, apiErrorStatus, describeFailure, errorMessage, isQuotaFailure, QUOTA_MESSAGE, type FailureDetail } from '../utils/apiError'
 import { ListErrorCard, UpdatingBadge } from '@/components/StaleBadge'
@@ -1030,6 +1031,7 @@ export default function Dashboard() {
   return (
     <div className="space-y-8">
       <UpdateBanner />
+      {isAuthenticated && !isGuest && wsId && <StarterPackCard wsId={wsId} />}
       {globalStatsQuery.isFetching && !isLoading && <UpdatingBadge />}
       {/* ── One-time welcome - only right after a fresh login ─────── */}
       {isAuthenticated && showWelcome && (

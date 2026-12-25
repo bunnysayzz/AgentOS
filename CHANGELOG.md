@@ -2,6 +2,34 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.57 - 2026-12-26
+
+- Batch 12 (#447): Python code tools, WhatsApp, offsite backup, key
+  rotation, starter pack, AG-UI, audit chain. Python tools are
+  created in the Tools UI with a code editor, typed params and a test
+  run, and execute only in a sandbox: Microsandbox (KVM host), E2B,
+  or Docker+gVisor, with network off by default and an allowlist
+  option. The capability-limited pyodide tier runs only when picked
+  explicitly. With no provider configured the tool saves but runs
+  refuse, never unsandboxed on the host. Code tools are write/egress
+  class and park for approval in agent runs. WhatsApp (Meta Cloud
+  API) joins the connector catalog with send text/template actions
+  behind approval and a signed, deduplicated webhook queue. Offsite
+  backup uploads encrypted, checksummed backups to S3-compatible
+  storage with retention and read-back verification. Key rotation:
+  API keys rotate with a grace window, encryption and JWT keys
+  overlap via previous-key settings, and secrets re-encrypt onto the
+  current key from Admin. A one-click starter pack installs real
+  weather/currency/QR tools, agents, prompts and a workflow into a
+  fresh workspace. AG-UI streaming is served as an API-key gated SSE
+  endpoint, the one documented exception to GraphQL/MCP external
+  access, same budget and approval gate. Audit rows are hash-chained
+  with an export/verify endpoint. Account deletion shows a banner on
+  every page. Sidebar brand subtitle now reads STUDIO. Budget Today
+  and the breakdown read the same ledger state (#445), paused agents
+  disable chat input and guests no longer see the New Suite button
+  (#446).
+
 ## v0.4.56 - 2026-12-25
 
 - Batch 11: knowledge PDF ingest, A2A card import, backup artifact

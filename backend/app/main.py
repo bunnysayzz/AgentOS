@@ -977,6 +977,12 @@ def _is_external_trigger(method: str, rest: str) -> bool:
         )
     if method == "POST" and _re.fullmatch(r"/webhooks/[^/]+", rest):
         return True
+    # WhatsApp Meta webhook: signature-verified, no session. The
+    # verify handshake is a GET from Meta with hub.* params.
+    if method in ("GET", "POST") and _re.fullmatch(
+        r"/connectors/whatsapp/webhook/[^/]+", rest
+    ):
+        return True
     if method == "GET" and _re.fullmatch(r"/workflows/[^/]+/form", rest):
         return True
     if method == "POST" and _re.fullmatch(r"/workflows/[^/]+/form/submit", rest):
@@ -1420,6 +1426,12 @@ async def cache_control_headers(request: Request, call_next):
 
 # API router
 app.include_router(api_router, prefix=settings.API_V1_PREFIX)
+
+# AG-UI event stream (#412): outside the internal REST prefix, API-key
+# gated like MCP. See app/api/agui.py for the documented exception.
+from app.api.agui import router as agui_router
+
+app.include_router(agui_router)
 
 
 # ─── Bare demo aliases ───────────────────────────────────────────────────

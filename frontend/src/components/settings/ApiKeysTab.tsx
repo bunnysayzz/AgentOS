@@ -22,6 +22,8 @@ interface ApiKey {
   last_used_at: string | null
   expires_at: string | null
   created_at: string
+  grace_expires_at?: string | null
+  rotated_from?: string | null
 }
 
 interface ApiKeyCreated extends ApiKey {
@@ -147,6 +149,16 @@ export default function ApiKeysTab() {
     },
   })
 
+  const rotateMutation = useMutation({
+    mutationFn: (id: string) => api.post(`/api-keys/${id}/rotate`, { grace_hours: 24 }),
+    onSuccess: (res) => {
+      setCreatedKey(res.data as ApiKeyCreated)
+      toast.success('Key rotated', 'New key shown once. The old key works for 24 more hours, then stops.')
+      qc.invalidateQueries({ queryKey: queryKeys.apiKeys })
+    },
+    onError: (err: unknown) => toast.error('Failed to rotate key', apiErrorDetail(err)),
+  })
+
   const handleRevoke = (key: ApiKey) => {
     confirm.danger(
       'Revoke API Key?',
@@ -194,6 +206,9 @@ export default function ApiKeysTab() {
           <span>Scopes: {scopeNames(key.scopes)}</span>
           <span>Created {formatDate(key.created_at)}</span>
           <span>Last used {formatDate(key.last_used_at)}</span>
+          {key.grace_expires_at && (
+            <span>Rotated: old key stops {formatDate(key.grace_expires_at)}</span>
+          )}
           <span>
             {key.expires_at
               ? `${isExpired(key) ? 'Expired' : 'Expires'} ${formatDate(key.expires_at)}`
@@ -202,12 +217,21 @@ export default function ApiKeysTab() {
         </dl>
       </div>
       {key.is_active && (
+        <div className="flex gap-2 flex-shrink-0 self-start sm:self-center">
+        <button
+          onClick={() => rotateMutation.mutate(key.id)}
+          disabled={rotateMutation.isPending}
+          className="rounded-lg border border-surface-600/30 px-3 py-1.5 text-xs text-surface-400 transition-all hover:border-primary-500/40 hover:text-primary-300 disabled:opacity-50"
+        >
+          Rotate
+        </button>
         <button
           onClick={() => handleRevoke(key)}
           className="flex-shrink-0 self-start rounded-lg border border-surface-600/30 px-3 py-1.5 text-xs text-surface-400 transition-all hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-400 sm:self-center"
         >
           Revoke
         </button>
+        </div>
       )}
     </div>
   )

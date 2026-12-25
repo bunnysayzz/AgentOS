@@ -7,7 +7,7 @@ import CreateModal from '@/components/CreateModal'
 import { keys } from '@/api/keys'
 import FunctionDesignPanel, { type FunctionDesignReport } from '@/components/FunctionDesign'
 
-export type ToolKind = 'http' | 'mcp'
+export type ToolKind = 'http' | 'mcp' | 'python'
 
 export interface ToolFormPayload {
   name: string
@@ -117,7 +117,7 @@ interface ToolFormProps {
  */
 export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose }: ToolFormProps) {
   const isEdit = !!initial
-  const [kind, setKind] = useState<ToolKind>(initial?.tool_type === 'mcp' ? 'mcp' : 'http')
+  const [kind, setKind] = useState<ToolKind>(initial?.tool_type === 'mcp' ? 'mcp' : initial?.tool_type === 'python' ? 'python' : 'http')
   const [name, setName] = useState(initial?.name || '')
   // The slug is always derived from the name, never typed: on create it
   // follows the name as typed; on edit the stored slug stays until the
@@ -163,6 +163,46 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
     String((initial?.parameters as Record<string, unknown> | undefined)?.mcp_tool_name || ''),
   )
 
+  // ── Python fields ──
+  const initialParams = (initial?.parameters as Record<string, unknown> | undefined) || {}
+  const [code, setCode] = useState(
+    String(initialParams.code || 'def run(params):\n    return {"echo": params}\n'),
+  )
+  const [sandboxProvider, setSandboxProvider] = useState(String(initialParams.sandbox_provider || 'auto'))
+  const [network, setNetwork] = useState(String(initialParams.network || 'off'))
+  const [allowlist, setAllowlist] = useState(
+    Array.isArray(initialParams.allowlist) ? (initialParams.allowlist as string[]).join(', ') : '',
+  )
+  const [testArgs, setTestArgs] = useState('{}')
+  const [testResult, setTestResult] = useState<string>('')
+  const [testing, setTesting] = useState(false)
+  const { data: sandboxStatus } = useQuery({
+    queryKey: keys.sandboxStatus(wsId),
+    queryFn: () => api.get(`/workspaces/${wsId}/tools/sandbox-status`).then((r) => r.data),
+    enabled: kind === 'python',
+  })
+
+  const runPythonTest = async () => {
+    setTesting(true)
+    setTestResult('')
+    try {
+      const args = JSON.parse(testArgs || '{}')
+      const r = await api.post(`/workspaces/${wsId}/tools/python-test`, {
+        code,
+        args,
+        sandbox_provider: sandboxProvider,
+        network,
+        allowlist: allowlist.split(',').map((h) => h.trim()).filter(Boolean),
+      })
+      setTestResult(JSON.stringify(r.data, null, 2))
+    } catch (err: unknown) {
+      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      setTestResult(detail || 'Test failed. Check the code and sandbox setup.')
+    } finally {
+      setTesting(false)
+    }
+  }
+
   // ── Schema builder ──
   const [fields, setFields] = useState<SchemaField[]>(() => schemaToFields(initial?.schema_definition))
   const [rawJson, setRawJson] = useState(false)
@@ -204,11 +244,11 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
         name: name.trim(),
         slug: slugify(name),
         description: description.trim(),
-        tool_type: kind === 'mcp' ? 'mcp' : 'http',
+        tool_type: kind,
         schema_definition: kind === 'mcp' && selectedMcpTool?.inputSchema
           ? { parameters: selectedMcpTool.inputSchema }
           : fieldsToSchema(fields),
-        parameters: kind === 'http' ? { method } : { mcp_server_id: serverId },
+        parameters: kind === 'http' ? { method } : kind === 'python' ? { code, network } : { mcp_server_id: serverId },
         retry_config: {
           max_retries: Number(maxRetries) || 0,
           backoff_seconds: Number(backoffSeconds) || 0,
@@ -321,6 +361,29 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
       return
     }
 
+    if (kind === 'python') {
+      if (!code.trim()) return setError('Write the Python code first.')
+      onSubmit({
+        name: name.trim(),
+        slug: finalSlug,
+        description: description.trim(),
+        tool_type: 'python',
+        source: 'python',
+        schema_definition: schema,
+        parameters: {
+          code,
+          sandbox_provider: sandboxProvider,
+          network,
+          allowlist: allowlist.split(',').map((h) => h.trim()).filter(Boolean),
+          timeout_seconds: 30,
+        },
+        auth_type: 'none',
+        auth_config: null,
+        retry_config: { max_retries: 0, backoff_seconds: 0, max_backoff_seconds: 30 },
+      })
+      return
+    }
+
     // MCP server tool
     if (!serverId) return setError('Pick an MCP server.')
     if (!mcpToolName) return setError('Pick a tool on that server.')
@@ -392,11 +455,22 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
             >
               MCP server tool
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={kind === 'python'}
+              onClick={() => setKind('python')}
+              className={kind === 'python' ? 'btn-primary flex-1' : 'btn-secondary flex-1'}
+            >
+              Python code
+            </button>
           </div>
           <p className="text-xs text-surface-500 mt-1.5">
             {kind === 'http'
               ? 'Wraps any HTTP API: the model fills the path and body from the schema below.'
-              : 'Binds one tool from a connected MCP server as a first-class workspace tool. The rest of that server stays out of your agents.'}
+              : kind === 'python'
+                ? 'Your Python runs in a sandbox (Microsandbox, E2B, or Docker+gVisor), never unsandboxed on the host. Approval is required in agent runs.'
+                : 'Binds one tool from a connected MCP server as a first-class workspace tool. The rest of that server stays out of your agents.'}
           </p>
         </div>
 
@@ -535,6 +609,65 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
               </div>
             )}
           </>
+        )}
+
+        {kind === 'python' && (
+          <div className="space-y-3">
+            <div>
+              <label className="block text-sm font-medium text-surface-300 mb-1.5" htmlFor="python-code">Python code</label>
+              <textarea
+                id="python-code"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                rows={10}
+                spellCheck={false}
+                className="input-field font-mono text-sm"
+                aria-label="Python code"
+              />
+              <p className="text-xs text-surface-500 mt-1">Define run(params) and return a JSON value, or set result. params holds the tool arguments from the schema below.</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <label className="text-xs text-surface-400">
+                Sandbox
+                <select aria-label="Sandbox provider" value={sandboxProvider} onChange={(e) => setSandboxProvider(e.target.value)} className="input-field ml-2">
+                  <option value="auto">Auto (first available)</option>
+                  <option value="microsandbox">Microsandbox (KVM)</option>
+                  <option value="e2b">E2B</option>
+                  <option value="docker_gvisor">Docker + gVisor</option>
+                  <option value="pyodide">Pyodide tier (capability-limited)</option>
+                </select>
+              </label>
+              <label className="text-xs text-surface-400">
+                Network
+                <select aria-label="Network" value={network} onChange={(e) => setNetwork(e.target.value)} className="input-field ml-2">
+                  <option value="off">Off</option>
+                  <option value="allowlist">Allowlist</option>
+                </select>
+              </label>
+              {network === 'allowlist' && (
+                <input type="text" value={allowlist} onChange={(e) => setAllowlist(e.target.value)} placeholder="api.example.com, data.example.org" aria-label="Network allowlist" className="input-field flex-1 min-w-[200px]" />
+              )}
+            </div>
+            {sandboxStatus && (
+              <p className="text-xs text-surface-500">
+                {sandboxStatus.selected
+                  ? `Auto picks ${sandboxStatus.selected} on this host.`
+                  : 'No sandbox provider is available on this host yet. The tool saves, but runs refuse until one is set up. The pyodide tier only runs when you pick it explicitly.'}
+              </p>
+            )}
+            <div>
+              <label className="block text-sm font-medium text-surface-300 mb-1.5" htmlFor="python-test-args">Test arguments (JSON)</label>
+              <div className="flex gap-2">
+                <input id="python-test-args" type="text" value={testArgs} onChange={(e) => setTestArgs(e.target.value)} className="input-field font-mono text-sm flex-1" />
+                <button type="button" onClick={runPythonTest} disabled={testing} className="btn-secondary">
+                  {testing ? 'Running…' : 'Test run'}
+                </button>
+              </div>
+              {testResult && (
+                <pre className="mt-2 text-xs bg-surface-900/70 border border-surface-700 rounded-lg p-3 overflow-x-auto whitespace-pre-wrap" aria-label="Test result">{testResult}</pre>
+              )}
+            </div>
+          </div>
         )}
 
         {/* Input schema builder: the field builder is the only path by

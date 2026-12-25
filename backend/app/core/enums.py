@@ -162,6 +162,7 @@ class ToolType(str, enum.Enum):
     WEBHOOK = "webhook"
     HTTP = "http"
     CONNECTOR = "connector"
+    PYTHON = "python"
 
 
 class ToolAuthType(str, enum.Enum):

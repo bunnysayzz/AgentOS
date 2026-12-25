@@ -226,8 +226,17 @@ def check_arg_policy(policy: dict | None, args: dict | None) -> list[str]:
                 problems.append(f"argument '{arg_name}' is above the maximum {rule['max']}")
         pattern = rule.get("regex")
         if pattern and isinstance(value, str):
+            # Policy regexes are admin-authored, but cap the blast
+            # radius: length limit, no backreferences, no nested
+            # quantifiers (the classic ReDoS shape).
+            pattern_text = str(pattern)
+            if len(pattern_text) > 500 or re.search(
+                    r"\\[1-9]|\([^)]*[+*]\)[+*]", pattern_text):
+                problems.append(
+                    f"argument '{arg_name}' policy regex is not allowed")
+                continue
             try:
-                if not re.search(str(pattern), value):
+                if not re.search(pattern_text, value[:10000]):
                     problems.append(
                         f"argument '{arg_name}' does not match the required pattern"
                     )
@@ -1026,7 +1035,7 @@ def agent_card(agent: dict, workspace_id: str, base_url: str = "") -> dict:
         "url": f"{base_url}/graphql" if base_url else "/graphql",
         "version": settings.VERSION,
         "protocolVersion": "0.3.0",
-        "capabilities": {"streaming": False, "pushNotifications": False,
+        "capabilities": {"streaming": True, "pushNotifications": False,
                          "stateTransitionHistory": True},
         "defaultInputModes": ["text/plain"],
         "defaultOutputModes": ["text/plain"],
@@ -1038,10 +1047,12 @@ def agent_card(agent: dict, workspace_id: str, base_url: str = "") -> dict:
                     "workspace_id": str(workspace_id),
                     "delegate_mutation": "delegateA2aTask",
                     "poll_query": "a2aTask",
+                    "agui_endpoint": f"{base_url}/ag-ui/{workspace_id}/{agent['id']}" if base_url else f"/ag-ui/{workspace_id}/{agent['id']}",
                     "note": "Delegated tasks run through the same budget "
-                            "and approval gate as UI runs. AG-UI stream "
-                            "is not offered; external access is "
-                            "GraphQL and MCP only."},
+                            "and approval gate as UI runs. External data "
+                            "access is GraphQL and MCP; AG-UI streaming "
+                            "is the one SSE exception, API-key gated, "
+                            "same budget and approval gate."},
     }
 
 

@@ -333,6 +333,57 @@ async def design_check(
     return report
 
 
+@router.get("/workspaces/{workspace_id}/tools/sandbox-status")
+async def sandbox_status(
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    db: AnyDB = Depends(get_db),
+):
+    """Sandbox provider health for Python code tools. Honest state:
+    which provider auto would pick, and why the others are off."""
+    from app.services import sandbox_service
+
+    return sandbox_service.provider_status()
+
+
+@router.post("/workspaces/{workspace_id}/tools/python-test")
+async def python_test(
+    body: dict,
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
+):
+    """Test unsaved Python code from the editor (Member+).
+
+    The click is the approval for this one run, same as a workflow
+    test run. Guests never reach here: workspace_access Member+ and
+    an active signed-in user are both required. No provider means a
+    clear 503 setup message, never an unsandboxed host run.
+    """
+    from app.services import audit_service, sandbox_service
+
+    code = str(body.get("code") or "")
+    try:
+        result = await sandbox_service.test_python_code(
+            code,
+            body.get("args") if isinstance(body.get("args"), dict) else {},
+            sandbox_provider=body.get("sandbox_provider"),
+            network=str(body.get("network") or "off"),
+            allowlist=body.get("allowlist") if isinstance(body.get("allowlist"), list) else [],
+        )
+    except sandbox_service.SandboxError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+    audit_service.record_security_event(
+        db, "python_tool.tested",
+        user_id=str(current_user.id), workspace_id=str(workspace.id),
+        resource_type="tool",
+        details={"provider": result.get("provider"),
+                 "code_hash": result.get("code_hash"),
+                 "ok": result.get("ok"),
+                 "duration_ms": result.get("duration_ms")},
+    )
+    return result
+
+
 @router.post("/workspaces/{workspace_id}/tools/github-search/test-connection")
 async def test_github_search_connection(
     workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),

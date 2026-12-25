@@ -14,7 +14,7 @@ switching providers mid-way would leave stored credentials
 undecryptable, so a bad value must stop the process, not guess.
 """
 
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, MultiFernet
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
@@ -44,7 +44,7 @@ class KeyProvider:
 class LocalKeyProvider(KeyProvider):
     """Fernet over PBKDF2(ENCRYPTION_KEY, scope salt). Local only."""
 
-    def _fernet(self, scope: str) -> Fernet:
+    def _derive(self, scope: str, master: str) -> Fernet:
         salt = _SCOPE_SALTS.get(scope)
         if salt is None:
             raise ValueError(f"Unknown key scope '{scope}'")
@@ -54,8 +54,21 @@ class LocalKeyProvider(KeyProvider):
             salt=salt,
             iterations=100_000,
         )
-        key = base64.urlsafe_b64encode(kdf.derive(settings.ENCRYPTION_KEY.encode()))
+        key = base64.urlsafe_b64encode(kdf.derive(master.encode()))
         return Fernet(key)
+
+    def _fernet(self, scope: str):
+        """Current key first, previous key decrypt-only (rotation
+        overlap, batch 12). MultiFernet encrypts with the first key
+        and decrypts with any, so setting ENCRYPTION_KEY to the new
+        key and ENCRYPTION_KEY_PREVIOUS to the old one keeps every
+        stored secret readable while re-encryption runs. Remove the
+        previous key when rotation is done."""
+        current = self._derive(scope, settings.ENCRYPTION_KEY)
+        previous = (settings.ENCRYPTION_KEY_PREVIOUS or "").strip()
+        if previous and previous != settings.ENCRYPTION_KEY:
+            return MultiFernet([current, self._derive(scope, previous)])
+        return current
 
     def encrypt(self, scope: str, plaintext: str) -> str:
         return self._fernet(scope).encrypt(plaintext.encode()).decode()

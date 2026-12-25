@@ -53,9 +53,26 @@ made it, never the key itself.
 - If the key is lost, nobody can decrypt the stored secrets, us
   included. The rest of the data still restores; the secrets must
   be entered again. There is no recovery backdoor by design.
-- Never rotate `ENCRYPTION_KEY` by just changing the env var.
-  Every stored secret becomes unreadable at once. Back up first,
-  and treat a key change as a migration, not a settings tweak.
+- Rotating `ENCRYPTION_KEY`: set the new key as `ENCRYPTION_KEY`
+  and the old one as `ENCRYPTION_KEY_PREVIOUS`, restart, then run
+  Admin > Re-encrypt secrets (dry run first). New writes use the new
+  key, old values still decrypt, re-encryption moves everything onto
+  the new key. Verify, then remove `ENCRYPTION_KEY_PREVIOUS`.
+  JWT rotation works the same way: `SECRET_KEY` + `SECRET_KEY_KID`
+  for the new key, `SECRET_KEY_PREVIOUS` + `SECRET_KEY_PREVIOUS_KID`
+  for the old, remove the previous pair after access tokens expire.
+
+## Offsite backup
+
+Set `AGENTOS_OFFSITE_BACKUP_ENABLED=true` and a dedicated
+S3-compatible bucket (`AGENTOS_OFFSITE_BACKUP_BUCKET`, endpoint,
+region, access key, secret; empty values fall back to the object
+storage S3 settings). On the scheduled-backup cadence the instance
+uploads an encrypted, checksummed backup, reads it back to verify
+the bytes that landed, and prunes to `AGENTOS_OFFSITE_BACKUP_KEEP`
+(default 14). Admin shows status, runs one now, and verifies the
+latest. Use separate backup credentials and bucket object lock on
+the storage side; AgentOS cannot set those for you.
 
 ## Verify and restore
 
