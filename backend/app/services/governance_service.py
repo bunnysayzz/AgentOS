@@ -226,8 +226,17 @@ def check_arg_policy(policy: dict | None, args: dict | None) -> list[str]:
                 problems.append(f"argument '{arg_name}' is above the maximum {rule['max']}")
         pattern = rule.get("regex")
         if pattern and isinstance(value, str):
+            # Policy regexes are admin-authored, but cap the blast
+            # radius: length limit, no backreferences, no nested
+            # quantifiers (the classic ReDoS shape).
+            pattern_text = str(pattern)
+            if len(pattern_text) > 500 or re.search(
+                    r"\\[1-9]|\([^)]*[+*]\)[+*]", pattern_text):
+                problems.append(
+                    f"argument '{arg_name}' policy regex is not allowed")
+                continue
             try:
-                if not re.search(str(pattern), value):
+                if not re.search(pattern_text, value[:10000]):
                     problems.append(
                         f"argument '{arg_name}' does not match the required pattern"
                     )

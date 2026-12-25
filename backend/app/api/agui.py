@@ -83,7 +83,7 @@ def translate_event(event: dict, thread_id: str, run_id: str,
         ]
     if kind == "run_failed":
         return [{"type": "RUN_ERROR",
-                 "message": str(event.get("error") or "Run failed."),
+                 "message": "Run failed. Check the run in AgentOS for detail.",
                  "code": str(event.get("status") or "failed")}]
     return [{"type": "CUSTOM", "name": f"agentos.{kind}", "value": event}]
 
