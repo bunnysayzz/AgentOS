@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
+import { keys } from '@/api/keys'
 
 interface Guide { label: string; free: string; steps: string[]; url: string }
 interface CredStatus {
@@ -30,12 +31,11 @@ export default function SandboxTab() {
   const [values, setValues] = useState<Record<string, Record<string, string>>>({})
   const [message, setMessage] = useState('')
   const { data, isLoading } = useQuery({
-    queryKey: ['sandbox-credentials'],
+    queryKey: keys.sandboxCredentials,
     queryFn: () => api.get('/sandbox/credentials').then((r) => r.data),
   })
   const invalidate = () => {
-    void qc.invalidateQueries({ queryKey: ['sandbox-credentials'] })
-    void qc.invalidateQueries({ queryKey: ['sandbox-status'] })
+    void qc.invalidateQueries({ queryKey: keys.sandboxCredentials })
   }
   const save = useMutation({
     mutationFn: (provider: string) =>

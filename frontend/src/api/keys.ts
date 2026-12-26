@@ -39,6 +39,7 @@ export const keys = {
   securityStatus: ['security-status'] as const,
   securityStatusBanner: ['security-status-banner'] as const,
   sandboxStatus: (wsId: QueryKeyId) => ['sandbox-status', wsId] as const,
+  sandboxCredentials: ['sandbox-credentials'] as const,
   starterPack: (wsId: QueryKeyId) => ['starter-pack', wsId] as const,
   workspaceRole: (wsId: QueryKeyId) => ['workspace-role', wsId] as const,
   trash: (wsId: QueryKeyId) => ['trash', wsId] as const,
