@@ -2,6 +2,14 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.60 - 2026-12-26
+
+- Explicit-zero provider usage (#446): a provider answering usage
+  {0, 0} no longer zeroes the cost ledger, budget check or demo
+  cap. The zero side is estimated chars/4 like the streaming path,
+  priced from the table instead of the untrusted zero cost block,
+  and the ledger row is flagged usage_estimated.
+
 ## v0.4.59 - 2026-12-26
 
 - Deep UI fixes (#451-#459, plus cheap #446 items): chat drafts
