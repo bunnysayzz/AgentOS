@@ -148,7 +148,10 @@ describe('canvas visual fixes (V)', () => {
     expect(paletteButton.className).toContain('min-h-11')
     expect(paletteButton.innerHTML).not.toContain('1400px')
     expect(paletteButton.innerHTML).not.toContain('truncate')
-    // Minimap carries the clean small styling hook.
+    // Minimap is collapsed by default so it never covers a node
+    // (#462); the toggle opens it with the clean small styling.
+    expect(container.querySelector('.react-flow__minimap')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Minimap' }))
     const minimap = container.querySelector('.react-flow__minimap')
     expect(minimap?.className).toContain('canvas-minimap')
     // Save trigger is a normal 36px button, not a full width pill.

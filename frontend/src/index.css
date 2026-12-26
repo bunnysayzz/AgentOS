@@ -539,6 +539,12 @@
   .canvas-label-violet { color: #a78bfa; }
 
   :root.light .canvas-label-amber { color: #b45309; }
+
+  /* Warning banner text (#462): amber-300 on the cream light-theme
+     tint was pale yellow on cream. Dark theme keeps the bright
+     amber, light theme uses a dark amber that clears AA. */
+  .warning-banner { color: #fcd34d; }
+  :root.light .warning-banner { color: #92400e; }
   :root.light .canvas-label-emerald { color: #047857; }
   :root.light .canvas-label-red { color: #b91c1c; }
   :root.light .canvas-label-violet { color: #6d28d9; }

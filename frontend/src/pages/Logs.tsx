@@ -44,7 +44,7 @@ export default function Logs() {
   const filtersRef = useRef({ severity, component, search, run_id: runId, agent_id: agentId })
   filtersRef.current = { severity, component, search, run_id: runId, agent_id: agentId }
 
-  const { data: stats, isLoading: statsLoading } = useQuery({
+  const { data: stats, isLoading: statsLoading, isError: statsError, error: statsQueryError, refetch: refetchStats } = useQuery({
     queryKey: keys.logStats,
     queryFn: fetchLogStats,
     refetchInterval: paused ? false : 10000,
@@ -118,12 +118,22 @@ export default function Logs() {
         subtitle="Live tail from the local store. Polling every 2 seconds, external sinks receive the same events."
       />
 
+      {statsError && (
+        <div className="card p-3 text-sm text-red-300 flex flex-wrap items-center gap-3" role="alert">
+          <span className="break-words">
+            Could not load log counters{statsQueryError instanceof Error && statsQueryError.message ? `: ${statsQueryError.message}` : ''}.
+            The counters below are unknown, not zero.
+          </span>
+          <button type="button" className="btn-secondary text-xs" onClick={() => void refetchStats()}>Retry</button>
+        </div>
+      )}
+
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         {[
-          { label: 'Events 24h', value: statsLoading ? '...' : String(stats?.events_24h ?? 0) },
-          { label: 'GB per day estimate', value: statsLoading ? '...' : String(stats?.gb_per_day_estimate ?? 0) },
-          { label: 'Dropped', value: statsLoading ? '...' : String(dropped) },
-          { label: 'Dead letters', value: statsLoading ? '...' : String(dead) },
+          { label: 'Events 24h', value: statsLoading ? '...' : statsError && !stats ? 'unknown' : String(stats?.events_24h ?? 0) },
+          { label: 'GB per day estimate', value: statsLoading ? '...' : statsError && !stats ? 'unknown' : String(stats?.gb_per_day_estimate ?? 0) },
+          { label: 'Dropped', value: statsLoading ? '...' : statsError && !stats ? 'unknown' : String(dropped) },
+          { label: 'Dead letters', value: statsLoading ? '...' : statsError && !stats ? 'unknown' : String(dead) },
         ].map((card) => (
           <div key={card.label} className="card p-4 min-w-0">
             <p className="text-[11px] uppercase tracking-wide text-surface-500">{card.label}</p>

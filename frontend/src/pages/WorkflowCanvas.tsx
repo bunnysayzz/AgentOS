@@ -63,6 +63,15 @@ const MINIMAP_NODE_COLORS: Record<string, string> = {
     overlay drawers own them instead. */
 const NARROW_CANVAS_QUERY = '(max-width: 1400px)'
 
+/** Half the minimap footprint (168x112 + 12px margin), in screen px.
+ * Centring a new node shifts the viewport centre by this much so
+ * the node lands left/up of pane centre, clear of the minimap
+ * corner that otherwise intercepts its clicks and handle drags
+ * (#462). On narrow panes the minimap is hidden and the shift is
+ * harmless: the node sits slightly off centre, still visible. */
+export const MINIMAP_CLEARANCE_X = 96
+export const MINIMAP_CLEARANCE_Y = 68
+
 /**
  * Run a callback after the browser has laid out and measured the new
  * nodes. The first frame lets React commit; the second runs after
@@ -362,6 +371,12 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   const reactFlow = useReactFlow()
   const wrapperRef = useRef<HTMLDivElement>(null)
   const [testDrawerOpen, setTestDrawerOpen] = useState(false)
+  // Minimap collapsed by default (#462): open, it sits bottom-right
+  // over the graph and intercepts clicks and handle drags on any
+  // node under it, including after the test drawer closes and the
+  // minimap slides back into the corner. The toggle keeps the
+  // overview one click away without covering nodes by default.
+  const [minimapOpen, setMinimapOpen] = useState(false)
   // Below lg the palette and inspector are overlays over the canvas
   // instead of flex siblings (R-P0-1): side by side they leave the
   // canvas pane zero width at 375/768px. Toggled from the top bar
@@ -887,10 +902,11 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           const position = { x: from.position.x + 300, y: from.position.y }
           addNode(type, position)
           afterLayoutSettles(() => {
+            const zoom = reactFlow.getZoom() || 1
             reactFlow.setCenter(
-              position.x + NODE_WIDTH / 2,
-              position.y + rowPitchForNodeType(type) / 2,
-              { zoom: reactFlow.getZoom(), duration: 200 },
+              position.x + NODE_WIDTH / 2 + MINIMAP_CLEARANCE_X / zoom,
+              position.y + rowPitchForNodeType(type) / 2 + MINIMAP_CLEARANCE_Y / zoom,
+              { zoom, duration: 200 },
             )
           })
           setPaletteOpen(false)
@@ -923,10 +939,12 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
       const position = paletteAddPosition(centre, state.nodes.length, pitch)
       addNode(type, position)
       afterLayoutSettles(() => {
-        reactFlow.setCenter(position.x + NODE_WIDTH / 2, position.y + pitch / 2, {
-          zoom: reactFlow.getZoom(),
-          duration: 200,
-        })
+        const zoom = reactFlow.getZoom() || 1
+        reactFlow.setCenter(
+          position.x + NODE_WIDTH / 2 + MINIMAP_CLEARANCE_X / zoom,
+          position.y + pitch / 2 + MINIMAP_CLEARANCE_Y / zoom,
+          { zoom, duration: 200 },
+        )
       })
       // On a narrow screen the palette is an overlay: picking a node
       // closes it so the user sees the node land on the canvas.
@@ -1529,7 +1547,15 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             // Non-empty canvases keep the 2x cap. minZoom 0.1 lets a
             // fit zoom below the 0.6x manual floor, so a wide chain
             // actually fits; manual zooming still bottoms out at 0.6x.
-            fitViewOptions={{ padding: 0.1, maxZoom: isEmptyCanvas ? 1 : 1.1, minZoom: 0.1 }}
+            // Asymmetric padding reserves the minimap corner
+            // (168x112 + margin, bottom-right) and the controls
+            // corner (bottom-left), so a fitted node never lands
+            // under either panel where it cannot be clicked (#462).
+            fitViewOptions={{
+              padding: { top: '10%', left: '10%', right: 196, bottom: 140 },
+              maxZoom: isEmptyCanvas ? 1 : 1.1,
+              minZoom: 0.1,
+            }}
             // V-P1-10: the flow follows the app theme instead of
             // hardcoding dark, so dots, edges, controls, and the
             // minimap match the light theme. V-P2-6: labels drop out
@@ -1546,6 +1572,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
               color={theme === 'light' ? '#d4d4d8' : '#262626'}
             />
             <Controls position="bottom-left" />
+            {minimapOpen && (
             <MiniMap
               position="bottom-right"
               pannable
@@ -1565,7 +1592,17 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
               }}
               style={{ width: 168, height: 112, ...minimapStyle }}
             />
+            )}
           </ReactFlow>
+          <button
+            type="button"
+            onClick={() => setMinimapOpen((open) => !open)}
+            aria-expanded={minimapOpen}
+            className={`absolute right-3 z-10 max-lg:hidden rounded-lg border border-surface-600 bg-surface-900/90 px-2.5 py-1.5 text-xs text-surface-300 hover:text-surface-100 ${minimapOpen ? 'bottom-[132px]' : 'bottom-3'}`}
+            style={minimapClearance > 0 ? { right: minimapClearance + 12 } : undefined}
+          >
+            {minimapOpen ? 'Hide minimap' : 'Minimap'}
+          </button>
           {!runMode && dagLoaded && isEmptyCanvas && (
             // V-P2-10: the pill wraps and caps at the pane width instead
             // of a single nowrap line that clipped at the edges, and

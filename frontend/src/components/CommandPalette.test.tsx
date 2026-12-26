@@ -121,14 +121,31 @@ describe('CommandPalette ranking (#456)', () => {
 
   it.each([
     ['Agents', 'Agents'],
-    ['backup', 'Admin'],
-    ['audit', 'Admin'],
-    ['starter', 'Dashboard'],
+    ['backup', 'Backup and restore'],
+    ['audit', 'Audit log'],
+    ['starter', 'Starter pack'],
     ['logs', 'Logs'],
     ['trash', 'Trash'],
     ['ag-ui', 'API Keys'],
   ])('query %s highlights %s first', async (query, label) => {
     expect(await firstResultFor(query)).toContain(label)
+  })
+
+  it('backup, audit and starter entries show for a non-superuser (#462)', async () => {
+    useAuthStore.setState({
+      user: { id: 'u-2', email: 'u@example.com', username: 'user', fullName: 'User', isSuperuser: false },
+    })
+    const user = userEvent.setup()
+    renderPalette()
+    const input = screen.getByPlaceholderText(/search pages/i)
+    await user.type(input, 'backup')
+    expect(await screen.findByText('Backup and restore')).toBeInTheDocument()
+    await user.clear(input)
+    await user.type(input, 'audit')
+    expect(await screen.findByText('Audit log')).toBeInTheDocument()
+    await user.clear(input)
+    await user.type(input, 'starter')
+    expect(await screen.findByText('Starter pack')).toBeInTheDocument()
   })
 
   it('filters workspace items and quick actions by the query', async () => {
@@ -141,7 +158,7 @@ describe('CommandPalette ranking (#456)', () => {
     expect(screen.getByText('New agent')).toBeInTheDocument()
 
     await user.type(screen.getByPlaceholderText(/search pages/i), 'backup')
-    expect(await screen.findByText('Admin')).toBeInTheDocument()
+    expect(await screen.findByText('Backup and restore')).toBeInTheDocument()
     expect(screen.queryByText('Zebra Workspace')).not.toBeInTheDocument()
     expect(screen.queryByText('New agent')).not.toBeInTheDocument()
   })

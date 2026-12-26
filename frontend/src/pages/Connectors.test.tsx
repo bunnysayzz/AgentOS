@@ -138,6 +138,25 @@ describe('Connectors page', () => {
     expect(api.get).toHaveBeenCalledWith('/workspaces/ws1/connectors')
   })
 
+  it('WhatsApp card shows approval-gated wording, not full description (#462)', async () => {
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws1/connectors') {
+        return Promise.resolve({ data: { connectors: [{
+          id: 'whatsapp', name: 'WhatsApp',
+          description: 'Send WhatsApp messages through the official Meta Cloud API. Sends are approval-gated: an agent must get approval before a message goes out.',
+          category: 'communication', auth_type: 'token', auth_fields: [], actions: [],
+          connected: false, oauth: { supported: false, configured: false }, connections: [],
+        }] } })
+      }
+      if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'owner' } })
+      return Promise.resolve({ data: [] })
+    })
+    renderConnectors()
+    expect(await screen.findByText('WhatsApp')).toBeInTheDocument()
+    expect(screen.getByText(/sends are approval-gated/i)).toBeInTheDocument()
+    expect(screen.queryByText(/official Meta Cloud API/)).not.toBeInTheDocument()
+  })
+
   it('not set up card says so plainly and keeps own-key fallback', async () => {
     renderConnectors()
     expect(await screen.findByText('Not set up')).toBeInTheDocument()

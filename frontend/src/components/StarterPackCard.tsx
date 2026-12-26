@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { keys } from '@/api/keys'
@@ -30,15 +31,16 @@ const GROUPS: Array<[keyof StarterContents, string]> = [
 
 /** One-click starter pack for a fresh workspace (batch 12).
  * Real tools (weather, currency, QR), agents, prompts and a workflow
- * in the user's own workspace. Idempotent on the server. Guests never
- * see this: Dashboard only renders it signed-in. */
-export default function StarterPackCard({ wsId }: { wsId: string }) {
+ * in the user's own workspace. Idempotent on the server. Guests see
+ * a preview with a sign-in action (#462): hiding it entirely made
+ * the pack undiscoverable in the demo. */
+export default function StarterPackCard({ wsId, guest = false }: { wsId: string; guest?: boolean }) {
   const qc = useQueryClient()
   const [expanded, setExpanded] = useState(false)
   const { data: status } = useQuery({
     queryKey: keys.starterPack(wsId),
     queryFn: () => api.get(`/workspaces/${wsId}/starter-pack`).then((r) => r.data),
-    enabled: !!wsId,
+    enabled: !!wsId && !guest,
     retry: false,
   })
   const install = useMutation({
@@ -50,13 +52,13 @@ export default function StarterPackCard({ wsId }: { wsId: string }) {
     onError: (err: unknown) => toast.error('Starter pack failed', apiErrorDetail(err)),
   })
 
-  if (!wsId || status?.complete) return null
+  if (!guest && (!wsId || status?.complete)) return null
   const contents: StarterContents = status?.contents ?? FALLBACK_CONTENTS
   return (
     <section className="glass-panel p-5 flex flex-col gap-3">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <h3 className="font-medium text-sm">Start with a working pack</h3>
+          <h3 className="font-medium text-sm">Starter pack: start with a working pack</h3>
           <p className="text-sm text-surface-400 mt-1">
             Weather, currency and QR tools, three agents bound to real tools,
             prompt templates and a Morning Brief workflow. One click, your
@@ -71,13 +73,22 @@ export default function StarterPackCard({ wsId }: { wsId: string }) {
             {expanded ? 'Hide contents' : "See what's inside"}
           </button>
         </div>
-        <button
-          onClick={() => install.mutate()}
-          disabled={install.isPending}
-          className="btn-primary flex-shrink-0 disabled:opacity-50"
-        >
-          {install.isPending ? 'Installing…' : 'Install starter pack'}
-        </button>
+        {guest ? (
+          <Link
+            to="/login?next=/dashboard&reason=Installing+the+starter+pack+needs+an+account"
+            className="btn-primary flex-shrink-0 text-center"
+          >
+            Sign in to install starter pack
+          </Link>
+        ) : (
+          <button
+            onClick={() => install.mutate()}
+            disabled={install.isPending}
+            className="btn-primary flex-shrink-0 disabled:opacity-50"
+          >
+            {install.isPending ? 'Installing…' : 'Install starter pack'}
+          </button>
+        )}
       </div>
       {expanded && (
         <dl className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4" data-testid="starter-pack-contents">

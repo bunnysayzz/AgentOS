@@ -22,7 +22,7 @@ export default function Members() {
 
 function MembersContent({ wsId }: { wsId: string }) {
   const isGuest = useIsGuest()
-  const { data: workspace, isLoading } = useQuery({
+  const { data: workspace, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: keys.workspace(wsId),
     queryFn: () => api.get(`/workspaces/${wsId}`).then((r) => r.data),
     enabled: !!wsId && !isGuest,
@@ -51,6 +51,19 @@ function MembersContent({ wsId }: { wsId: string }) {
       {isLoading ? (
         <div className="glass-panel p-5 animate-pulse">
           <div className="h-5 w-40 bg-surface-800 rounded" />
+        </div>
+      ) : isError ? (
+        // A failed load (quota 429 included) is not proof of
+        // non-membership (#462): say the load failed and offer retry.
+        <div className="glass-panel p-5 space-y-3" role="alert">
+          <p className="text-sm text-surface-300">
+            Could not load this workspace, so your membership could not be checked.
+            {error instanceof Error && error.message ? ` ${error.message}` : ''}
+          </p>
+          <button type="button" className="btn-primary text-xs" disabled={isFetching}
+            onClick={() => void refetch()}>
+            {isFetching ? 'Retrying...' : 'Retry'}
+          </button>
         </div>
       ) : myRole === 'guest' ? (
         <div className="glass-panel p-5">

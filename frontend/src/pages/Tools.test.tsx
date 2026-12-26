@@ -92,6 +92,23 @@ describe('Tools - MCP section', () => {
     )
   })
 
+  it('test run failure shows the named server reason as plain text (#462)', async () => {
+    const user = userEvent.setup()
+    const detail = 'No sandbox provider is available on this host, so Python code will not run unsandboxed. Paste a Modal or Vercel key in Settings > Sandbox, or set up Microsandbox (KVM), E2B, or Docker+gVisor (runsc), or explicitly choose the capability-limited pyodide tier. The tool is saved and will run once a provider is ready.'
+    ;(api.post as any).mockRejectedValue(Object.assign(
+      new Error('Request failed with status code 503'),
+      { response: { status: 503, data: { detail } } },
+    ))
+    renderTools()
+    await user.click(await screen.findByText('Fake Search: search'))
+    await user.type(screen.getByLabelText('q'), 'hello')
+    await user.click(screen.getByRole('button', { name: 'Run test' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('No sandbox provider is available on this host')
+    expect(alert.textContent).not.toContain('"ok"')
+    expect(screen.queryByText('Test run failed')).not.toBeInTheDocument()
+  })
+
   it('search filters the MCP section too', async () => {
     const user = userEvent.setup()
     renderTools()

@@ -1053,6 +1053,7 @@ export default function Dashboard() {
     <div className="space-y-8">
       <UpdateBanner />
       {isAuthenticated && !isGuest && wsId && <StarterPackCard wsId={wsId} />}
+      {isGuest && <StarterPackCard wsId="" guest />}
       {/* ── One-time welcome - only right after a fresh login ─────── */}
       {isAuthenticated && showWelcome && (
         <motion.div

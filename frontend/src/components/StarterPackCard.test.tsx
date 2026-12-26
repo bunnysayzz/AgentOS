@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
 import StarterPackCard from './StarterPackCard'
 
 vi.mock('@/services/api', () => ({
@@ -36,13 +37,27 @@ describe('StarterPackCard', () => {
     })
     const user = userEvent.setup()
     renderCard()
-    expect(await screen.findByText('Start with a working pack')).toBeInTheDocument()
+    expect(await screen.findByText(/starter pack: start with a working pack/i)).toBeInTheDocument()
     expect(screen.queryByTestId('starter-pack-contents')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /see what's inside/i }))
     const contents = screen.getByTestId('starter-pack-contents')
     expect(contents).toHaveTextContent('Weather (Open-Meteo)')
     expect(contents).toHaveTextContent('Daily Helper')
     expect(contents).toHaveTextContent('Morning Brief (starter)')
+  })
+
+  it('guest sees a preview with sign-in, and no status call (#462)', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={qc}>
+          <StarterPackCard wsId="" guest />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText(/starter pack: start with a working pack/i)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /sign in to install starter pack/i })).toBeInTheDocument()
+    expect(api.get).not.toHaveBeenCalled()
   })
 
   it('falls back to the static list when the backend sends no contents', async () => {

@@ -36,11 +36,11 @@ export default function ProfileForm({
     <>
       {/* Profile fetch error - still usable via the optimistic fallback */}
       {fetchError && (
-        <div className="flex flex-wrap items-center gap-3 px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-300 text-sm">
+        <div className="warning-banner flex flex-wrap items-center gap-3 px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-sm">
           <span className="flex-1 min-w-0">
             Couldn't refresh your profile from the server. Showing your saved info. Changes you make here will still be applied.
             {fetchErrorDetail && (fetchErrorDetail.status != null || fetchErrorDetail.message) && (
-              <span className="block text-amber-200/80 mt-1">
+              <span className="block mt-1 opacity-90">
                 {fetchErrorDetail.status != null ? `Status ${fetchErrorDetail.status}` : 'Request failed'}
                 {fetchErrorDetail.message ? `: ${fetchErrorDetail.message}` : ''}
               </span>
@@ -50,7 +50,7 @@ export default function ProfileForm({
             type="button"
             onClick={onRetry}
             disabled={retrying}
-            className="px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-200 text-xs font-semibold transition-colors disabled:opacity-50 flex items-center gap-1.5"
+            className="px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-xs font-semibold transition-colors disabled:opacity-50 flex items-center gap-1.5"
           >
             <RefreshCwIcon size={12} />
             {retrying ? 'Retrying…' : 'Retry'}
