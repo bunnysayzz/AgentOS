@@ -57,6 +57,9 @@ CORRECTION_LESSONS = "correction_lessons"
 AGENT_SKILLS = "agent_skills"
 ORDERS = "orders"
 WHATSAPP_EVENTS = "whatsapp_events"
+# Host sandbox credentials pasted in Settings (Modal/Vercel/E2B):
+# encrypted blob only, env wins, never in any API/export payload.
+SANDBOX_CREDENTIALS = "sandbox_credentials"
 
 # ─── Runs, costs, telemetry ────────────────────────────────────────
 RUNS = "agent_runs"

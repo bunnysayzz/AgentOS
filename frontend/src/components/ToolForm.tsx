@@ -5,6 +5,7 @@ import api from '@/services/api'
 import { truncateAtWord } from '@/utils/truncate'
 import CreateModal from '@/components/CreateModal'
 import { keys } from '@/api/keys'
+import { runBrowserPyodide } from '@/utils/browserPyodide'
 import FunctionDesignPanel, { type FunctionDesignReport } from '@/components/FunctionDesign'
 
 export type ToolKind = 'http' | 'mcp' | 'python'
@@ -187,6 +188,11 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
     setTestResult('')
     try {
       const args = JSON.parse(testArgs || '{}')
+      if (sandboxProvider === 'browser_pyodide') {
+        const result = await runBrowserPyodide(code, args)
+        setTestResult(JSON.stringify(result, null, 2))
+        return
+      }
       const r = await api.post(`/workspaces/${wsId}/tools/python-test`, {
         code,
         args,
@@ -372,7 +378,8 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
         schema_definition: schema,
         parameters: {
           code,
-          sandbox_provider: sandboxProvider,
+          // Browser Pyodide is test-only; saved tools run server-side.
+          sandbox_provider: sandboxProvider === 'browser_pyodide' ? 'auto' : sandboxProvider,
           network,
           allowlist: allowlist.split(',').map((h) => h.trim()).filter(Boolean),
           timeout_seconds: 30,
@@ -469,7 +476,7 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
             {kind === 'http'
               ? 'Wraps any HTTP API: the model fills the path and body from the schema below.'
               : kind === 'python'
-                ? 'Your Python runs in a sandbox (Microsandbox, E2B, or Docker+gVisor), never unsandboxed on the host. Approval is required in agent runs.'
+                ? 'Your Python runs in a sandbox (Modal, Vercel, Microsandbox, E2B, or Docker+gVisor), never unsandboxed on the host. Approval is required in agent runs. Paste a free key in Settings > Sandbox.'
                 : 'Binds one tool from a connected MCP server as a first-class workspace tool. The rest of that server stays out of your agents.'}
           </p>
         </div>
@@ -632,9 +639,12 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
                 <select aria-label="Sandbox provider" value={sandboxProvider} onChange={(e) => setSandboxProvider(e.target.value)} className="input-field ml-2">
                   <option value="auto">Auto (first available)</option>
                   <option value="microsandbox">Microsandbox (KVM)</option>
+                  <option value="modal">Modal (free credit)</option>
+                  <option value="vercel">Vercel Sandbox (free capped)</option>
                   <option value="e2b">E2B</option>
                   <option value="docker_gvisor">Docker + gVisor</option>
                   <option value="pyodide">Pyodide tier (capability-limited)</option>
+                  <option value="browser_pyodide">Browser Pyodide (test only, your tab)</option>
                 </select>
               </label>
               <label className="text-xs text-surface-400">

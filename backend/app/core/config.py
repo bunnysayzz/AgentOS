@@ -18,7 +18,7 @@ class Settings(BaseSettings):
 
     # Project
     PROJECT_NAME: str = "AgentOS"
-    VERSION: str = "0.4.57"
+    VERSION: str = "0.4.58"
     API_V1_PREFIX: str = "/api/v1"
     DEBUG: bool = False
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:3000"]
@@ -396,6 +396,15 @@ class Settings(BaseSettings):
     AGENTOS_SANDBOX_CPUS: float = 1.0
     E2B_API_KEY: str = ""
     AGENTOS_E2B_TEMPLATE: str = ""
+    # Modal (recurring free credit) and Vercel Sandbox (hard-capped
+    # Hobby allowance) hosted sandboxes. Env wins over the encrypted
+    # Settings paste; values are never returned by any API.
+    MODAL_TOKEN_ID: str = ""
+    MODAL_TOKEN_SECRET: str = ""
+    AGENTOS_MODAL_APP: str = "agentos-sandbox"
+    VERCEL_TOKEN: str = ""
+    VERCEL_TEAM_ID: str = ""
+    VERCEL_PROJECT_ID: str = ""
 
     # WhatsApp Meta Cloud API webhook (batch 12). The app secret
     # verifies X-Hub-Signature-256; the verify token answers Meta's

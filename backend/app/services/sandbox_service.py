@@ -43,11 +43,14 @@ import time
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from app.core.collections import SANDBOX_CREDENTIALS
 from app.core.config import settings
+from app.core.db import stamp
 
 MAX_CODE_CHARS = 50_000
 MAX_OUTPUT_CHARS = 20_000
-PROVIDERS = ("microsandbox", "e2b", "docker_gvisor", "pyodide")
+PROVIDERS = ("microsandbox", "modal", "vercel", "e2b", "docker_gvisor", "pyodide")
+AUTO_ORDER = ("microsandbox", "modal", "vercel", "e2b", "docker_gvisor")
 
 # Wrapper every real sandbox runs: reads {code, params} as JSON on
 # stdin, executes the code with `params` in scope, and prints one
@@ -100,6 +103,9 @@ class SandboxRequest:
     allowlist: list[str] = field(default_factory=list)
     memory_mb: int = 512
     cpus: float = 1.0
+    # Host credentials resolved server-side for this one run. Never
+    # serialized into results, logs or exports.
+    credentials: dict = field(default_factory=dict, repr=False)
 
 
 @dataclass
@@ -244,6 +250,156 @@ def _parse_wrapper_output(text: str) -> dict | None:
     return None
 
 
+# ─── Host credentials: env wins, else encrypted Settings paste ────
+# One-click setup: superuser pastes the key pair in Settings >
+# Sandbox, it is Fernet-encrypted at rest (secret_service) and only
+# ever read here, server-side, for the run that needs it. Public
+# status carries configured/source/hint/env names, never a value.
+
+CREDENTIAL_FIELDS: dict[str, tuple[str, ...]] = {
+    "modal": ("token_id", "token_secret"),
+    "vercel": ("token", "team_id", "project_id"),
+    "e2b": ("api_key",),
+}
+CREDENTIAL_ENV: dict[str, dict[str, str]] = {
+    "modal": {"token_id": "MODAL_TOKEN_ID", "token_secret": "MODAL_TOKEN_SECRET"},
+    "vercel": {"token": "VERCEL_TOKEN", "team_id": "VERCEL_TEAM_ID",
+               "project_id": "VERCEL_PROJECT_ID"},
+    "e2b": {"api_key": "E2B_API_KEY"},
+}
+SETUP_GUIDE: dict[str, dict] = {
+    "modal": {
+        "label": "Modal",
+        "free": "$30/month recurring compute credit on Starter. "
+                "A payment method may be required for the full credit; "
+                "set a budget watch, overage can bill.",
+        "steps": [
+            "Create a Modal account and open Settings, then API tokens.",
+            "Create a token pair (token id ak-... and token secret as-...).",
+            "Paste both below and save. That is the whole setup.",
+        ],
+        "url": "https://modal.com/settings/tokens",
+    },
+    "vercel": {
+        "label": "Vercel Sandbox",
+        "free": "Hobby allowance is hard-capped monthly (active CPU, "
+                "memory, creations). When it runs out, creation pauses "
+                "instead of billing overage.",
+        "steps": [
+            "Create a Vercel account and a project (any empty project works).",
+            "Create an access token in Account Settings, then Tokens.",
+            "Copy the team id and project id from the project settings.",
+            "Paste token, team id and project id below and save.",
+        ],
+        "url": "https://vercel.com/account/settings/tokens",
+    },
+    "e2b": {
+        "label": "E2B",
+        "free": "$100 one-time credit on Hobby, then pay as you go.",
+        "steps": [
+            "Create an E2B account and open the API keys page.",
+            "Create a key and paste it below.",
+        ],
+        "url": "https://e2b.dev/dashboard",
+    },
+}
+
+
+def _env_credentials(provider: str) -> dict:
+    out = {}
+    for field_name, env_name in CREDENTIAL_ENV.get(provider, {}).items():
+        value = str(getattr(settings, env_name, "") or os.environ.get(env_name) or "").strip()
+        if value:
+            out[field_name] = value
+    return out
+
+
+def _stored_credentials(db, provider: str) -> dict:
+    if db is None:
+        return {}
+    try:
+        row = db.get(SANDBOX_CREDENTIALS, provider)
+    except Exception:
+        return {}
+    blob = (row or {}).get("encrypted_credentials")
+    if not blob:
+        return {}
+    try:
+        from app.services import secret_service
+
+        parsed = json.loads(secret_service.decrypt_value(blob))
+    except Exception:
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    return {k: str(v).strip() for k, v in parsed.items()
+            if k in CREDENTIAL_FIELDS.get(provider, ()) and str(v or "").strip()}
+
+
+def resolve_credentials(db, provider: str) -> tuple[dict, str]:
+    """(credentials, source) server-side only. Env wins when complete."""
+    fields = CREDENTIAL_FIELDS.get(provider, ())
+    if not fields:
+        return {}, ""
+    env = _env_credentials(provider)
+    if all(env.get(f) for f in fields):
+        return env, "env"
+    stored = _stored_credentials(db, provider)
+    if all(stored.get(f) for f in fields):
+        return stored, "settings"
+    return {}, ""
+
+
+def credential_status(db, provider: str) -> dict:
+    creds, source = resolve_credentials(db, provider)
+    first = creds.get(CREDENTIAL_FIELDS[provider][0], "") if provider in CREDENTIAL_FIELDS else ""
+    return {
+        "provider": provider,
+        "configured": bool(source),
+        "source": source or None,
+        "hint": f"…{first[-4:]}" if len(first) >= 4 else None,
+        "fields": list(CREDENTIAL_FIELDS.get(provider, ())),
+        "env": [CREDENTIAL_ENV[provider][f] for f in CREDENTIAL_FIELDS.get(provider, ())],
+        "guide": SETUP_GUIDE.get(provider),
+    }
+
+
+def set_credentials(db, provider: str, values: dict, user_id: str | None = None) -> dict:
+    if provider not in CREDENTIAL_FIELDS:
+        raise SandboxError(f"Provider '{provider}' takes no pasted credentials.", status_code=404)
+    cleaned = {f: str((values or {}).get(f) or "").strip() for f in CREDENTIAL_FIELDS[provider]}
+    missing = [f for f, v in cleaned.items() if not v]
+    if missing:
+        raise SandboxError(f"Missing: {', '.join(missing)}. Paste every field, then save.", status_code=400)
+    if resolve_credentials(db, provider)[1] == "env":
+        raise SandboxError("This provider is configured in env; env wins over Settings. Change the env vars instead.", status_code=409)
+    from app.services import secret_service
+
+    db.set(SANDBOX_CREDENTIALS, provider, stamp({
+        "id": provider,
+        "provider": provider,
+        "encrypted_credentials": secret_service.encrypt_value(json.dumps(cleaned)),
+        "updated_by": str(user_id) if user_id else None,
+    }))
+    return credential_status(db, provider)
+
+
+def delete_credentials(db, provider: str) -> dict:
+    if provider not in CREDENTIAL_FIELDS:
+        raise SandboxError(f"Provider '{provider}' takes no pasted credentials.", status_code=404)
+    if resolve_credentials(db, provider)[1] == "env":
+        raise SandboxError("This provider is configured in env; remove the env vars instead.", status_code=409)
+    db.delete(SANDBOX_CREDENTIALS, provider)
+    return credential_status(db, provider)
+
+
+def _sdk_installed(name: str) -> bool:
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return name in sys.modules
+
+
 class MicrosandboxProvider:
     name = "microsandbox"
 
@@ -252,7 +408,7 @@ class MicrosandboxProvider:
             return {"available": False,
                     "detail": "Needs /dev/kvm (KVM host). This host has none, "
                               "so Microsandbox cannot run here."}
-        if importlib.util.find_spec("microsandbox") is None:
+        if not _sdk_installed("microsandbox"):
             return {"available": False,
                     "detail": "microsandbox SDK not installed. Install it on a "
                               "KVM host to enable this provider."}
@@ -319,18 +475,19 @@ class MicrosandboxProvider:
 class E2BProvider:
     name = "e2b"
 
-    def health(self) -> dict:
-        if not (settings.E2B_API_KEY or os.environ.get("E2B_API_KEY")):
+    def health(self, credentials: dict | None = None) -> dict:
+        creds = credentials if credentials is not None else _env_credentials("e2b")
+        if not creds.get("api_key"):
             return {"available": False,
-                    "detail": "No E2B API key configured. Set E2B_API_KEY "
-                              "(hosted E2B or your Embed deployment)."}
+                    "detail": "No E2B API key configured. Paste it in "
+                              "Settings > Sandbox or set E2B_API_KEY."}
         if importlib.util.find_spec("e2b_code_interpreter") is None:
             return {"available": False,
                     "detail": "e2b-code-interpreter SDK not installed."}
         return {"available": True, "detail": "E2B API key configured and SDK installed."}
 
     async def run(self, request: SandboxRequest) -> SandboxResult:
-        health = self.health()
+        health = self.health(request.credentials or None)
         if not health["available"]:
             raise SandboxError(health["detail"], status_code=503)
         started = time.monotonic()
@@ -344,7 +501,7 @@ class E2BProvider:
             from e2b_code_interpreter import Sandbox  # type: ignore
 
             kwargs: dict = {
-                "api_key": settings.E2B_API_KEY or os.environ.get("E2B_API_KEY"),
+                "api_key": (request.credentials or _env_credentials("e2b")).get("api_key"),
                 "timeout": request.timeout_seconds + 30,
             }
             if settings.AGENTOS_E2B_TEMPLATE:
@@ -394,6 +551,203 @@ class E2BProvider:
                       "error": stderr or "E2B returned no result."}
         return _finish(self.name, request, started, parsed, stderr,
                        0 if not parsed.get("error") else 1)
+
+
+import threading
+
+_ENV_LOCK = threading.Lock()
+
+
+def _with_env(values: dict, fn):
+    """Run fn with provider env vars set (documented SDK auth),
+    restoring the process env after. Serialized: env is process-wide."""
+    with _ENV_LOCK:
+        old = {k: os.environ.get(k) for k in values}
+        os.environ.update({k: v for k, v in values.items() if v})
+        try:
+            return fn()
+        finally:
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+
+class ModalProvider:
+    """Modal Sandbox: gVisor/VM runtime, block_network by default,
+    outbound domain allowlist when the tool asks for one. Auth is the
+    token pair (env or Settings paste); the sandbox itself never
+    receives the credentials."""
+
+    name = "modal"
+
+    def health(self, credentials: dict | None = None) -> dict:
+        creds = credentials if credentials is not None else _env_credentials("modal")
+        if not (creds.get("token_id") and creds.get("token_secret")):
+            return {"available": False,
+                    "detail": "No Modal token pair configured. Paste it in "
+                              "Settings > Sandbox or set MODAL_TOKEN_ID and "
+                              "MODAL_TOKEN_SECRET."}
+        if not _sdk_installed("modal"):
+            return {"available": False, "detail": "modal SDK not installed."}
+        return {"available": True, "detail": "Modal token configured and SDK installed."}
+
+    def build_create_kwargs(self, request: SandboxRequest) -> dict:
+        kwargs: dict = {
+            "timeout": request.timeout_seconds + 60,
+            "idle_timeout": 60,
+            "cpu": (0.125, max(0.125, min(request.cpus, 4.0))),
+            "memory": (128, max(128, min(request.memory_mb, 8192))),
+        }
+        if request.network == "off":
+            kwargs["block_network"] = True
+        else:
+            kwargs["outbound_domain_allowlist"] = list(request.allowlist)
+        return kwargs
+
+    async def run(self, request: SandboxRequest) -> SandboxResult:
+        creds = request.credentials or _env_credentials("modal")
+        health = self.health(creds)
+        if not health["available"]:
+            raise SandboxError(health["detail"], status_code=503)
+        started = time.monotonic()
+        payload = json.dumps({"code": request.code, "params": request.params})
+
+        def _run_sync() -> tuple[str, str, int]:
+            import modal  # type: ignore
+
+            def _go() -> tuple[str, str, int]:
+                app = modal.App.lookup(settings.AGENTOS_MODAL_APP or "agentos-sandbox",
+                                       create_if_missing=True)
+                try:
+                    sandbox = modal.Sandbox.create(
+                        app=app,
+                        image=modal.Image.debian_slim(python_version="3.12"),
+                        **self.build_create_kwargs(request),
+                    )
+                except TypeError as exc:
+                    raise SandboxError(
+                        "This Modal SDK build cannot enforce the requested "
+                        f"network policy, refusing to run open: {exc}",
+                        status_code=503,
+                    )
+                try:
+                    proc = sandbox.exec("python3", "-c", _WRAPPER,
+                                        timeout=request.timeout_seconds)
+                    proc.stdin.write(payload.encode())
+                    proc.stdin.write_eof()
+                    stdout = proc.stdout.read()
+                    stderr = proc.stderr.read()
+                    proc.wait()
+                    return (stdout or "", stderr or "",
+                            int(getattr(proc, "returncode", 0) or 0))
+                finally:
+                    try:
+                        sandbox.terminate()
+                    except Exception:
+                        pass
+
+            return _with_env(
+                {"MODAL_TOKEN_ID": creds["token_id"],
+                 "MODAL_TOKEN_SECRET": creds["token_secret"]}, _go)
+
+        try:
+            stdout, stderr, exit_code = await asyncio.wait_for(
+                asyncio.to_thread(_run_sync), timeout=request.timeout_seconds + 90)
+        except asyncio.TimeoutError:
+            raise SandboxError(
+                f"Python tool timed out after {request.timeout_seconds}s in Modal.",
+                status_code=504)
+        parsed = _parse_wrapper_output(stdout)
+        if parsed is None:
+            parsed = {"result": None, "stdout": stdout,
+                      "error": stderr or "Modal returned no result."}
+        return _finish(self.name, request, started, parsed, stderr, exit_code)
+
+
+class VercelProvider:
+    """Vercel Sandbox: Firecracker microVM, network policy deny-all
+    by default, domain allowlist when the tool asks for one. Auth is
+    token + team id + project id (env or Settings paste); the token
+    never enters the sandbox. If the installed SDK cannot express
+    the network policy we fail closed, never run open."""
+
+    name = "vercel"
+
+    def health(self, credentials: dict | None = None) -> dict:
+        creds = credentials if credentials is not None else _env_credentials("vercel")
+        if not all(creds.get(f) for f in ("token", "team_id", "project_id")):
+            return {"available": False,
+                    "detail": "No Vercel token/team/project configured. Paste "
+                              "them in Settings > Sandbox or set VERCEL_TOKEN, "
+                              "VERCEL_TEAM_ID and VERCEL_PROJECT_ID."}
+        if not _sdk_installed("vercel"):
+            return {"available": False, "detail": "vercel-sandbox SDK not installed."}
+        return {"available": True, "detail": "Vercel credentials configured and SDK installed."}
+
+    def network_policy(self, request: SandboxRequest):
+        if request.network == "off":
+            return "deny-all"
+        return {"allow": list(request.allowlist)}
+
+    async def run(self, request: SandboxRequest) -> SandboxResult:
+        creds = request.credentials or _env_credentials("vercel")
+        health = self.health(creds)
+        if not health["available"]:
+            raise SandboxError(health["detail"], status_code=503)
+        started = time.monotonic()
+        payload = json.dumps({"code": request.code, "params": request.params}).encode()
+
+        def _run_sync() -> tuple[str, str, int]:
+            from vercel import sandbox as vercel_sandbox  # type: ignore
+            from vercel.api import session  # type: ignore
+            from vercel.sandbox import sync as sync_sandbox  # type: ignore
+
+            def _go() -> tuple[str, str, int]:
+                with session():
+                    kwargs: dict = {
+                        "resources": vercel_sandbox.SandboxResources(
+                            vcpus=1 if request.cpus <= 1 else 2,
+                            memory=max(512, min(request.memory_mb, 8192))),
+                        "network_policy": self.network_policy(request),
+                        "timeout": (request.timeout_seconds + 60) * 1000,
+                    }
+                    try:
+                        instance_cm = sync_sandbox.create_sandbox(**kwargs)
+                    except TypeError as exc:
+                        raise SandboxError(
+                            "This Vercel SDK build cannot enforce the "
+                            f"requested network policy, refusing to run open: {exc}",
+                            status_code=503,
+                        )
+                    with instance_cm as instance:
+                        result = instance.run_command(
+                            "python3", ["-c", _WRAPPER],
+                            input=payload, capture_output=True)
+                        stdout = result.stdout or b""
+                        stderr = result.stderr or b""
+                        return (stdout.decode(errors="replace") if isinstance(stdout, bytes) else str(stdout),
+                                stderr.decode(errors="replace") if isinstance(stderr, bytes) else str(stderr),
+                                int(getattr(result, "returncode", 0) or 0))
+
+            return _with_env(
+                {"VERCEL_TOKEN": creds["token"],
+                 "VERCEL_TEAM_ID": creds["team_id"],
+                 "VERCEL_PROJECT_ID": creds["project_id"]}, _go)
+
+        try:
+            stdout, stderr, exit_code = await asyncio.wait_for(
+                asyncio.to_thread(_run_sync), timeout=request.timeout_seconds + 90)
+        except asyncio.TimeoutError:
+            raise SandboxError(
+                f"Python tool timed out after {request.timeout_seconds}s in Vercel Sandbox.",
+                status_code=504)
+        parsed = _parse_wrapper_output(stdout)
+        if parsed is None:
+            parsed = {"result": None, "stdout": stdout,
+                      "error": stderr or "Vercel Sandbox returned no result."}
+        return _finish(self.name, request, started, parsed, stderr, exit_code)
 
 
 class DockerGvisorProvider:
@@ -612,6 +966,8 @@ class PyodideTierProvider:
 
 _REGISTRY: dict[str, SandboxProvider] = {
     "microsandbox": MicrosandboxProvider(),
+    "modal": ModalProvider(),
+    "vercel": VercelProvider(),
     "e2b": E2BProvider(),
     "docker_gvisor": DockerGvisorProvider(),
     "pyodide": PyodideTierProvider(),
@@ -623,16 +979,26 @@ def register_provider(provider: SandboxProvider) -> None:
     _REGISTRY[provider.name] = provider
 
 
-def provider_status() -> dict:
+def _health_of(provider, db=None) -> dict:
+    creds, _source = resolve_credentials(db, getattr(provider, "name", ""))
+    try:
+        return provider.health(creds or None)
+    except TypeError:
+        return provider.health()
+
+
+def provider_status(db=None) -> dict:
     """Health for every provider plus what auto would pick right now."""
     providers = []
     for name in PROVIDERS:
-        health = _REGISTRY[name].health()
-        providers.append({"name": name, **health})
+        health = _health_of(_REGISTRY[name], db)
+        entry = {"name": name, **health}
+        if name in CREDENTIAL_FIELDS:
+            entry["credentials"] = credential_status(db, name)
+        providers.append(entry)
     configured = (settings.AGENTOS_SANDBOX_PROVIDER or "auto").strip().lower()
-    selected = None
     try:
-        selected = select_provider().name
+        selected = select_provider(db=db).name
     except SandboxError:
         selected = None
     return {
@@ -640,20 +1006,22 @@ def provider_status() -> dict:
         "selected": selected,
         "providers": providers,
         "setup_hint": (
-            "Set AGENTOS_SANDBOX_PROVIDER to microsandbox (KVM host), "
-            "e2b (with E2B_API_KEY), docker_gvisor (Docker + runsc), or "
-            "pyodide for the capability-limited pure-Python tier. "
-            "With none available, Python tools save but refuse to run."
+            "Paste a Modal or Vercel key in Settings > Sandbox (free "
+            "tiers), or set AGENTOS_SANDBOX_PROVIDER to microsandbox "
+            "(KVM host), modal, vercel, e2b, docker_gvisor, or pyodide "
+            "for the capability-limited pure-Python tier. With none "
+            "available, Python tools save but refuse to run."
         ),
     }
 
 
-def select_provider(requested: str | None = None) -> SandboxProvider:
+def select_provider(requested: str | None = None, db=None) -> SandboxProvider:
     """Resolve the provider for one run, failing closed.
 
     A per-tool request wins over the host setting. ``auto`` walks the
-    real sandboxes only. An explicit provider that is unavailable is
-    an error naming why, never a silent downgrade.
+    real sandboxes only (self-hosted first, then the free hosted
+    tiers). An explicit provider that is unavailable is an error
+    naming why, never a silent downgrade.
     """
     wanted = (requested or settings.AGENTOS_SANDBOX_PROVIDER or "auto").strip().lower()
     if wanted == "none":
@@ -663,22 +1031,23 @@ def select_provider(requested: str | None = None) -> SandboxProvider:
             status_code=503,
         )
     if wanted == "auto":
-        for name in ("microsandbox", "e2b", "docker_gvisor"):
+        for name in AUTO_ORDER:
             provider = _REGISTRY[name]
-            if provider.health()["available"]:
+            if _health_of(provider, db)["available"]:
                 return provider
         raise SandboxError(
             "No sandbox provider is available on this host, so Python "
-            "code will not run unsandboxed. Set up Microsandbox (KVM), "
-            "E2B (E2B_API_KEY), or Docker+gVisor (runsc), or explicitly "
-            "choose the capability-limited pyodide tier in Settings. "
-            "The tool is saved and will run once a provider is ready.",
+            "code will not run unsandboxed. Paste a Modal or Vercel key "
+            "in Settings > Sandbox, or set up Microsandbox (KVM), E2B, "
+            "or Docker+gVisor (runsc), or explicitly choose the "
+            "capability-limited pyodide tier. The tool is saved and "
+            "will run once a provider is ready.",
             status_code=503,
         )
     provider = _REGISTRY.get(wanted)
     if provider is None:
         raise SandboxError(f"Unknown sandbox provider '{wanted}'.", status_code=400)
-    health = provider.health()
+    health = _health_of(provider, db)
     if not health["available"]:
         raise SandboxError(
             f"Sandbox provider '{wanted}' is not available: {health['detail']}",
@@ -687,7 +1056,7 @@ def select_provider(requested: str | None = None) -> SandboxProvider:
     return provider
 
 
-async def execute_python_tool(tool: dict, params: dict | None) -> dict:
+async def execute_python_tool(tool: dict, params: dict | None, db=None) -> dict:
     """Run one python tool through its sandbox. Result dict is the
     tool result: ok, result, stdout, provider, duration, code hash."""
     tool_params = validate_python_tool_params(tool.get("parameters") or {})
@@ -700,7 +1069,8 @@ async def execute_python_tool(tool: dict, params: dict | None) -> dict:
         memory_mb=max(64, min(int(settings.AGENTOS_SANDBOX_MEMORY_MB or 512), 4096)),
         cpus=max(0.1, min(float(settings.AGENTOS_SANDBOX_CPUS or 1.0), 8.0)),
     )
-    provider = select_provider(tool_params.get("sandbox_provider"))
+    provider = select_provider(tool_params.get("sandbox_provider"), db=db)
+    request.credentials, _source = resolve_credentials(db, provider.name)
     result = await provider.run(request)
     if not result.code_hash:
         result.code_hash = code_hash(request.code)
@@ -713,11 +1083,12 @@ async def execute_python_tool(tool: dict, params: dict | None) -> dict:
 async def test_python_code(code: str, params: dict | None,
                            sandbox_provider: str | None = None,
                            network: str = "off",
-                           allowlist: list[str] | None = None) -> dict:
+                           allowlist: list[str] | None = None,
+                           db=None) -> dict:
     """Run unsaved code from the editor Test button (member+ only at
     the API layer; the click is the approval for this one run)."""
     tool = {"tool_type": "python", "parameters": {
         "code": code, "network": network, "allowlist": allowlist or [],
         **({"sandbox_provider": sandbox_provider} if sandbox_provider else {}),
     }}
-    return await execute_python_tool(tool, params)
+    return await execute_python_tool(tool, params, db=db)

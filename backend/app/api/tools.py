@@ -342,7 +342,7 @@ async def sandbox_status(
     which provider auto would pick, and why the others are off."""
     from app.services import sandbox_service
 
-    return sandbox_service.provider_status()
+    return sandbox_service.provider_status(db)
 
 
 @router.post("/workspaces/{workspace_id}/tools/python-test")
@@ -369,6 +369,7 @@ async def python_test(
             sandbox_provider=body.get("sandbox_provider"),
             network=str(body.get("network") or "off"),
             allowlist=body.get("allowlist") if isinstance(body.get("allowlist"), list) else [],
+            db=db,
         )
     except sandbox_service.SandboxError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
@@ -382,6 +383,62 @@ async def python_test(
                  "duration_ms": result.get("duration_ms")},
     )
     return result
+
+
+@router.get("/sandbox/credentials")
+async def sandbox_credentials_status(
+    _admin: UserRow = Depends(require_superuser),
+    db: AnyDB = Depends(get_db),
+):
+    """Host sandbox setup status + guide (superuser). No secret values."""
+    from app.services import sandbox_service
+
+    return {
+        "status": sandbox_service.provider_status(db),
+        "credentials": [
+            sandbox_service.credential_status(db, name)
+            for name in sandbox_service.CREDENTIAL_FIELDS
+        ],
+    }
+
+
+@router.put("/sandbox/credentials/{provider}")
+async def sandbox_credentials_set(
+    provider: str,
+    body: dict,
+    admin: UserRow = Depends(require_superuser),
+    db: AnyDB = Depends(get_db),
+):
+    """One-click key paste (superuser): stored encrypted, never returned."""
+    from app.services import audit_service, sandbox_service
+
+    try:
+        out = sandbox_service.set_credentials(
+            db, provider, body or {}, user_id=str(admin.id))
+    except sandbox_service.SandboxError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+    audit_service.record_security_event(
+        db, "sandbox.credentials_set", user_id=str(admin.id),
+        resource_type="sandbox", details={"provider": provider})
+    return out
+
+
+@router.delete("/sandbox/credentials/{provider}")
+async def sandbox_credentials_delete(
+    provider: str,
+    admin: UserRow = Depends(require_superuser),
+    db: AnyDB = Depends(get_db),
+):
+    from app.services import audit_service, sandbox_service
+
+    try:
+        out = sandbox_service.delete_credentials(db, provider)
+    except sandbox_service.SandboxError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+    audit_service.record_security_event(
+        db, "sandbox.credentials_deleted", user_id=str(admin.id),
+        resource_type="sandbox", details={"provider": provider})
+    return out
 
 
 @router.post("/workspaces/{workspace_id}/tools/github-search/test-connection")
