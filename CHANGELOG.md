@@ -2,6 +2,24 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.61 - 2026-12-26
+
+- Deep UI recheck leftovers (#462): saved Python tool test runs show
+  the named sandbox refusal as plain text instead of a generic raw
+  JSON error. Command palette has explicit Backup and restore,
+  Audit log and Starter pack entries for every user, not only
+  superusers. Telemetry audit chain controls are visible disabled
+  with the reason for non-superusers. Starter pack is findable by
+  guests on Dashboard and Gallery with a sign-in action, and the
+  WhatsApp card shows its approval-gated send wording. Members,
+  Telemetry and Logs load failures show error and retry instead of
+  false empty or not-a-member states, log counters read unknown
+  instead of zero, and the Settings profile warning banner is
+  readable in light theme. Canvas fit and palette-add centring
+  reserve the minimap corner so nodes stay clickable, and the
+  responsive sidebar check polls for settled layout with the
+  offending element named.
+
 ## v0.4.60 - 2026-12-26
 
 - Explicit-zero provider usage (#446): a provider answering usage

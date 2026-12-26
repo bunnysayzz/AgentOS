@@ -22,6 +22,7 @@ import FunctionDesignPanel, { DesignBadge, type FunctionDesignReport } from '@/c
 import { keys } from '@/api/keys'
 import { deletedWithUndo } from '@/utils/trash'
 import { apiErrorMessage } from '@/types/api'
+import { apiErrorDetail } from '@/utils/apiError'
 
 interface Tool {
   id: string; name: string; slug: string; description?: string; tool_type: string; source?: string | null
@@ -132,8 +133,30 @@ function ToolsContent({ wsId }: { wsId: string }) {
   const { mutate: runTest, isPending: testing } = useMutation({
     mutationFn: (args: Record<string, unknown>) =>
       api.post(`/workspaces/${wsId}/tools/${detailId}/execute`, { args }).then((r) => r.data),
-    onSuccess: (data) => setTestResult({ ok: true, data }),
-    onError: (e: unknown) => setTestResult({ ok: false, error: apiErrorMessage(e, 'Test run failed') }),
+    onSuccess: (data) => {
+      // A tool that ran and failed answers 200 with ok:false and the
+      // reason inside result.error. Show that reason as plain text,
+      // not a raw JSON dump the user has to parse (#462).
+      const result = (data as { result?: { error?: unknown } } | null)?.result
+      if (data && typeof data === 'object' && (data as { ok?: unknown }).ok === false) {
+        setTestResult({
+          ok: false,
+          error: typeof result?.error === 'string' && result.error
+            ? result.error
+            : 'The tool ran and reported a failure with no reason.',
+        })
+        return
+      }
+      setTestResult({ ok: true, data })
+    },
+    // apiErrorDetail, not apiErrorMessage: the named sandbox refusal
+    // is over 200 characters, and the display-safety length cap in
+    // apiErrorMessage replaced it with a generic "Test run failed"
+    // (#462). The server detail here is our own plain wording.
+    onError: (e: unknown) => setTestResult({
+      ok: false,
+      error: apiErrorDetail(e) || 'Test run failed. The server sent no reason.',
+    }),
   })
   const runTestClick = (fields: { name: string; type: string; required: boolean }[]) => {
     const args: Record<string, unknown> = {}
@@ -445,9 +468,13 @@ function ToolsContent({ wsId }: { wsId: string }) {
               <button onClick={() => runTestClick(testFieldsFromSchema(tool.schema_definition))} disabled={testing} className="btn-primary">Run test</button>
               {testing && <span className="text-xs text-surface-500">Running…</span>}
             </div>
-            {testResult && (
-              <pre className="text-xs font-mono bg-surface-800/50 p-3 rounded-lg overflow-auto max-h-60 mt-3">{JSON.stringify(testResult, null, 2)}</pre>
-            )}
+            {testResult && (testResult.ok ? (
+              <pre className="text-xs font-mono bg-surface-800/50 p-3 rounded-lg overflow-auto max-h-60 mt-3">{JSON.stringify(testResult.data, null, 2)}</pre>
+            ) : (
+              <div role="alert" className="text-sm bg-red-500/10 border border-red-500/30 text-red-300 p-3 rounded-lg mt-3 break-words">
+                {testResult.error}
+              </div>
+            ))}
           </div>
         )}
         {editing && canAdmin && (

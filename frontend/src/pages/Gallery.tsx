@@ -140,6 +140,26 @@ export default function Gallery() {
         </p>
       </div>
 
+      {/* Starter pack (#462): findable from Gallery too, including
+          while searching agents for "starter". Install happens on
+          the Dashboard, in the user's own workspace. */}
+      <section className="glass-panel p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <h2 className="font-medium text-sm">Starter pack</h2>
+          <p className="text-sm text-surface-400 mt-1">
+            Weather, currency and QR tools, three agents bound to real tools,
+            prompt templates and a Morning Brief workflow, installed into
+            your own workspace in one click.
+          </p>
+        </div>
+        <Link
+          to={isAuthenticated ? '/dashboard' : '/login?next=/dashboard&reason=Installing+the+starter+pack+needs+an+account'}
+          className="btn-primary flex-shrink-0 text-center"
+        >
+          {isAuthenticated ? 'Open starter pack' : 'Sign in for starter pack'}
+        </Link>
+      </section>
+
       {/* Search & Filters */}
       <div className="flex flex-col sm:flex-row gap-4">
         <div className="flex-1 relative">

@@ -761,6 +761,22 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
                   </span>
                 </div>
 
+                {/* Kam text stays: no full description paragraph.
+                    The one exception is an approval-gated sentence
+                    in the catalog description (WhatsApp sends):
+                    safety wording must be visible on the card,
+                    guest included (#462). */}
+                {(() => {
+                  const approval = (connector.description || '')
+                    .split('. ')
+                    .find((sentence) => /approval/i.test(sentence))
+                  return approval ? (
+                    <p className="text-xs text-surface-400 mt-2 leading-relaxed">
+                      {approval.endsWith('.') ? approval : `${approval}.`}
+                    </p>
+                  ) : null
+                })()}
+
                 {connections.length > 0 && (
                   <div className="mt-3 space-y-2">
                     {connections.map((connection) => {

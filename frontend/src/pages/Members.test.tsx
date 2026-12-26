@@ -74,6 +74,14 @@ describe('Members page', () => {
       '/workspaces/ws-1/transfer', expect.anything())
   })
 
+  it('load failure shows error and retry, never not-a-member (#462)', async () => {
+    ;(api.get as any).mockRejectedValue(new Error('Daily quota exhausted. Your data is back at 13:30 IST.'))
+    renderMembers()
+    expect(await screen.findByText(/could not load this workspace/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(screen.queryByText(/not a member of this workspace/i)).not.toBeInTheDocument()
+  })
+
   it('shows the selected workspace members with remove controls', async () => {
     renderMembers()
     expect(await screen.findByText(/People with access to My Workspace/)).toBeInTheDocument()

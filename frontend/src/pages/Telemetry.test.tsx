@@ -211,12 +211,27 @@ describe('Telemetry - audit chain export (#456)', () => {
     expect(screen.getByRole('button', { name: /export audit chain/i })).toBeInTheDocument()
   })
 
-  it('non-superuser does not see the audit chain export', async () => {
+  it('non-superuser sees audit chain controls disabled with the reason (#462)', async () => {
     useAuthStore.setState({ isAuthenticated: true, user: { id: 'u2', email: 'b@b.c', name: 'B', isSuperuser: false } as never })
     renderAuditTab()
 
     expect(await screen.findByText('No audit logs yet')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /verify audit chain/i })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /export audit chain/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /verify audit chain/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /export audit chain/i })).toBeDisabled()
+    expect(screen.getByText(/not a superuser/i)).toBeInTheDocument()
+  })
+
+  it('audit load failure shows error and retry, not an empty trail (#462)', async () => {
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u2', email: 'b@b.c', name: 'B', isSuperuser: false } as never })
+    const err = Object.assign(new Error('Request failed with status code 429'), {
+      response: { status: 429, data: { detail: 'Daily quota exhausted. Your data is back at 13:30 IST.' } },
+    })
+    ;(fetchAuditLogs as any).mockRejectedValue(err)
+    renderAuditTab()
+
+    expect(await screen.findByText('Could not load audit logs')).toBeInTheDocument()
+    expect(screen.getByText(/daily quota exhausted/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(screen.queryByText('No audit logs yet')).not.toBeInTheDocument()
   })
 })

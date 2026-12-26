@@ -39,8 +39,8 @@ async function assertNoHorizontalOverflow(page: import('@playwright/test').Page)
   expect(overflow, 'page scrolls sideways').toBeLessThanOrEqual(0)
 }
 
-async function assertNoSidebarOverlap(page: import('@playwright/test').Page) {
-  const overlap = await page.evaluate(() => {
+async function sidebarOverlap(page: import('@playwright/test').Page) {
+  return page.evaluate(() => {
     // Below the md breakpoint the sidebar is an overlay drawer that is
     // meant to cover content while open; the docked-sidebar rule only
     // applies at 768px and up, where main gets its left margin.
@@ -57,12 +57,33 @@ async function assertNoSidebarOverlap(page: import('@playwright/test').Page) {
       if (r.left < sb.right - 1 && r.right > 2 && r.top < window.innerHeight && r.bottom > 0) {
         const cs = getComputedStyle(el)
         if (cs.position === 'fixed' || cs.position === 'absolute') continue
-        return `${el.tagName.toLowerCase()} x=${Math.round(r.left)}..${Math.round(r.right)}`
+        const text = (el.textContent || '').trim().slice(0, 40)
+        return `${el.tagName.toLowerCase()} "${text}" x=${Math.round(r.left)}..${Math.round(r.right)} sidebarRight=${Math.round(sb.right)} route=${location.pathname}`
       }
     }
     return null
   })
-  expect(overlap, 'content overlaps the sidebar').toBeNull()
+}
+
+async function assertNoSidebarOverlap(
+  page: import('@playwright/test').Page,
+  settle = true,
+) {
+  if (!settle) {
+    // Mid-transition frame check: immediate, no polling.
+    expect(await sidebarOverlap(page), 'content overlaps the sidebar').toBeNull()
+    return
+  }
+  // Poll until the layout settles (#462): enter animations and the
+  // 300ms sidebar transition can put a frame under the sidebar
+  // mid-navigation at 768px while the settled layout is clean. A
+  // persistent overlap still fails, with the element named.
+  await expect
+    .poll(() => sidebarOverlap(page), {
+      message: 'content overlaps the sidebar',
+      timeout: 5_000,
+    })
+    .toBeNull()
 }
 
 test.describe('responsive layout @mobile', () => {
@@ -190,7 +211,7 @@ test.describe('responsive layout @mobile', () => {
       // Mid-transition frame: the entering page must already be in its
       // final column, never shifted under the sidebar.
       await page.waitForTimeout(80)
-      await assertNoSidebarOverlap(page)
+      await assertNoSidebarOverlap(page, false)
       await page.waitForTimeout(500)
       await expect(page.getByRole('heading', { level: 1, name: 'Prompt Registry' })).toBeVisible()
       await assertNoHorizontalOverflow(page)

@@ -45,7 +45,8 @@ const NAV: { group: string; items: { label: string; path: string; icon: React.FC
   {
     group: 'Overview',
     items: [
-      { label: 'Dashboard', path: '/dashboard', icon: DashboardIcon, keywords: 'home overview starter pack get started setup' },
+      { label: 'Dashboard', path: '/dashboard', icon: DashboardIcon, keywords: 'home overview get started setup' },
+      { label: 'Starter pack', path: '/dashboard', icon: PlayIcon, keywords: 'starter pack weather currency qr morning brief install setup' },
       { label: 'Approvals', path: '/approvals', icon: ShieldCheckIcon, keywords: 'approvals approve pending inbox decision waiting four eyes', signedInOnly: true },
       { label: 'Workspaces', path: '/workspaces', icon: UsersIcon, keywords: 'project team org' },
       { label: 'My invites', path: '/invites', icon: UserPlusIcon, keywords: 'invite team join accept' },
@@ -74,6 +75,7 @@ const NAV: { group: string; items: { label: string; path: string; icon: React.FC
       { label: 'Artifacts', path: '/artifacts', icon: ArchiveIcon, keywords: 'files assets versions' },
       { label: 'Graphs', path: '/graphs', icon: GitBranchIcon, keywords: 'execution traces nodes' },
       { label: 'Telemetry', path: '/telemetry', icon: ActivityIcon, keywords: 'events logs metrics traces' },
+      { label: 'Audit log', path: '/telemetry?tab=audit', icon: ShieldCheckIcon, keywords: 'audit audit log audit chain export verify trail' },
       { label: 'Logs', path: '/logs', icon: ScrollTextIcon, keywords: 'logs tail live stream component severity' },
       { label: 'Trash', path: '/trash', icon: TrashIcon, keywords: 'trash deleted restore recover bin', signedInOnly: true },
     ],
@@ -93,7 +95,12 @@ const NAV: { group: string; items: { label: string; path: string; icon: React.FC
     group: 'Settings',
     items: [
       { label: 'Settings', path: '/settings', icon: UserIcon, keywords: 'account user profile settings' },
-      { label: 'Admin', path: '/admin', icon: ServerIcon, keywords: 'admin instance deployment settings backup offsite audit audit-chain restore key rotation', superuserOnly: true },
+      // Backup lives on the superuser Admin page, but the entry is
+      // not superuser-gated (#462): a non-superuser searching backup
+      // used to get Dashboard/Gallery noise and no way to learn
+      // where backup lives. The Admin page itself explains the gate.
+      { label: 'Backup and restore', path: '/admin', icon: ArchiveIcon, keywords: 'backup restore offsite export download snapshot' },
+      { label: 'Admin', path: '/admin', icon: ServerIcon, keywords: 'admin instance deployment settings key rotation', superuserOnly: true },
       { label: 'Providers', path: '/providers', icon: GlobeIcon, keywords: 'api keys openai anthropic' },
       { label: 'API Keys', path: '/settings?tab=api-keys', icon: KeyIcon, keywords: 'tokens programmatic access ag-ui sse graphql mcp connect agent' },
       { label: 'Secrets', path: '/secrets', icon: KeyIcon, keywords: 'credentials vault' },
@@ -147,6 +154,10 @@ export default function CommandPalette() {
   const navigate = useNavigate()
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  // Last mouse position seen anywhere in the palette. A mouse-move
+  // with unchanged coordinates is the list re-rendering under a
+  // stationary cursor, not the user aiming at an option (#462).
+  const lastMouseRef = useRef<{ x: number; y: number } | null>(null)
   const { setSelectedWorkspace, selectedWorkspaceId } = useWorkspaceStore()
   // Admin Settings is superuser-only, same gate as the sidebar Admin
   // button and the page itself. CmdK used to omit it entirely, so the
@@ -196,7 +207,10 @@ export default function CommandPalette() {
         const score = scorePaletteItem(query, item.label, keywords)
         if (score >= 0) {
           navItems.push({
-            id: `nav-${item.path}`,
+            // Path alone is not unique now: Starter pack and
+            // Dashboard share /dashboard, Backup and Admin share
+            // /admin. Duplicate ids made React reuse rows (#462).
+            id: `nav-${item.path}-${item.label}`,
             label: item.label,
             hint: group.group,
             icon: item.icon,
@@ -312,6 +326,7 @@ export default function CommandPalette() {
             transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
             role="dialog"
             aria-label="Command palette"
+            onMouseMove={(e) => { lastMouseRef.current = { x: e.clientX, y: e.clientY } }}
           >
             {/* Input */}
             <div className="flex items-center gap-3 px-4 py-3.5 border-b border-white/[0.07]">
@@ -350,7 +365,15 @@ export default function CommandPalette() {
                         role="option"
                         aria-selected={active === flatIdx}
                         onClick={item.action}
-                        onMouseEnter={() => setActive(flatIdx)}
+                        // MouseMove, not MouseEnter (#462): a list
+                        // re-render under a stationary cursor fires
+                        // enter and steals the highlight from the
+                        // best match while typing.
+                        onMouseMove={(e) => {
+                          const last = lastMouseRef.current
+                          if (last && last.x === e.clientX && last.y === e.clientY) return
+                          setActive(flatIdx)
+                        }}
                         className={cn(
                           'w-full flex items-center gap-3 px-4 py-2 text-left transition-colors duration-100',
                           active === flatIdx

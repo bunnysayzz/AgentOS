@@ -90,8 +90,6 @@ function AuditChainExport() {
   const [summary, setSummary] = useState('')
   const [error, setError] = useState('')
 
-  if (!isSuperuser) return null
-
   const run = async (download: boolean) => {
     setBusy(download ? 'export' : 'verify')
     setSummary('')
@@ -125,15 +123,16 @@ function AuditChainExport() {
         <p className="text-sm text-surface-400 mt-1">
           Every audit row commits to the previous row hash. Verify the chain here,
           or export it as JSON to check offline. Superuser only, full chain across workspaces.
+          {!isSuperuser && ' You are not a superuser on this instance, so these controls are disabled.'}
         </p>
       </div>
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
         <button type="button" className="btn-secondary flex items-center justify-center gap-2"
-          disabled={busy !== ''} onClick={() => void run(false)}>
+          disabled={busy !== '' || !isSuperuser} onClick={() => void run(false)}>
           <ShieldCheckIcon size={15} /> {busy === 'verify' ? 'Verifying...' : 'Verify audit chain'}
         </button>
         <button type="button" className="btn-secondary flex items-center justify-center gap-2"
-          disabled={busy !== ''} onClick={() => void run(true)}>
+          disabled={busy !== '' || !isSuperuser} onClick={() => void run(true)}>
           <DownloadIcon size={15} /> {busy === 'export' ? 'Exporting...' : 'Export audit chain'}
         </button>
       </div>
@@ -191,20 +190,20 @@ function TelemetryContent({ wsId }: { wsId: string }) {
     onSuccess: () => { qc.invalidateQueries({ queryKey: keys.telemetryEvents(wsId) }); qc.invalidateQueries({ queryKey: keys.telemetryStats(wsId) }); setShowCreateEvent(false); setEventForm({ event_name: '', event_type: 'custom', severity: 'info', body: '' }) },
   })
 
-  const { data: stats, isLoading: statsLoading } = useQuery({
+  const { data: stats, isLoading: statsLoading, isError: statsError, error: statsQueryError, refetch: refetchStats } = useQuery({
     queryKey: keys.telemetryStats(wsId),
     queryFn: () => fetchTelemetryStats({ workspaceId: wsId }),
     enabled: !!wsId,
   })
 
-  const { data: events } = useQuery({
+  const { data: events, isLoading: eventsLoading, isError: eventsError, error: eventsQueryError, refetch: refetchEvents } = useQuery({
     queryKey: keys.telemetryEvents(wsId, sevFilter, runFilter),
     queryFn: () => fetchTelemetryEvents({ workspaceId: wsId, severity: sevFilter || null, executionId: runFilter || null }),
     enabled: !!wsId,
     placeholderData: keepPreviousData,
   })
 
-  const { data: auditLogs } = useQuery({
+  const { data: auditLogs, isLoading: auditLoading, isError: auditError, error: auditQueryError, refetch: refetchAudit } = useQuery({
     queryKey: keys.auditLogs(wsId),
     queryFn: () => fetchAuditLogs({ workspaceId: wsId }),
     enabled: !!wsId,
@@ -306,6 +305,8 @@ function TelemetryContent({ wsId }: { wsId: string }) {
                 </div>
               )}
             </>
+          ) : statsError ? (
+            <div className="glass-panel p-12 text-center" role="alert"><BarChart3Icon className="w-12 h-12 text-red-400 mx-auto mb-3" /><h3 className="text-lg font-medium text-surface-200">Could not load stats</h3><p className="text-sm text-surface-500 mt-1 mb-4 break-words">{apiErrorDetail(statsQueryError) || 'The stats request failed. This is not an empty workspace.'}</p><button type="button" onClick={() => void refetchStats()} className="btn-primary inline-flex items-center gap-2">Retry</button></div>
           ) : (
             <div className="glass-panel p-12 text-center"><BarChart3Icon className="w-12 h-12 text-surface-600 mx-auto mb-3" /><h3 className="text-lg font-medium text-surface-400">No stats yet</h3><p className="text-sm text-surface-500 mt-1 mb-4">Stats appear once your agents run. Start with an agent to generate activity.</p><Link to="/agents" className="btn-primary inline-flex items-center gap-2">Run an agent</Link></div>
           )}
@@ -324,7 +325,16 @@ function TelemetryContent({ wsId }: { wsId: string }) {
           {isGuest ? <Link to="/login?next=/telemetry&reason=Logging+events+needs+an+account" className="btn-primary flex items-center gap-1.5 text-xs py-1.5 px-3"><PlusIcon size={12} />Sign in to log</Link> : <button onClick={() => setShowCreateEvent(true)} className="btn-primary flex items-center gap-1.5 text-xs py-1.5 px-3"><PlusIcon size={12} />Log Event</button>}
         </div>
 
-        {eventList.length === 0 ? (
+        {eventsLoading && eventList.length === 0 ? (
+          <div className="glass-panel p-12 text-center" role="status"><p className="text-sm text-surface-500">Loading events...</p></div>
+        ) : eventsError && eventList.length === 0 ? (
+          <div className="glass-panel p-12 text-center" role="alert">
+            <ActivityIcon size={24} className="mx-auto text-red-400 mb-3" />
+            <h3 className="text-lg font-medium text-surface-200">Could not load events</h3>
+            <p className="text-sm text-surface-500 mt-1 mb-4 break-words">{apiErrorDetail(eventsQueryError) || 'The events request failed. This is not an empty event list.'}</p>
+            <button type="button" onClick={() => void refetchEvents()} className="btn-primary">Retry</button>
+          </div>
+        ) : eventList.length === 0 ? (
           <EmptyState
             icon={<ActivityIcon size={24} />}
             title="No events yet"
@@ -406,7 +416,16 @@ function TelemetryContent({ wsId }: { wsId: string }) {
       {tab === 'audit' && (
         <div className="space-y-4">
           <AuditChainExport />
-          {auditList.length === 0 ? (
+          {auditLoading && auditList.length === 0 ? (
+            <div className="glass-panel p-12 text-center" role="status"><p className="text-sm text-surface-500">Loading audit logs...</p></div>
+          ) : auditError && auditList.length === 0 ? (
+            <div className="glass-panel p-12 text-center" role="alert">
+              <ListOrderedIcon size={24} className="mx-auto text-red-400 mb-3" />
+              <h3 className="text-lg font-medium text-surface-200">Could not load audit logs</h3>
+              <p className="text-sm text-surface-500 mt-1 mb-4 break-words">{apiErrorDetail(auditQueryError) || 'The audit request failed. This is not an empty audit trail.'}</p>
+              <button type="button" onClick={() => void refetchAudit()} className="btn-primary">Retry</button>
+            </div>
+          ) : auditList.length === 0 ? (
           <EmptyState
             icon={<ListOrderedIcon size={24} />}
             title="No audit logs yet"
