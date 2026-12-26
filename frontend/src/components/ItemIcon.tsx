@@ -94,14 +94,17 @@ export function pickItemIcon(
 ): [string, IconCmp] {
   const type = (category || '').trim().toLowerCase()
   // A specific type or trigger wins. "manual" is the default trigger
-  // on most workflows, so it only decides when nothing else does,
-  // otherwise every manual workflow would share one glyph again.
-  if (type && type !== 'manual' && TYPE_ICONS[type]) return TYPE_ICONS[type]
-  const haystack = `${name} ${type} ${description || ''}`.toLowerCase()
+  // on most workflows and "builtin" is the generic tool type, so
+  // both only decide when nothing else does (#458): a builtin
+  // weather or search tool should get its keyword glyph, not the
+  // same code glyph as every other builtin.
+  const generic = type === 'manual' || type === 'builtin'
+  if (type && !generic && TYPE_ICONS[type]) return TYPE_ICONS[type]
+  const haystack = `${name} ${generic ? '' : type} ${description || ''}`.toLowerCase()
   for (const [pattern, iconName, Icon] of KEYWORD_ICONS) {
     if (pattern.test(haystack)) return [iconName, Icon]
   }
-  if (type === 'manual') return TYPE_ICONS.manual
+  if (generic) return TYPE_ICONS[type]
   const fallbacks = FALLBACKS[kind]
   return fallbacks[hashName(name || kind) % fallbacks.length]
 }

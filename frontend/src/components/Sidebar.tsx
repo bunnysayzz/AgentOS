@@ -484,6 +484,34 @@ export default function Sidebar() {
     }
   }, [location.pathname])
 
+  // Scroll hint (#458): in a short window the nav scrolls with no
+  // visible cue, so entries below the fold look like they do not
+  // exist. A bottom fade plus chevron shows while more sits below
+  // and hides once the nav is scrolled to the end.
+  const [navHasMoreBelow, setNavHasMoreBelow] = useState(false)
+  useEffect(() => {
+    const nav = navRef.current
+    if (!nav) return
+    const update = () => {
+      setNavHasMoreBelow(
+        nav.scrollHeight - nav.scrollTop - nav.clientHeight > 8,
+      )
+    }
+    update()
+    nav.addEventListener('scroll', update, { passive: true })
+    window.addEventListener('resize', update)
+    const observer = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(update)
+      : null
+    observer?.observe(nav)
+    return () => {
+      nav.removeEventListener('scroll', update)
+      window.removeEventListener('resize', update)
+      observer?.disconnect()
+    }
+    // moreOpen/collapsed change the nav content height.
+  }, [moreOpen, collapsed, location.pathname])
+
   useEffect(() => {
     if (!mobileSidebarOpen) return
     // Save and restore the exact prior values: writing '' on close
@@ -585,6 +613,7 @@ export default function Sidebar() {
         </div>
 
         {/* Navigation */}
+        <div className="relative flex-1 min-h-0 flex flex-col">
         <nav ref={navRef} className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain py-3 px-2 pb-6 space-y-4 [scrollbar-gutter:stable]">
           {shownSections.map((section) => (
             <div key={section.label}>
@@ -628,6 +657,16 @@ export default function Sidebar() {
             </div>
           )}
         </nav>
+        {navHasMoreBelow && (
+          <div
+            aria-hidden="true"
+            data-testid="sidebar-scroll-hint"
+            className="pointer-events-none absolute inset-x-0 bottom-0 flex h-10 items-end justify-center bg-gradient-to-t from-surface-950/90 to-transparent pb-0.5 text-surface-400"
+          >
+            <ChevronDownIcon size={14} className="animate-bounce" />
+          </div>
+        )}
+        </div>
 
         {/* Footer */}
         <div className={cn('border-t border-surface-700/30 py-3 flex-shrink-0', collapsed ? 'px-2' : 'px-3')}>

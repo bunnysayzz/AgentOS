@@ -89,6 +89,38 @@ describe('DemoChat', () => {
     expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/login')
   })
 
+  it('own-key wording branches on keyMissing and clears after a reply (#459)', async () => {
+    const user = userEvent.setup()
+    renderChat()
+    // Voluntary own key: demo is fine, wording must not claim it is down.
+    await user.click(screen.getByRole('button', { name: /use your own provider key/i }))
+    expect(screen.getByText(/use it instead of the demo key/i)).toBeInTheDocument()
+    expect(screen.queryByText(/demo provider is unavailable/i)).not.toBeInTheDocument()
+  })
+
+  it('503 then own key reply clears the missing-key lock', async () => {
+    const err: any = new Error('Demo chat is not configured')
+    err.response = { status: 503, data: { detail: 'Demo chat is unavailable: no usable provider key.' } }
+    ;(demoChat as any).mockRejectedValueOnce(err).mockResolvedValue({
+      choices: [{ message: { content: 'back with your key' } }],
+    })
+    const user = userEvent.setup()
+    renderChat()
+    await user.type(screen.getByPlaceholderText('Message Support Hero…'), 'hello{enter}')
+    expect(await screen.findByText(/demo provider is unavailable/i)).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('Message Support Hero…')).toBeDisabled()
+
+    await user.type(
+      screen.getByPlaceholderText('Your provider key, for this session only'),
+      'sk-test-123',
+    )
+    await user.click(screen.getByRole('button', { name: /Retry/ }))
+    expect(await screen.findByText('back with your key')).toBeInTheDocument()
+    expect(screen.queryByText(/demo provider is unavailable/i)).not.toBeInTheDocument()
+    expect(screen.getByText(/using your key for this chat/i)).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('Message Support Hero…')).not.toBeDisabled()
+  })
+
   it('shows the shared limit up front without hardcoding deployment caps', () => {
     renderChat()
     expect(screen.getByText(/shared rate limit applies/i)).toBeInTheDocument()

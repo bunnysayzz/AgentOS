@@ -88,13 +88,36 @@ async def rotate_api_key(db: AnyDB, key_id: str, user_id: str,
             status_code=400,
         )
     scopes = api_key_service.parse_key_scopes(old.get("scopes"))
+    # The replacement inherits the old key's expiry: rotation must
+    # not quietly turn a 90 day key into a never-expiring one.
+    raw_expires = old.get("expires_at")
+    expires_at = None
+    if raw_expires:
+        try:
+            expires_at = datetime.fromisoformat(
+                str(raw_expires).replace("Z", "+00:00"))
+        except ValueError:
+            expires_at = None
+        if expires_at is not None and expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+    now_utc = datetime.now(timezone.utc)
+    # create_api_key rejects a past expiry, so a key that already
+    # expired is created plain and stamped with the old expiry
+    # below: the replacement is born expired, not resurrected.
+    create_expires = (
+        expires_at if expires_at is not None and expires_at > now_utc
+        else None
+    )
     new_row, full_key = await api_key_service.create_api_key(
         db, str(user_id),
         ApiKeyCreate(
             name=str(old.get("name") or "API key"),
             scopes=sorted(scopes) if scopes is not None else ["read", "write"],
+            expires_at=create_expires,
         ),
     )
+    if raw_expires and create_expires is None:
+        new_row["expires_at"] = raw_expires
     now = datetime.now(timezone.utc)
     old["grace_expires_at"] = (now + timedelta(hours=grace_hours)).isoformat()
     old["rotated_to"] = str(new_row["id"])

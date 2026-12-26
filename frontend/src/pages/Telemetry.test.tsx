@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Telemetry from './Telemetry'
@@ -18,6 +19,7 @@ vi.mock('@/services/graphql', () => ({
 }))
 
 import { fetchTelemetryStats, fetchTelemetryEvents, fetchAuditLogs } from '@/services/graphql'
+import api from '@/services/api'
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
@@ -169,5 +171,52 @@ describe('Telemetry - per-run deep link', () => {
         expect.objectContaining({ workspaceId: 'ws-1', executionId: null }),
       )
     })
+  })
+})
+
+describe('Telemetry - audit chain export (#456)', () => {
+  beforeEach(() => {
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1' })
+    queryClient.clear()
+    vi.clearAllMocks()
+    ;(fetchTelemetryStats as any).mockResolvedValue(ZERO_STATS)
+    ;(fetchTelemetryEvents as any).mockResolvedValue([])
+    ;(fetchAuditLogs as any).mockResolvedValue([])
+  })
+
+  function renderAuditTab() {
+    return render(
+      <MemoryRouter initialEntries={['/telemetry?tab=audit']}>
+        <QueryClientProvider client={queryClient}>
+          <Telemetry />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+  }
+
+  it('superuser can verify the chain and sees a summary, not raw JSON', async () => {
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: true } as never })
+    ;(api.get as any).mockResolvedValue({
+      data: {
+        format: 'agentos-audit-chain', version: 1, rows: [{ id: 'r1' }, { id: 'r2' }],
+        verification: { ok: true, chained_rows: 2, unchained_rows: 1, broken: [], head_hash: 'abcdef0123456789' },
+      },
+    })
+    const user = userEvent.setup()
+    renderAuditTab()
+
+    await user.click(await screen.findByRole('button', { name: /verify audit chain/i }))
+    expect(await screen.findByText(/chain verified: 2 chained rows, 1 unchained/i)).toBeInTheDocument()
+    expect(api.get).toHaveBeenCalledWith('/admin/audit-chain/export')
+    expect(screen.getByRole('button', { name: /export audit chain/i })).toBeInTheDocument()
+  })
+
+  it('non-superuser does not see the audit chain export', async () => {
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u2', email: 'b@b.c', name: 'B', isSuperuser: false } as never })
+    renderAuditTab()
+
+    expect(await screen.findByText('No audit logs yet')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /verify audit chain/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /export audit chain/i })).not.toBeInTheDocument()
   })
 })

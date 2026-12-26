@@ -666,6 +666,11 @@ class ApiKey:
     last_used_at: datetime | None
     expires_at: datetime | None
     created_at: datetime
+    # Rotation state (#457): a rotated-away key carries its grace
+    # expiry and the replacement id; the replacement names its source.
+    grace_expires_at: datetime | None = None
+    rotated_from: str | None = None
+    rotated_to: str | None = None
 
     @staticmethod
     def from_row(row: dict) -> "ApiKey":
@@ -687,6 +692,13 @@ class ApiKey:
             expires_at=parse_datetime(row.get("expires_at")),
             created_at=parse_datetime(row.get("created_at"))
             or datetime.now(timezone.utc),
+            grace_expires_at=parse_datetime(row.get("grace_expires_at")),
+            rotated_from=(
+                str(row["rotated_from"]) if row.get("rotated_from") else None
+            ),
+            rotated_to=(
+                str(row["rotated_to"]) if row.get("rotated_to") else None
+            ),
         )
 
 

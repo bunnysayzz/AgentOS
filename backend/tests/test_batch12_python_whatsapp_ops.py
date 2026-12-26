@@ -283,6 +283,33 @@ async def test_api_key_rotation_grace(db_session):
         db_session, full_key, ["read"]) is None
 
 
+@pytest.mark.asyncio
+async def test_api_key_rotation_carries_expiry_and_grace_fields(db_session):
+    from datetime import datetime, timedelta, timezone
+
+    from app.graphql.types.ops import ApiKey
+    from app.schemas.user import ApiKeyCreate
+    from app.services import api_key_service
+
+    expires = datetime.now(timezone.utc) + timedelta(days=30)
+    created, _full = await api_key_service.create_api_key(
+        db_session, "u1",
+        ApiKeyCreate(name="ci", scopes=["read"], expires_at=expires))
+    new_row, _new_full, old_row = await key_rotation_service.rotate_api_key(
+        db_session, created["id"], "u1", grace_hours=24)
+    # Replacement keeps the old expiry, it does not become eternal.
+    assert new_row["expires_at"] == created["expires_at"]
+    # GraphQL type exposes the rotation state both ways (#457).
+    old_view = ApiKey.from_row(old_row)
+    assert old_view.grace_expires_at is not None
+    assert old_view.rotated_to == str(new_row["id"])
+    assert old_view.rotated_from is None
+    new_view = ApiKey.from_row(new_row)
+    assert new_view.rotated_from == str(created["id"])
+    assert new_view.grace_expires_at is None
+    assert new_view.expires_at is not None
+
+
 def test_jwt_kid_overlap(monkeypatch):
     from app.core import security
     from app.core.config import settings
@@ -338,6 +365,16 @@ async def test_starter_pack_idempotent(db_session):
     assert "starter-currency" in slugs
     currency = next(t for t in tools if t.get("slug") == "starter-currency")
     assert "api.frankfurter.dev" in currency["source"]
+
+
+def test_starter_status_contents_preview(db_session):
+    status = starter_pack_service.starter_status(db_session, "ws-new")
+    contents = status["contents"]
+    assert "Weather (Open-Meteo)" in contents["tools"]
+    assert contents["agents"] == [
+        "Daily Helper", "Research Starter", "Writing Starter"]
+    assert "Starter: Daily brief" in contents["prompts"]
+    assert contents["workflows"] == ["Morning Brief (starter)"]
 
 
 # ─── Audit chain ─────────────────────────────────────────────────────

@@ -116,7 +116,14 @@ def _all_members_failed_error(member_results: list) -> str:
 
 
 class OrchestratorRunError(Exception):
-    """An orchestrator run failed for a reason the caller should report."""
+    """An orchestrator run failed for a reason the caller should report.
+
+    ``run_id`` names the failed parent run row when one was recorded
+    (#454), so a caller can link straight to it; None when no row
+    could be created (no usable agent left to own it).
+    """
+
+    run_id: str | None = None
 
 
 def _child_summary(result: dict) -> dict:
@@ -778,6 +785,63 @@ async def _run_parallel(
     return "\n\n".join(parts) or None, None, child_runs, attempts, None, None
 
 
+async def _record_failed_run(
+    db: AnyDB,
+    orchestrator: dict,
+    input_text: str,
+    error: str,
+    *,
+    session_id: str | None = None,
+    user_id: str | None = None,
+    existing_run: dict | None = None,
+    trigger_source: str | None = None,
+) -> str | None:
+    """Persist a failed parent run for a pre-run validation failure (#454).
+
+    A draft/paused/deleted member used to raise before any run row
+    existed, so the runs list showed nothing for a run the user had
+    just started and seen fail. The row belongs to the supervisor
+    when one still exists, else the first member that still exists
+    (a draft member can own the row; it just cannot run). Returns
+    the run id, or None when no agent is left to own a row or the
+    write itself failed: recording must never mask the real error.
+    """
+    try:
+        run = existing_run
+        if run is None:
+            run_agent = None
+            candidate_ids = [orchestrator.get("supervisor_agent_id")] + [
+                m.get("agent_id")
+                for m in sorted(
+                    orchestrator.get("members") or [],
+                    key=lambda m: m.get("order", 0),
+                )
+            ]
+            for candidate_id in candidate_ids:
+                if not candidate_id:
+                    continue
+                agent = await agent_service.get_agent_by_id(db, str(candidate_id))
+                if agent is not None and not agent.get("deleted_at"):
+                    run_agent = agent
+                    break
+            if run_agent is None:
+                return None
+            run = await run_store.create_run(
+                db, run_agent, input_text,
+                session_id=session_id, user_id=user_id,
+                orchestrator_id=str(orchestrator["id"]),
+                trigger_source=trigger_source,
+            )
+        fresh = await run_store.get_run(db, str(run["id"])) or run
+        if fresh.get("status") not in ("completed", "failed", "cancelled"):
+            fresh["started_at"] = fresh.get("started_at") or now_iso()
+            run_store.finish_run(db, fresh, "failed", error_message=error)
+        return str(run["id"])
+    except Exception:  # noqa: BLE001 - recording never masks the run error
+        logger.exception("could not record failed orchestrator run")
+        return None
+
+
 async def run_orchestrator(
     db: AnyDB,
     orchestrator: dict,
@@ -801,13 +865,13 @@ async def run_orchestrator(
     """
     strategy = orchestrator.get("strategy") or "supervisor"
     if strategy == "supervisor":
-        if not orchestrator.get("supervisor_agent_id"):
-            # The supervisor was deleted and dropped on update: the
-            # strategy stays supervisor by design, so the run fails
-            # here, clearly, instead of dying inside the team loop
-            # on a supervisor that no longer exists.
-            raise OrchestratorRunError("supervisor deleted, rebind a supervisor")
         try:
+            if not orchestrator.get("supervisor_agent_id"):
+                # The supervisor was deleted and dropped on update: the
+                # strategy stays supervisor by design, so the run fails
+                # here, clearly, instead of dying inside the team loop
+                # on a supervisor that no longer exists.
+                raise OrchestratorRunError("supervisor deleted, rebind a supervisor")
             result = await supervisor_service.run_team(
                 db, orchestrator, input_text,
                 session_id=session_id,
@@ -824,18 +888,47 @@ async def run_orchestrator(
             # provider). The orchestrator endpoint only maps
             # OrchestratorRunError to a readable 400; letting
             # TeamRunError escape landed as a generic 500 with the
-            # cause only in logs (#434).
-            raise OrchestratorRunError(str(exc)) from exc
+            # cause only in logs (#434). Record the failed run first
+            # (#454): validation used to raise before any row existed,
+            # so the runs list showed nothing for the failed start.
+            err = OrchestratorRunError(str(exc))
+            err.run_id = await _record_failed_run(
+                db, orchestrator, input_text, str(exc),
+                session_id=session_id, user_id=user_id,
+                existing_run=existing_run, trigger_source=trigger_source,
+            )
+            raise err from exc
+        except OrchestratorRunError as exc:
+            exc.run_id = await _record_failed_run(
+                db, orchestrator, input_text, str(exc),
+                session_id=session_id, user_id=user_id,
+                existing_run=existing_run, trigger_source=trigger_source,
+            )
+            raise
         except Exception as exc:  # noqa: BLE001 - surface the cause, never a bare 500
             logger.exception("supervisor orchestrator run failed: %s", exc)
-            raise OrchestratorRunError(
-                f"orchestrator run failed: {exc}"[:500]
-            ) from exc
+            err = OrchestratorRunError(f"orchestrator run failed: {exc}"[:500])
+            err.run_id = await _record_failed_run(
+                db, orchestrator, input_text, str(err),
+                session_id=session_id, user_id=user_id,
+                existing_run=existing_run, trigger_source=trigger_source,
+            )
+            raise err from exc
         result["strategy"] = "supervisor"
         return result
 
     started_mono = time.monotonic()
-    supervisor, members = await _load_orchestrator_agents(db, orchestrator)
+    try:
+        supervisor, members = await _load_orchestrator_agents(db, orchestrator)
+    except OrchestratorRunError as exc:
+        # Draft/paused/deleted member (#454): record the failed run
+        # so the runs list includes it, then keep the readable error.
+        exc.run_id = await _record_failed_run(
+            db, orchestrator, input_text, str(exc),
+            session_id=session_id, user_id=user_id,
+            existing_run=existing_run, trigger_source=trigger_source,
+        )
+        raise
     # The parent run row and its telemetry event belong to the
     # supervisor when one is set, else the first member.
     run_agent = supervisor if supervisor is not None else members[0]["agent"]

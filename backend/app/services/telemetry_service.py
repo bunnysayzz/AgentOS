@@ -3,7 +3,14 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 
-from app.core.collections import ADMIN_AUDIT, AUDIT, EVENTS, RUN_QUEUE, SCHEDULER_CLAIMS
+from app.core.collections import (
+    ADMIN_AUDIT,
+    AUDIT,
+    EVENTS,
+    RUN_QUEUE,
+    SCHEDULER_CLAIMS,
+    SYSTEM_STATE,
+)
 from app.core.db import AnyDB, stamp
 from app.schemas.telemetry import TelemetryEventCreate
 
@@ -180,7 +187,17 @@ async def create_audit_log(
     ip_address: str | None = None,
     user_agent: str | None = None,
 ) -> dict:
-    """Record an audit log entry."""
+    """Record an audit log entry.
+
+    Same row shape and return as before, plus the two things
+    audit_service.record_security_event already does for security
+    events (#456): the row joins the hash chain (prev_hash/hash,
+    head in system_state) and a copy goes to the log pipeline with
+    component "audit", so the Logs page audit filter sees tool
+    calls and approval decisions too, not only security events.
+    Both extras are best-effort: a chain or log failure never
+    blocks or changes the audit row itself.
+    """
     log = stamp({
         "workspace_id": str(workspace_id) if workspace_id else None,
         "user_id": str(user_id) if user_id else None,
@@ -191,7 +208,53 @@ async def create_audit_log(
         "ip_address": ip_address,
         "user_agent": user_agent,
     })
+    # Hash chain: each row commits to the previous row's hash, so
+    # editing or deleting history breaks verify. Lazy import keeps
+    # the services package init out of this module's import path.
+    try:
+        from app.services import audit_service
+
+        head = db.get(SYSTEM_STATE, "audit_chain_head") or {}
+        log["prev_hash"] = head.get("hash") or "genesis"
+        log["hash"] = audit_service.audit_row_hash(log)
+    except Exception:  # noqa: BLE001
+        log["prev_hash"] = None
+        log["hash"] = None
     db.add(AUDIT, log)
+    if log.get("hash"):
+        try:
+            db.set(SYSTEM_STATE, "audit_chain_head", {
+                "id": "audit_chain_head",
+                "hash": log["hash"],
+                "row_id": str(log.get("id")),
+                "created_at": log.get("created_at"),
+            })
+        except Exception:  # noqa: BLE001
+            pass
+    # Copy into the log pipeline. The audit row above is the truth
+    # and is never sampled or dropped; the copy is best-effort and
+    # log_service redacts secret-looking attribute values.
+    try:
+        from app.services import log_service
+
+        log_service.emit(
+            db,
+            f"audit.{log['action']}",
+            severity="info",
+            component="audit",
+            message=f"Audit: {log['action']}",
+            workspace_id=log.get("workspace_id"),
+            user_id=log.get("user_id"),
+            plane="audit",
+            attributes={
+                "action": log["action"],
+                "resource_type": resource_type,
+                "resource_id": log.get("resource_id"),
+                "details": details,
+            },
+        )
+    except Exception:  # noqa: BLE001
+        pass
     return log
 
 

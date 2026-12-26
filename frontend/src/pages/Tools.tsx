@@ -21,6 +21,7 @@ import ToolForm, { type ToolFormPayload, type ToolRow } from '@/components/ToolF
 import FunctionDesignPanel, { DesignBadge, type FunctionDesignReport } from '@/components/FunctionDesign'
 import { keys } from '@/api/keys'
 import { deletedWithUndo } from '@/utils/trash'
+import { apiErrorMessage } from '@/types/api'
 
 interface Tool {
   id: string; name: string; slug: string; description?: string; tool_type: string; source?: string | null
@@ -132,7 +133,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
     mutationFn: (args: Record<string, unknown>) =>
       api.post(`/workspaces/${wsId}/tools/${detailId}/execute`, { args }).then((r) => r.data),
     onSuccess: (data) => setTestResult({ ok: true, data }),
-    onError: (e: unknown) => setTestResult({ ok: false, error: e instanceof Error ? e.message : 'Test run failed' }),
+    onError: (e: unknown) => setTestResult({ ok: false, error: apiErrorMessage(e, 'Test run failed') }),
   })
   const runTestClick = (fields: { name: string; type: string; required: boolean }[]) => {
     const args: Record<string, unknown> = {}
@@ -177,13 +178,13 @@ function ToolsContent({ wsId }: { wsId: string }) {
   // rerender, so a disabled tool looked missing with the toggle on.
   const { data: workspaceTools, isLoading: wsLoading, isFetching: wsFetching, isError: wsError, error: wsQueryError, refetch: refetchWorkspace } = useQuery({
     queryKey: keys.tools(wsId, showDisabled),
-    queryFn: () => fetchTools({ workspaceId: wsId, includeInactive: showDisabled ? true : null }),
+    queryFn: () => fetchTools({ workspaceId: wsId, includeInactive: true }),
     enabled: !!wsId,
   })
 
   const { data: publicTools, isLoading: pubLoading, isError: pubError, error: pubQueryError, refetch: refetchPublic } = useQuery({
-    queryKey: keys.publicTools,
-    queryFn: () => fetchPublicTools(),
+    queryKey: keys.publicToolsList(showDisabled),
+    queryFn: () => fetchPublicTools(true),
   })
 
   // ── MCP tools: tools from the workspace's enabled MCP servers.
@@ -226,17 +227,27 @@ function ToolsContent({ wsId }: { wsId: string }) {
       if (created?.id) setDetailId(created.id)
       toast.success('Tool created', 'It is ready to test below, then bind it to an agent.')
     },
-    onError: (e: unknown) => toast.error('Could not create tool', e instanceof Error ? e.message : 'Unknown error'),
+    onError: (e: unknown) => toast.error('Could not create tool', apiErrorMessage(e, 'Unknown error')),
   })
 
   const { mutate: update, isPending: updating } = useMutation({
     mutationFn: ({ id, d }: { id: string; d: ToolFormPayload }) => api.patch(`/tools/${id}`, d).then((r) => r.data),
-    onSuccess: () => {
+    onSuccess: (updated, vars) => {
+      // Replace the cached row from the response before closing, so
+      // the list and detail never show pre-edit values while the
+      // refetch is in flight (#455).
+      if (updated && typeof updated === 'object') {
+        qc.setQueryData<Tool[]>(keys.tools(wsId, showDisabled), (old) =>
+          Array.isArray(old)
+            ? old.map((t) => (t.id === vars.id ? { ...t, ...updated, id: t.id } : t))
+            : old,
+        )
+      }
       qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); qc.invalidateQueries({ queryKey: keys.connectors(wsId) }); qc.invalidateQueries({ queryKey: keys.agents(wsId) })
       setEditing(null)
       toast.success('Tool updated', 'Agents bound to it pick up the new version on their next run.')
     },
-    onError: (e: unknown) => toast.error('Could not update tool', e instanceof Error ? e.message : 'Unknown error'),
+    onError: (e: unknown) => toast.error('Could not update tool', apiErrorMessage(e, 'Unknown error')),
   })
 
   const { mutate: toggleActive } = useMutation({
@@ -253,7 +264,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
     },
     onError: (e: unknown, _vars, context) => {
       if (context?.previous) qc.setQueryData(keys.tools(wsId, showDisabled), context.previous)
-      toast.error('Could not change tool', e instanceof Error ? e.message : 'Unknown error')
+      toast.error('Could not change tool', apiErrorMessage(e, 'Unknown error'))
     },
     onSettled: () => {
       qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); qc.invalidateQueries({ queryKey: keys.connectors(wsId) }); qc.invalidateQueries({ queryKey: keys.agents(wsId) })
@@ -298,9 +309,12 @@ function ToolsContent({ wsId }: { wsId: string }) {
     },
   })
 
-  const allTools: Tool[] = tab === 'workspace'
+  const rawTools: Tool[] = tab === 'workspace'
     ? (Array.isArray(workspaceTools) ? workspaceTools : [])
     : (Array.isArray(publicTools) ? publicTools : [])
+  // Disabled tools stay fetchable so their detail opens and can
+  // re-enable them (#452); the list hides them unless toggled on.
+  const allTools: Tool[] = showDisabled ? rawTools : rawTools.filter((t) => t.is_active !== false)
 
   const filtered = allTools.filter((t) =>
     !search || t.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -322,7 +336,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
   // ── Detail View ──
   if (detailId) {
     const isMcpTool = detailId.startsWith('mcp:')
-    const tool = allTools.find((t) => t.id === detailId)
+    const tool = rawTools.find((t) => t.id === detailId)
       ?? (isMcpTool ? mcpTools.map(mcpToolToRow).find((t) => t.id === detailId) : undefined)
     if (!tool) return <div className="space-y-4"><button onClick={() => setDetailId(null)} className="text-primary-400">&larr; Back</button><p>Not found</p></div>
     return (
@@ -470,7 +484,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
             className="input-field pl-9 py-2 text-sm"
           />
         </div>
-        {tab === 'workspace' && (
+        {(
           <label className="flex items-center gap-1.5 text-xs text-surface-400 cursor-pointer">
             <input type="checkbox" checked={showDisabled} onChange={(e) => setShowDisabled(e.target.checked)} />
             Show disabled

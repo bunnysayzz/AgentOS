@@ -9,13 +9,13 @@ vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }))
 
-vi.mock('@/services/graphql', () => ({
-  executeCanvasWorkflow: vi.fn(),
-  startCanvasWorkflow: vi.fn(),
-}))
-
 import api from '@/services/api'
-import { executeCanvasWorkflow, startCanvasWorkflow } from '@/services/graphql'
+
+const executeCanvasWorkflow = api.post as ReturnType<typeof vi.fn>
+function mockRunOk() {
+  executeCanvasWorkflow.mockImplementation((url: string) =>
+    Promise.resolve({ data: url.endsWith('/execute') ? { id: 'exec-1' } : {} }))
+}
 
 const workflow = {
   id: 'wf-1',
@@ -101,12 +101,11 @@ describe('TestDrawer', () => {
     // Slack-only run: the box confirms the writes, but real delivery
     // stays off (test-target-or-skip), so the run never fires the
     // real webhook from a test.
-    ;(executeCanvasWorkflow as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'exec-1' })
-    ;(startCanvasWorkflow as ReturnType<typeof vi.fn>).mockResolvedValue({})
+    mockRunOk()
     await userEvent.click(run)
     await waitFor(() => expect(executeCanvasWorkflow).toHaveBeenCalled())
     expect(executeCanvasWorkflow).toHaveBeenCalledWith(
-      expect.objectContaining({ deliverForReal: false }),
+      expect.any(String), expect.objectContaining({ deliver_for_real: false }), expect.objectContaining({ timeout: 60_000 }),
     )
   })
 
@@ -130,12 +129,11 @@ describe('TestDrawer', () => {
     await userEvent.click(screen.getByTestId('test-drawer-deliver-for-real'))
     expect(screen.getByTestId('test-drawer-run')).toBeEnabled()
     // Email run: the box sends for real, to the prefilled inbox.
-    ;(executeCanvasWorkflow as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'exec-1' })
-    ;(startCanvasWorkflow as ReturnType<typeof vi.fn>).mockResolvedValue({})
+    mockRunOk()
     await userEvent.click(screen.getByTestId('test-drawer-run'))
     await waitFor(() => expect(executeCanvasWorkflow).toHaveBeenCalled())
     expect(executeCanvasWorkflow).toHaveBeenCalledWith(
-      expect.objectContaining({ deliverForReal: true, deliverEmailTo: 'me@example.com' }),
+      expect.any(String), expect.objectContaining({ deliver_for_real: true, deliver_email_to: 'me@example.com' }), expect.anything(),
     )
   })
 
@@ -172,8 +170,7 @@ describe('TestDrawer', () => {
 
   it('defaults to text mode and wraps plain text as { input } on run', async () => {
     const user = userEvent.setup()
-    ;(executeCanvasWorkflow as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'exec-1' })
-    ;(startCanvasWorkflow as ReturnType<typeof vi.fn>).mockResolvedValue({})
+    mockRunOk()
     renderDrawer()
     await waitFor(() => expect(screen.getByTestId('test-drawer-preflight')).toBeInTheDocument())
     expect(screen.getByTestId('test-drawer-input-mode-text')).toHaveAttribute('aria-pressed', 'true')
@@ -181,14 +178,13 @@ describe('TestDrawer', () => {
     await user.click(screen.getByTestId('test-drawer-run'))
     await waitFor(() => expect(executeCanvasWorkflow).toHaveBeenCalled())
     expect(executeCanvasWorkflow).toHaveBeenCalledWith(
-      expect.objectContaining({ inputData: { input: 'Customer asks for a refund' } }),
+      expect.any(String), expect.objectContaining({ input_data: { input: 'Customer asks for a refund' } }), expect.anything(),
     )
   })
 
   it('JSON mode still sends the object as-is', async () => {
     const user = userEvent.setup()
-    ;(executeCanvasWorkflow as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'exec-1' })
-    ;(startCanvasWorkflow as ReturnType<typeof vi.fn>).mockResolvedValue({})
+    mockRunOk()
     renderDrawer()
     await waitFor(() => expect(screen.getByTestId('test-drawer-preflight')).toBeInTheDocument())
     await user.click(screen.getByTestId('test-drawer-input-mode-json'))
@@ -200,7 +196,7 @@ describe('TestDrawer', () => {
     await user.click(screen.getByTestId('test-drawer-run'))
     await waitFor(() => expect(executeCanvasWorkflow).toHaveBeenCalled())
     expect(executeCanvasWorkflow).toHaveBeenCalledWith(
-      expect.objectContaining({ inputData: { topic: 'billing' } }),
+      expect.any(String), expect.objectContaining({ input_data: { topic: 'billing' } }), expect.anything(),
     )
   })
 

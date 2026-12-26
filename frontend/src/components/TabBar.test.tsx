@@ -61,4 +61,17 @@ describe('TabBar', () => {
     )
     expect(scrollSpy).not.toHaveBeenCalled()
   })
+
+  it('active tab label is dark on the yellow pill, not white (#458)', () => {
+    render(
+      <TabBar
+        tabs={[{ id: 'a', label: 'Alpha' }, { id: 'b', label: 'Beta' }]}
+        active="a"
+        onChange={vi.fn()}
+        ariaLabel="Sections"
+      />,
+    )
+    expect(screen.getByRole('tab', { name: 'Alpha' })).toHaveClass('text-[#111111]')
+    expect(screen.getByRole('tab', { name: 'Alpha' })).not.toHaveClass('text-white')
+  })
 })

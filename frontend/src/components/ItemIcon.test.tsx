@@ -28,6 +28,10 @@ describe('ItemIcon', () => {
     expect(pickItemIcon('tool', 'Server tool', 'mcp')[0]).toBe('cpu')
     expect(pickItemIcon('tool', 'Built in', 'builtin')[0]).toBe('code')
     expect(pickItemIcon('tool', 'Query', 'database')[0]).toBe('database')
+    // Keyword wins over the generic builtin type (#458).
+    expect(pickItemIcon('tool', 'Web Search', 'builtin')[0]).toBe('compass')
+    expect(pickItemIcon('tool', 'Send Email', 'builtin')[0]).toBe('mail')
+    expect(pickItemIcon('tool', 'Calculator', 'builtin', 'does maths')[0]).toBe('code')
   })
 
   it('plain items of one kind do not all share one glyph', () => {

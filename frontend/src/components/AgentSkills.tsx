@@ -27,6 +27,7 @@ export interface ComparableAgent {
   model_provider?: string | null
   model_name?: string | null
   tool_ids?: string[]
+  tool_names?: string[]
   config?: Record<string, unknown> | null
   version?: number
   config_history?: AgentConfigHistoryEntry[]
@@ -45,19 +46,42 @@ function configText(agent: ComparableAgent, path: string[]): string {
     if (!value || typeof value !== 'object') return 'not set'
     value = (value as Record<string, unknown>)[key]
   }
-  if (value == null || value === '') return 'not set'
+  // Booleans read On/Off, and false equals unset (#458): knowledge
+  // off and knowledge never configured are the same behaviour, so
+  // the diff must not flag them as different.
+  if (value === true) return 'On'
+  if (value === false) return 'Off'
+  if (value == null || value === '') {
+    return path[path.length - 1].endsWith('_enabled') ? 'Off' : 'not set'
+  }
   return typeof value === 'object' ? JSON.stringify(value) : String(value)
 }
 
+function toolsText(agent: ComparableAgent): string {
+  // Names when the caller has them, a count otherwise. Raw tool
+  // UUIDs tell the reader nothing (#458).
+  const names = (agent.tool_names ?? []).filter(Boolean)
+  if (names.length > 0) return names.join(', ')
+  const count = (agent.tool_ids ?? []).length
+  if (count === 0) return 'none'
+  return `${count} tool${count === 1 ? '' : 's'}`
+}
+
 export function agentDiffRows(a: ComparableAgent, b: ComparableAgent) {
-  const rows: { field: string; left: string; right: string }[] = [
+  const sameTools =
+    [...(a.tool_ids ?? [])].sort().join(',') ===
+    [...(b.tool_ids ?? [])].sort().join(',')
+  const rows: { field: string; left: string; right: string; changed?: boolean }[] = [
     { field: 'System prompt', left: a.system_prompt || 'not set', right: b.system_prompt || 'not set' },
     { field: 'Provider', left: a.model_provider || 'not set', right: b.model_provider || 'not set' },
     { field: 'Model', left: a.model_name || 'not set', right: b.model_name || 'not set' },
     {
       field: 'Tools',
-      left: (a.tool_ids ?? []).join(', ') || 'none',
-      right: (b.tool_ids ?? []).join(', ') || 'none',
+      left: toolsText(a),
+      right: toolsText(b),
+      // Display is count/names, but the diff still compares the
+      // actual tool sets: swapping one tool for another counts.
+      changed: !sameTools,
     },
     {
       field: 'Budget envelope',
@@ -85,7 +109,10 @@ export function agentDiffRows(a: ComparableAgent, b: ComparableAgent) {
       right: configText(b, ['knowledge_enabled']),
     },
   ]
-  return rows.map((row) => ({ ...row, changed: row.left !== row.right }))
+  return rows.map((row) => ({
+    ...row,
+    changed: row.changed ?? row.left !== row.right,
+  }))
 }
 
 /** Behaviour diff: two agents side by side, changed fields marked. */

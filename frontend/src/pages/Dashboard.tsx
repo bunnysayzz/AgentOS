@@ -926,7 +926,13 @@ export default function Dashboard() {
   // when there is no workspace block there is nothing to show, and
   // the cards read 0 instead of a global total that belongs to no
   // page the links open.
-  const usageScope = isGuest ? 'in the demo workspace' : wsId ? 'in this workspace' : 'across your workspaces'
+  // Guest usage is the shared demo workspace total for all
+  // visitors, not this visitor's own usage; say so on every card.
+  const usageScope = isGuest
+    ? 'in the shared demo workspace (all visitors)'
+    : wsId
+      ? 'in this workspace'
+      : 'across your workspaces'
   const usageCalls = wsStats?.callCount ?? 0
   // Failed provider attempts are not successful calls (their rows
   // carry estimated tokens for a call that never happened), so they
@@ -976,9 +982,24 @@ export default function Dashboard() {
   // workspace block there is nothing true to show, so both stay hidden.
   const usageSection = (
   <section>
-    <div className="flex items-center gap-2 mb-3">
+    <div className="flex flex-wrap items-center gap-2 mb-3">
       <h2 className="microlabel">Usage & Providers</h2>
       <span className="h-px flex-1 bg-white/[0.06]" />
+      {/* While a refetch runs over cached numbers, or the snapshot
+          has gone stale, say so in the header so the totals never
+          read as current when they are not (#455). */}
+      {globalStatsQuery.isFetching && !isLoading ? (
+        <UpdatingBadge />
+      ) : globalStatsQuery.isStale ? (
+        <button
+          type="button"
+          className="chip"
+          title="These usage numbers may be out of date. Click to refresh."
+          onClick={() => void globalStatsQuery.refetch()}
+        >
+          Usage may be out of date, refresh
+        </button>
+      ) : null}
       <span className="chip">last {DASHBOARD_WINDOW_DAYS} days · {usageScope}</span>
     </div>
     <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
@@ -1032,7 +1053,6 @@ export default function Dashboard() {
     <div className="space-y-8">
       <UpdateBanner />
       {isAuthenticated && !isGuest && wsId && <StarterPackCard wsId={wsId} />}
-      {globalStatsQuery.isFetching && !isLoading && <UpdatingBadge />}
       {/* ── One-time welcome - only right after a fresh login ─────── */}
       {isAuthenticated && showWelcome && (
         <motion.div

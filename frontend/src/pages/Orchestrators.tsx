@@ -52,6 +52,7 @@ interface Agent {
   id: string
   name: string
   description?: string
+  status?: string
 }
 
 interface ChildRun {
@@ -120,7 +121,7 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
   const { workspaceId: paramWsId } = useParams<{ workspaceId?: string }>()
   const [searchParams, setSearchParams] = useSearchParams()
   const isGuest = useIsGuest()
-  const { canWrite } = useWorkspaceRole(wsId)
+  const { canWrite, isLoading: roleLoading } = useWorkspaceRole(wsId)
   const [showCreate, setShowCreate] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [form, setForm] = useState(DEFAULT_FORM)
@@ -273,6 +274,10 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
     onError: (err: unknown) => {
       const message = apiErrorMessage(err, 'Could not run orchestrator')
       setRunError(message)
+      // A failed attempt is recorded server-side (#454): refresh the
+      // runs list so it does not keep saying "No runs yet".
+      qc.invalidateQueries({ queryKey: keys.orchestratorRuns(wsId, selectedId) })
+      invalidateSpend(qc, wsId)
       toast.error('Could not run orchestrator', message)
     },
   })
@@ -319,10 +324,15 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
   }
 
   const supervisorRequired = form.strategy === 'supervisor'
+  const pickedInactive = agents.some(
+    (a) => a.status != null && a.status !== 'active' &&
+      (a.id === form.supervisor_agent_id || form.member_ids.includes(a.id)),
+  )
   const canCreate =
     form.name.trim() !== '' &&
     (!supervisorRequired || form.supervisor_agent_id !== '') &&
-    form.member_ids.length > 0
+    form.member_ids.length > 0 &&
+    !pickedInactive
 
   return (
     <div className="space-y-6">
@@ -338,6 +348,17 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
             >
               Sign in to create an orchestrator
             </Link>
+          ) : roleLoading ? (
+            // Role still loading (#458): neutral disabled, never a
+            // "needs a member role" flash at someone who can write.
+            <button
+              type="button"
+              disabled
+              aria-busy="true"
+              className="btn-primary flex items-center gap-2 opacity-60"
+            >
+              <PlusIcon size={16} /> New orchestrator
+            </button>
           ) : canWrite ? (
             <button
               type="button"
@@ -375,6 +396,8 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
           description="Create an orchestrator: pick a supervisor and the member agents it runs. Runs live on each orchestrator, and appear here once one exists."
           action={isGuest ? (
             <Link to="/login?next=/orchestrators&reason=Creating+orchestrators+needs+an+account" className="btn-primary">Sign in to create an orchestrator</Link>
+          ) : roleLoading ? (
+            <button type="button" disabled aria-busy="true" className="btn-primary opacity-60">New orchestrator</button>
           ) : canWrite ? (
             <button onClick={() => setShowCreate(true)} className="btn-primary">New orchestrator</button>
           ) : (
@@ -641,7 +664,9 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
             >
               <option value="">Pick a supervisor agent</option>
               {agents.map((a) => (
-                <option key={a.id} value={a.id}>{a.name}</option>
+                <option key={a.id} value={a.id} disabled={a.status != null && a.status !== 'active' && form.supervisor_agent_id !== a.id}>
+                  {a.name}{a.status != null && a.status !== 'active' ? ` (${a.status}, activate to use)` : ''}
+                </option>
               ))}
             </select>
             {!supervisorRequired && (
@@ -664,9 +689,10 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
                     <input
                       type="checkbox"
                       checked={form.member_ids.includes(a.id)}
+                      disabled={a.status != null && a.status !== 'active' && !form.member_ids.includes(a.id)}
                       onChange={() => toggleMember(a.id)}
                     />
-                    <span className="truncate">{a.name}</span>
+                    <span className="truncate">{a.name}{a.status != null && a.status !== 'active' ? ` (${a.status}, activate to use)` : ''}</span>
                   </label>
                 ))}
             </div>

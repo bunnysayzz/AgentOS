@@ -2,6 +2,38 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.59 - 2026-12-26
+
+- Deep UI fixes (#451-#459, plus cheap #446 items): chat drafts
+  persist per target and Stop keeps the partial reply with a
+  Stopped label and Retry. Saved Python tools test-run through the
+  sandbox with a named refusal when no provider is configured, and
+  disabled tools stay openable. Canvas runs use the REST execute +
+  start path with a longer timeout and named errors, new nodes land
+  in view, and the approval inspector placeholder matches its field.
+  Orchestrator and team pickers label and block draft agents, and
+  failed orchestrator attempts are recorded in the runs list. Stale
+  lists after create/edit/delete are fixed across teams, evals,
+  agents, tools, knowledge, memory, members and invites, with
+  loading states where counts used to read zero. Logs distinguish
+  loading, error and empty, audit rows from every writer join the
+  hash chain and the log pipeline, audit export/verify is reachable
+  from Telemetry and Admin, and the command palette ranks matches
+  and finds Logs, Trash, backup, audit, starter pack and AG-UI.
+  Rotated API keys keep their expiry and show their grace window,
+  and the budget dialog no longer prefills caps. Selected tabs are
+  readable, the sidebar hints at more below, role-gated buttons no
+  longer flash the wrong state, and the page title says Studio.
+  Demo own-key wording, starter pack contents preview and WhatsApp
+  approval wording are corrected. Demo reset clears usage rows,
+  tool lists page past 100, disabled public tools can be shown, and
+  workflow completion refreshes usage.
+
+## v0.4.58 - 2026-12-26
+
+- Modal and Vercel sandbox adapters with Settings key paste (#449),
+  browser Pyodide test tier for Python tools.
+
 ## v0.4.57 - 2026-12-26
 
 - Batch 12 (#447): Python code tools, WhatsApp, offsite backup, key

@@ -47,6 +47,7 @@ interface Agent {
   id: string
   name: string
   description?: string
+  status?: string
 }
 
 interface ChildRun {
@@ -93,7 +94,24 @@ export default function Teams() {
 function TeamsContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
   const isGuest = useIsGuest()
-  const { canWrite } = useWorkspaceRole(wsId)
+  // isLoading may not exist on the hook yet (another change adds it);
+  // read it defensively so this page compiles either way.
+  const { role, canWrite, isLoading: roleLoading } = useWorkspaceRole(wsId) as ReturnType<
+    typeof useWorkspaceRole
+  > & { isLoading?: boolean }
+  // While the role is still unknown, canWrite is false, which used to
+  // flash the viewer message and hide the New team button for members.
+  // Detect it from the hook flag when present, else from the role
+  // query itself: fetching with no data yet and no role resolved.
+  const roleQueryState = qc.getQueryState(keys.workspaceRole(wsId))
+  const roleUnknown =
+    !isGuest &&
+    !canWrite &&
+    role == null &&
+    (roleLoading === true ||
+      (roleLoading === undefined &&
+        roleQueryState?.fetchStatus === 'fetching' &&
+        roleQueryState?.data === undefined))
   const [showCreate, setShowCreate] = useState(false)
   const [editing, setEditing] = useState<Team | null>(null)
   const [form, setForm] = useState(DEFAULT_FORM)
@@ -132,6 +150,23 @@ function TeamsContent({ wsId }: { wsId: string }) {
         })),
       }).then((r) => r.data),
     onSuccess: (data: Team) => {
+      // Show the new team at once from the response, not when the
+      // refetch lands (#455, same pattern as Orchestrators).
+      if (data?.id) {
+        const created: Team = {
+          ...data,
+          members: data.members ?? [],
+          routing_mode: data.routing_mode ?? 'supervisor',
+          max_handoffs: data.max_handoffs ?? 10,
+          max_retries_per_member: data.max_retries_per_member ?? 1,
+        }
+        qc.setQueryData<Team[]>(keys.teams(wsId), (old) => {
+          const list = Array.isArray(old) ? old : []
+          return list.some((t) => t.id === created.id)
+            ? list.map((t) => (t.id === created.id ? { ...t, ...created } : t))
+            : [...list, created]
+        })
+      }
       qc.invalidateQueries({ queryKey: keys.teams(wsId) })
       setShowCreate(false)
       setForm(DEFAULT_FORM)
@@ -172,6 +207,13 @@ function TeamsContent({ wsId }: { wsId: string }) {
         })),
       }).then((r) => r.data),
     onSuccess: (data: Team) => {
+      if (data?.id) {
+        qc.setQueryData<Team[]>(keys.teams(wsId), (old) =>
+          (Array.isArray(old) ? old : []).map((t) =>
+            t.id === data.id ? { ...t, ...data, members: data.members ?? t.members } : t,
+          ),
+        )
+      }
       qc.invalidateQueries({ queryKey: keys.teams(wsId) })
       qc.invalidateQueries({ queryKey: keys.dashboardStats() })
       closeForm()
@@ -185,6 +227,9 @@ function TeamsContent({ wsId }: { wsId: string }) {
     mutationFn: (team: Team) =>
       api.delete(`/workspaces/${wsId}/teams/${team.id}`).then((r) => r.data),
     onSuccess: (_data, team) => {
+      qc.setQueryData<Team[]>(keys.teams(wsId), (old) =>
+        (Array.isArray(old) ? old : []).filter((t) => t.id !== team.id),
+      )
       qc.invalidateQueries({ queryKey: keys.teams(wsId) })
       qc.invalidateQueries({ queryKey: keys.dashboardStats() })
       if (selectedId === team.id) {
@@ -235,8 +280,12 @@ function TeamsContent({ wsId }: { wsId: string }) {
     }))
   }
 
+  const pickedInactive = agents.some(
+    (a) => a.status != null && a.status !== 'active' &&
+      (a.id === form.supervisor_agent_id || form.member_ids.includes(a.id)),
+  )
   const canCreate =
-    form.name.trim() !== '' && form.supervisor_agent_id !== '' && form.member_ids.length > 0
+    form.name.trim() !== '' && form.supervisor_agent_id !== '' && form.member_ids.length > 0 && !pickedInactive
 
   return (
     <div className="space-y-6">
@@ -252,6 +301,10 @@ function TeamsContent({ wsId }: { wsId: string }) {
             >
               Sign in to create a team
             </Link>
+          ) : roleUnknown ? (
+            <span className="text-sm text-[var(--hatch-widget-muted)]" aria-busy="true">
+              Checking your role...
+            </span>
           ) : canWrite && !agentsLoading && agents.length === 0 ? (
             <Link to="/agents" className="btn-primary flex items-center gap-2">
               Create an agent first
@@ -287,6 +340,10 @@ function TeamsContent({ wsId }: { wsId: string }) {
               <Link to="/login?next=/teams&reason=Creating+teams+needs+an+account" className="btn-primary">
                 Sign in to create a team
               </Link>
+            ) : roleUnknown ? (
+              <p className="text-sm text-[var(--hatch-widget-muted)]" aria-busy="true">
+                Checking your role...
+              </p>
             ) : !canWrite ? (
               <p className="text-sm text-[var(--hatch-widget-muted)]">
                 Viewers can look, but creating and running teams needs a member role.
@@ -373,6 +430,10 @@ function TeamsContent({ wsId }: { wsId: string }) {
                 >
                   {running ? 'Running...' : 'Run team'}
                 </button>
+              ) : roleUnknown ? (
+                <p className="text-sm text-[var(--hatch-widget-muted)]" aria-busy="true">
+                  Checking your role...
+                </p>
               ) : (
                 <p className="text-sm text-[var(--hatch-widget-muted)]">
                   Running a team needs a member role in this workspace.
@@ -525,7 +586,9 @@ function TeamsContent({ wsId }: { wsId: string }) {
             >
               <option value="">Pick a supervisor agent</option>
               {agents.map((a) => (
-                <option key={a.id} value={a.id}>{a.name}</option>
+                <option key={a.id} value={a.id} disabled={a.status != null && a.status !== 'active' && form.supervisor_agent_id !== a.id}>
+                  {a.name}{a.status != null && a.status !== 'active' ? ` (${a.status}, activate to use)` : ''}
+                </option>
               ))}
             </select>
           </div>
@@ -539,9 +602,10 @@ function TeamsContent({ wsId }: { wsId: string }) {
                     <input
                       type="checkbox"
                       checked={form.member_ids.includes(a.id)}
+                      disabled={a.status != null && a.status !== 'active' && !form.member_ids.includes(a.id)}
                       onChange={() => toggleMember(a.id)}
                     />
-                    <span className="w-32 truncate">{a.name}</span>
+                    <span className="w-32 truncate">{a.name}{a.status != null && a.status !== 'active' ? ` (${a.status})` : ''}</span>
                     <input
                       type="text"
                       className="input-field flex-1"

@@ -159,6 +159,9 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
         .then((r) => r.data)
     },
     onSuccess: (doc) => {
+      // Citations from the last search predate this document; drop
+      // them so they never read as current results (#455).
+      setCitations(null)
       qc.invalidateQueries({ queryKey: keys.knowledgeDocuments(wsId) })
       // Ingest changes chunk and embedded counts, so the semantic
       // panel must refetch too or it keeps showing pre-ingest totals.
@@ -191,6 +194,8 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
     mutationFn: (id: string) =>
       api.delete(`/workspaces/${wsId}/knowledge/documents/${id}`).then((r) => r.data),
     onSuccess: () => {
+      // Citations may point at the deleted document; clear them.
+      setCitations(null)
       qc.invalidateQueries({ queryKey: keys.knowledgeDocuments(wsId) })
       qc.invalidateQueries({ queryKey: keys.knowledgeEmbeddings(wsId) })
       setOpenDoc(null)
@@ -224,6 +229,7 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
         )
         .then((r) => r.data),
     onSuccess: (data) => {
+      setCitations(null)
       qc.invalidateQueries({ queryKey: keys.knowledgeEmbeddings(wsId) })
       qc.invalidateQueries({ queryKey: keys.knowledgeDocuments(wsId) })
       toast.success(

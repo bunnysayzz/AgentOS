@@ -10,7 +10,15 @@ solo), and login/key/member events landing in the audit log.
 
 import pytest
 
-from app.core.collections import AUDIT, MEMBERS, SESSIONS, USERS, WORKSPACES
+from app.core.collections import (
+    AUDIT,
+    LOG_EVENTS,
+    MEMBERS,
+    SESSIONS,
+    SYSTEM_STATE,
+    USERS,
+    WORKSPACES,
+)
 from app.core.db import stamp
 from app.services import (
     approval_service,
@@ -18,6 +26,7 @@ from app.services import (
     backup_service,
     custom_mcp_service,
     outbound_webhooks,
+    telemetry_service,
 )
 from app.services.ssrf_guard import (
     SSRFBlockedError,
@@ -330,3 +339,50 @@ class TestAuditEvents:
         )
         if resp.status_code == 401:
             assert "auth.login_failed" in _audit_actions(db_session)
+
+
+class TestCreateAuditLogChainAndLogCopy:
+    """#456: telemetry create_audit_log rows (tool calls, approval
+    decisions) join the hash chain and land in the log pipeline with
+    component "audit", same as record_security_event rows. Before
+    this they were unchained and invisible to the Logs audit filter.
+    """
+
+    async def test_chained_row_and_audit_log_event(self, db_session):
+        first = await telemetry_service.create_audit_log(
+            db_session, "ws1", "u1", "tool_call", "tool",
+            resource_id="tool-1", details={"tool": "search"},
+        )
+        second = await telemetry_service.create_audit_log(
+            db_session, "ws1", "u1", "approval_decision", "agent_run",
+            resource_id="run-1", details={"decision": "approved"},
+        )
+
+        # Existing row behavior and return are unchanged.
+        assert first["action"] == "tool_call"
+        assert first["details"] == {"tool": "search"}
+        rows = db_session.query(AUDIT)
+        assert [r["id"] for r in rows] == [first["id"], second["id"]]
+
+        # Both rows are hash chained, second commits to first.
+        assert first["prev_hash"] == "genesis"
+        assert first["hash"] == audit_service.audit_row_hash(first)
+        assert second["prev_hash"] == first["hash"]
+        assert second["hash"] == audit_service.audit_row_hash(second)
+        head = db_session.get(SYSTEM_STATE, "audit_chain_head")
+        assert head["hash"] == second["hash"]
+        export = audit_service.export_audit_chain(db_session)
+        assert export["verification"]["ok"] is True
+        assert export["verification"]["chained_rows"] == 2
+
+        # A log-pipeline copy exists per row, component "audit", so
+        # the Logs page component=audit filter sees them.
+        events = [e for e in db_session.query(LOG_EVENTS)
+                  if e.get("component") == "audit"]
+        assert [e["event_type"] for e in events] == [
+            "audit.tool_call", "audit.approval_decision",
+        ]
+        assert all(e["plane"] == "audit" for e in events)
+        assert events[0]["workspace_id"] == "ws1"
+        assert events[0]["attributes"]["action"] == "tool_call"
+        assert events[0]["attributes"]["resource_type"] == "tool"

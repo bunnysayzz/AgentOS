@@ -300,11 +300,14 @@ export type AgentUpdateInput = {
 export type ApiKey = {
   createdAt: Scalars['DateTime']['output'];
   expiresAt?: Maybe<Scalars['DateTime']['output']>;
+  graceExpiresAt?: Maybe<Scalars['DateTime']['output']>;
   id: Scalars['ID']['output'];
   isActive: Scalars['Boolean']['output'];
   keyPrefix: Scalars['String']['output'];
   lastUsedAt?: Maybe<Scalars['DateTime']['output']>;
   name: Scalars['String']['output'];
+  rotatedFrom?: Maybe<Scalars['String']['output']>;
+  rotatedTo?: Maybe<Scalars['String']['output']>;
   scopes: Array<Scalars['String']['output']>;
 };
 
@@ -3210,6 +3213,7 @@ export type QueryPublicToolsArgs = {
   after?: InputMaybe<Scalars['String']['input']>;
   before?: InputMaybe<Scalars['String']['input']>;
   first?: InputMaybe<Scalars['Int']['input']>;
+  includeInactive?: InputMaybe<Scalars['Boolean']['input']>;
   last?: InputMaybe<Scalars['Int']['input']>;
 };
 

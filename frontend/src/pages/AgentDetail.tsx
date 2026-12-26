@@ -252,7 +252,17 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
         },
       }).then((r) => r.data)
     },
-    onSuccess: () => {
+    onSuccess: (data: Partial<Agent> | null) => {
+      // Replace the cached agent from the response before closing,
+      // so the header and form never show the pre-edit values while
+      // the refetch is in flight (#455).
+      if (data && typeof data === 'object') {
+        qc.setQueryData<Agent[]>(keys.agents(wsId), (old) =>
+          (Array.isArray(old) ? old : []).map((a) =>
+            a.id === agentId ? { ...a, ...data, id: a.id } : a,
+          ),
+        )
+      }
       qc.invalidateQueries({ queryKey: keys.agents(wsId) })
       setShowEdit(false)
       toast.success('Agent updated', 'Your changes are saved.')

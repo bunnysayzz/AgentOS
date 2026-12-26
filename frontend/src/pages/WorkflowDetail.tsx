@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
@@ -23,6 +24,7 @@ import { toast } from '@/stores/toastStore'
 import { deletedWithUndo } from '@/utils/trash'
 import { cn } from '@/utils/cn'
 import { apiErrorMessage, type ExecutionGraph, type WorkflowExecution } from '@/types/api'
+import { isAbortOrTimeoutError } from '@/utils/apiError'
 import { keys } from '@/api/keys'
 import { invalidateSpend } from '@/api/invalidateSpend'
 import { formatCostUsd } from '../utils/cost'
@@ -52,6 +54,23 @@ export const WORKFLOW_STATUS_COLORS: Record<string, string> = {
   paused: 'text-surface-400 bg-surface-800 border-surface-700/30',
   awaiting_approval: 'text-primary-400 bg-primary-500/10 border-primary-500/20',
 }
+
+/** Named run failure (#453): an aborted or timed out request must
+ * never surface as the raw transport text ("signal is aborted
+ * without reason"). The server may still have started the run, so
+ * say that and point at Executions instead of inviting a re-run. */
+export function workflowRunErrorMessage(err: unknown, fallback = 'The run could not be started'): string {
+  if (isAbortOrTimeoutError(err)) {
+    return 'The run request timed out before the server answered. It may still have started, so check Executions before running it again.'
+  }
+  return apiErrorMessage(err, fallback)
+}
+
+/** Run start is two short calls (create the pending execution, then
+ * start it; the DAG itself runs in the background and the page
+ * polls). Give them room on a cold server instead of the default
+ * timeout, and never wait on the run itself here. */
+export const WORKFLOW_RUN_TIMEOUT_MS = 60_000
 
 type WorkflowTab = 'overview' | 'canvas' | 'executions'
 const WORKFLOW_TABS: TabItem<WorkflowTab>[] = [
@@ -132,25 +151,61 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
 
   const invalidateExecs = () => { qc.invalidateQueries({ queryKey: keys.wfExecutions(workflowId) }); invalidateSpend(qc, wsId) }
 
+  // Async completion (#446): spend lands when the background run
+  // finishes, not when it starts. Watch polled executions move into
+  // a terminal state and refresh usage then too.
+  const execStatusRef = useRef<Record<string, string>>({})
+  useEffect(() => {
+    const rows: WorkflowExecution[] = Array.isArray(execs) ? execs : []
+    let completed = false
+    for (const e of rows) {
+      const prev = execStatusRef.current[e.id]
+      if (prev && ['pending', 'running', 'awaiting_approval'].includes(prev) &&
+          ['completed', 'failed', 'cancelled'].includes(e.status)) completed = true
+      execStatusRef.current[e.id] = e.status
+    }
+    if (completed) invalidateSpend(qc, wsId)
+  }, [execs, qc, wsId])
+
+  // Async run start (#453): POST .../execute only creates the
+  // PENDING execution; POST .../executions/{id}/start schedules the
+  // DAG in the background. Doing both over REST with a longer
+  // timeout, then polling the executions list (refetchInterval
+  // above), keeps a slow or cold server from aborting the start
+  // and leaving a pending row behind a raw abort toast. The old
+  // code never started the execution at all.
+  const startExecution = async (body: Record<string, unknown>): Promise<WorkflowExecution> => {
+    const execution = await api
+      .post<WorkflowExecution>(`/workspaces/${wsId}/workflows/${workflowId}/execute`, body, { timeout: WORKFLOW_RUN_TIMEOUT_MS })
+      .then((r) => r.data)
+    await api.post(
+      `/workspaces/${wsId}/workflows/${workflowId}/executions/${execution.id}/start`,
+      undefined,
+      { timeout: WORKFLOW_RUN_TIMEOUT_MS },
+    )
+    return execution
+  }
+
   // Test run: executes the workflow for real with test input and opens the
-  // new execution's live graph. There is no server-side dry-run endpoint
-  // (POST …/execute only takes input_data), so this is a real smoke-test
-  // run, labelled as such - not a simulated dry run.
+  // new execution's live graph. There is no server-side dry-run endpoint,
+  // so this is a real smoke-test run, labelled as such - not a
+  // simulated dry run. is_test lets a draft workflow test-run and
+  // stubs deliver nodes, same as the canvas test drawer.
   const { mutate: testRun, isPending: testing } = useMutation({
-    mutationFn: () => api.post<WorkflowExecution>(`/workspaces/${wsId}/workflows/${workflowId}/execute`, { input_data: { test_run: true } }).then((r) => r.data),
+    mutationFn: () => startExecution({ input_data: { test_run: true }, is_test: true }),
     onSuccess: (execution) => {
       invalidateExecs()
       setTab('executions')
       setSelectedExecId(execution.id)
       toast.success('Test run started', 'Watch the live graph below as nodes complete.')
     },
-    onError: (err: unknown) => toast.error('Test run failed', apiErrorMessage(err)),
+    onError: (err: unknown) => toast.error('Test run failed', workflowRunErrorMessage(err)),
   })
 
   const { mutate: execute } = useMutation({
-    mutationFn: () => api.post<WorkflowExecution>(`/workspaces/${wsId}/workflows/${workflowId}/execute`).then((r) => r.data),
+    mutationFn: () => startExecution({}),
     onSuccess: () => invalidateExecs(),
-    onError: (err: unknown) => toast.error('Execute failed', apiErrorMessage(err)),
+    onError: (err: unknown) => toast.error('Execute failed', workflowRunErrorMessage(err)),
   })
 
   // ── Delete the whole workflow ──
@@ -178,7 +233,7 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
   })
 
   const execMutations = {
-    start: useMutation({ mutationFn: (id: string) => api.post(`/workspaces/${wsId}/workflows/${workflowId}/executions/${id}/start`).then((r) => r.data), onSuccess: invalidateExecs }),
+    start: useMutation({ mutationFn: (id: string) => api.post(`/workspaces/${wsId}/workflows/${workflowId}/executions/${id}/start`, undefined, { timeout: WORKFLOW_RUN_TIMEOUT_MS }).then((r) => r.data), onSuccess: invalidateExecs, onError: (err: unknown) => toast.error('Start failed', workflowRunErrorMessage(err)) }),
     pause: useMutation({ mutationFn: (id: string) => api.post(`/workspaces/${wsId}/workflows/${workflowId}/executions/${id}/pause`).then((r) => r.data), onSuccess: invalidateExecs }),
     resume: useMutation({ mutationFn: (id: string) => api.post(`/workspaces/${wsId}/workflows/${workflowId}/executions/${id}/resume`).then((r) => r.data), onSuccess: invalidateExecs }),
     cancel: useMutation({ mutationFn: (id: string) => api.post(`/workspaces/${wsId}/workflows/${workflowId}/executions/${id}/cancel`).then((r) => r.data), onSuccess: invalidateExecs }),

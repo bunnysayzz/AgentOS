@@ -33,6 +33,11 @@ interface Message {
   runId?: string
   usage?: RunUsage
   durationMs?: number | null
+  /** Stopped by the reader mid-stream (#451): the partial reply
+      stays, labelled Stopped, with a Retry that resends
+      ``retryContent`` (the last user message). */
+  stopped?: boolean
+  retryContent?: string
 }
 
 /** Sub-cent cost, same precision rule as Budget: a real cost never
@@ -312,7 +317,42 @@ export default function ChatInterface({
         : `Hello! I'm an AI assistant. Send me a message and I'll respond using the configured model.`,
     },
   ])
-  const [input, setInput] = useState('')
+  // Draft persistence (#451): unsent text survives tab switches and
+  // reloads, keyed per workspace and chat target so one agent's
+  // half-typed message never lands in another agent's box. Cleared
+  // on send and on clearChat.
+  const draftTarget = agentId
+    ? `agent:${agentId}`
+    : teamId
+      ? `team:${teamId}`
+      : orchestratorId
+        ? `orchestrator:${orchestratorId}`
+        : 'plain'
+  const draftKey = `agentos:chat-draft:${workspaceId ?? 'no-workspace'}:${draftTarget}`
+  const readDraft = (key: string): string => {
+    try {
+      return window.localStorage.getItem(key) ?? ''
+    } catch {
+      return ''
+    }
+  }
+  const writeDraft = (key: string, value: string) => {
+    try {
+      if (value) window.localStorage.setItem(key, value)
+      else window.localStorage.removeItem(key)
+    } catch {
+      // Storage full or blocked: the draft just does not persist.
+    }
+  }
+  const [input, setInput] = useState(() => readDraft(draftKey))
+  // Target switched under a mounted chat (tab switch): load that
+  // target's draft. The previous one is already stored by onChange.
+  const draftKeyRef = useRef(draftKey)
+  useEffect(() => {
+    if (draftKeyRef.current === draftKey) return
+    draftKeyRef.current = draftKey
+    setInput(readDraft(draftKey))
+  }, [draftKey])
   const [selectedProvider, setSelectedProvider] = useState<string>('')
   const [selectedModel, setSelectedModel] = useState(defaultModel)
   // The reader picked a model by hand (select or free text): the
@@ -548,7 +588,9 @@ export default function ChatInterface({
       const chatMessages: { role: string; content: string }[] = []
       if (systemPrompt) chatMessages.push({ role: 'system', content: systemPrompt })
       for (const msg of messages) {
-        if (msg.id !== 'welcome' && !msg.is_error) {
+        // A stopped partial reply is shown to the reader, not fed
+        // back as if the assistant had finished saying it.
+        if (msg.id !== 'welcome' && !msg.is_error && !msg.stopped && msg.content) {
           chatMessages.push({ role: msg.role, content: msg.content })
         }
       }
@@ -625,8 +667,12 @@ export default function ChatInterface({
             setMessages((prev) => [...prev, { id: `resp-${Date.now()}`, role: 'assistant', content: responseContent, created_at: new Date().toISOString(), usage: data.usage }])
           }
           invalidateSpend()
+          setMessages((prev) => prev.filter((m) => m.id !== assistantId))
+        } else {
+          // Stopped while connecting, before any token (#451): keep
+          // a Stopped bubble with Retry instead of dropping it.
+          setMessages((prev) => prev.map((m) => m.id === assistantId ? { ...m, stopped: true, retryContent: content } : m))
         }
-        setMessages((prev) => prev.filter((m) => m.id !== assistantId))
         pendingRef.current = null
         setPendingId(null)
         controllerRef.current = null
@@ -639,7 +685,6 @@ export default function ChatInterface({
       let buffer = ''
       let streamError: string | null = null
       let pausedInfo: { runId: string; tool?: string; detail?: string } | null = null
-      let emitted = false
       // A terminal event that arrived on the stream: when one did, the
       // inspector already moved on and there is nothing to reconcile.
       let terminalEventSeen = false
@@ -655,7 +700,6 @@ export default function ChatInterface({
 
       const appendNow = (text: string) => {
         if (!text) return
-        emitted = true
         setMessages((prev) => prev.map((m) => m.id === assistantId ? { ...m, content: m.content + text } : m))
       }
 
@@ -839,9 +883,12 @@ export default function ChatInterface({
         } : m))
       }
 
-      if (controller.signal.aborted && !emitted) {
-        // Stopped before the first token: drop the empty bubble entirely.
-        setMessages((prev) => prev.filter((m) => m.id !== assistantId))
+      if (controller.signal.aborted && !pausedInfo?.runId) {
+        // Stopped (#451): keep whatever streamed, labelled Stopped
+        // with a Retry. Before the first token the bubble is empty
+        // but still stays, so the stop is visible and retryable
+        // instead of the reply silently vanishing.
+        setMessages((prev) => prev.map((m) => m.id === assistantId ? { ...m, stopped: true, retryContent: content } : m))
       }
 
       if (terminalReceipt) {
@@ -883,17 +930,23 @@ export default function ChatInterface({
     },
   })
 
-  const handleSend = () => {
-    const content = input.trim()
+  const sendContent = (content: string) => {
     if (!content || sendMutation.isPending) return
     stickRef.current = true
     setMessages((prev) => [...prev, { id: `user-${Date.now()}`, role: 'user', content }])
+    sendMutation.mutate(content)
+  }
+
+  const handleSend = () => {
+    const content = input.trim()
+    if (!content || sendMutation.isPending) return
     setInput('')
+    writeDraft(draftKey, '')
     // A cleared input keeps a stale horizontal scroll offset in some
     // browsers, which shifts the placeholder left. Reset it so typed
     // text and the placeholder always start at the left padding.
     if (inputRef.current) { inputRef.current.scrollLeft = 0; inputRef.current.scrollTop = 0 }
-    sendMutation.mutate(content)
+    sendContent(content)
   }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -916,6 +969,8 @@ export default function ChatInterface({
 
   const clearChat = () => {
     setMessages([{ id: 'welcome', role: 'assistant', content: systemPrompt ? `Chat cleared! I'll still use your system prompt.` : `Chat cleared! Send a new message to start.` }])
+    setInput('')
+    writeDraft(draftKey, '')
   }
 
   const handleCopy = (msgId: string, content: string) => {
@@ -1070,6 +1125,25 @@ export default function ChatInterface({
               ) : (
                 <MarkdownView content={msg.content} />
               )}
+              {/* Stopped reply (#451): partial text stays, labelled,
+                  with a Retry that resends the last user message.
+                  Copy above still works on the partial text. */}
+              {msg.stopped && pendingId !== msg.id && (
+                <div className="mt-2 flex items-center gap-2">
+                  <span className="text-[11px] font-medium text-surface-500" data-testid="chat-stopped-label">Stopped</span>
+                  {msg.retryContent && (
+                    <button
+                      type="button"
+                      onClick={() => sendContent(msg.retryContent as string)}
+                      disabled={sendMutation.isPending || isResponding}
+                      className="btn-secondary text-xs py-1 px-2.5 disabled:opacity-40"
+                      data-testid="chat-retry"
+                    >
+                      Retry
+                    </button>
+                  )}
+                </div>
+              )}
               {/* Paused run: approve or reject where you are, instead
                   of hunting for the button on another page. */}
               {paused && paused.msgId === msg.id && (
@@ -1167,7 +1241,7 @@ export default function ChatInterface({
           <textarea
             ref={inputRef}
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => { setInput(e.target.value); writeDraft(draftKey, e.target.value) }}
             onKeyDown={handleKeyDown}
             placeholder={agentStatus != null && agentStatus !== 'active' ? `Agent is ${agentStatus}. Activate it to chat.` : chatReady ? placeholder : 'Configure a provider first...'}
             className="flex-1 min-w-0 bg-surface-800/50 border border-surface-700/30 rounded-xl text-sm px-4 py-3 resize-none min-h-[44px] max-h-[120px] overscroll-contain touch-pan-y text-surface-100 placeholder:text-surface-500 focus:outline-none focus:border-primary-500/50 focus:ring-1 focus:ring-primary-500/20 transition-all hover:border-surface-600/50"

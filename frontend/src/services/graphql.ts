@@ -587,8 +587,12 @@ export interface ListTool {
 }
 
 export const TOOLS_QUERY = gql`
-  query Tools($workspaceId: ID!, $includeInactive: Boolean) {
-    tools(workspaceId: $workspaceId, first: 100, includeInactive: $includeInactive) {
+  query Tools($workspaceId: ID!, $includeInactive: Boolean, $after: String) {
+    tools(workspaceId: $workspaceId, first: 100, after: $after, includeInactive: $includeInactive) {
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
       edges {
         node {
           id
@@ -634,17 +638,56 @@ function mapTool(
   }
 }
 
+interface ToolPageInfo {
+  hasNextPage?: boolean | null
+  endCursor?: string | null
+}
+
+// The generated query types predate pageInfo/after on these two
+// queries; the page shape is read through this local view until
+// codegen is rerun.
+type ToolConnectionPage<Node> = {
+  pageInfo?: ToolPageInfo | null
+  edges?: Array<{ node: Node }> | null
+}
+
+/** Walk a Relay connection to the end (#446): a workspace with more
+ * than 100 tools used to lose everything past the first page.
+ * Stops on a missing or repeating cursor so a bad pageInfo can
+ * never loop forever. */
+async function fetchAllToolPages<Node>(
+  fetchPage: (after: string | null) => Promise<ToolConnectionPage<Node> | null | undefined>,
+): Promise<Node[]> {
+  const nodes: Node[] = []
+  let after: string | null = null
+  for (let page = 0; page < 50; page += 1) {
+    const connection = await fetchPage(after)
+    for (const edge of connection?.edges ?? []) nodes.push(edge.node)
+    const pageInfo = connection?.pageInfo
+    if (!pageInfo?.hasNextPage || !pageInfo.endCursor || pageInfo.endCursor === after) break
+    after = pageInfo.endCursor
+  }
+  return nodes
+}
+
 /** Workspace tools. REST twin: GET /workspaces/{id}/tools. */
 export async function fetchTools(
   variables: ToolsQueryVariables,
 ): Promise<ListTool[]> {
-  const data = await requestGraphQL<ToolsQuery>(TOOLS_QUERY, variables)
-  return (data.tools?.edges ?? []).map((e) => mapTool(e.node))
+  const nodes = await fetchAllToolPages(async (after) => {
+    const data = await requestGraphQL<ToolsQuery>(TOOLS_QUERY, { ...variables, after })
+    return data.tools as ToolConnectionPage<ToolsQuery['tools']['edges'][number]['node']>
+  })
+  return nodes.map((n) => mapTool(n))
 }
 
 export const PUBLIC_TOOLS_QUERY = gql`
-  query PublicTools {
-    publicTools(first: 100) {
+  query PublicTools($after: String, $includeInactive: Boolean) {
+    publicTools(first: 100, after: $after, includeInactive: $includeInactive) {
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
       edges {
         node {
           id
@@ -668,10 +711,22 @@ export const PUBLIC_TOOLS_QUERY = gql`
   }
 `
 
-/** Public tools. REST twin: GET /tools/public. */
-export async function fetchPublicTools(): Promise<ListTool[]> {
-  const data = await requestGraphQL<PublicToolsQuery>(PUBLIC_TOOLS_QUERY)
-  return (data.publicTools?.edges ?? []).map((e) => mapTool(e.node))
+/** Public tools. REST twin: GET /tools/public.
+ * ``includeInactive`` mirrors fetchTools so the Tools page "Show
+ * disabled" toggle can surface a disabled public tool too. */
+export async function fetchPublicTools(
+  includeInactive?: boolean,
+): Promise<ListTool[]> {
+  const nodes = await fetchAllToolPages(async (after) => {
+    const data = await requestGraphQL<PublicToolsQuery>(PUBLIC_TOOLS_QUERY, {
+      after,
+      includeInactive: includeInactive ?? null,
+    })
+    return data.publicTools as ToolConnectionPage<
+      PublicToolsQuery['publicTools']['edges'][number]['node']
+    >
+  })
+  return nodes.map((n) => mapTool(n))
 }
 
 export interface ListMcpTool {
@@ -1242,6 +1297,9 @@ export interface ListApiKey {
   last_used_at: string | null
   expires_at: string | null
   created_at: string
+  grace_expires_at: string | null
+  rotated_from: string | null
+  rotated_to: string | null
 }
 
 export const API_KEYS_QUERY = gql`
@@ -1257,6 +1315,9 @@ export const API_KEYS_QUERY = gql`
           lastUsedAt
           expiresAt
           createdAt
+          graceExpiresAt
+          rotatedFrom
+          rotatedTo
         }
       }
     }
@@ -1270,7 +1331,12 @@ export const API_KEYS_QUERY = gql`
 export async function fetchApiKeys(): Promise<ListApiKey[]> {
   const data = await requestGraphQL<ApiKeysQuery>(API_KEYS_QUERY)
   return (data.apiKeys?.edges ?? []).map((e) => {
-    const n = e.node
+    // grace/rotation fields are newer than the generated type.
+    const n = e.node as typeof e.node & {
+      graceExpiresAt?: string | null
+      rotatedFrom?: string | null
+      rotatedTo?: string | null
+    }
     return {
       id: n.id,
       name: n.name,
@@ -1280,6 +1346,9 @@ export async function fetchApiKeys(): Promise<ListApiKey[]> {
       last_used_at: n.lastUsedAt,
       expires_at: n.expiresAt,
       created_at: n.createdAt,
+      grace_expires_at: n.graceExpiresAt ?? null,
+      rotated_from: n.rotatedFrom ?? null,
+      rotated_to: n.rotatedTo ?? null,
     }
   })
 }

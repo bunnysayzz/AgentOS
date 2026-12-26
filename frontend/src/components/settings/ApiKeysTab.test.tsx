@@ -353,6 +353,28 @@ describe('ApiKeys page layout', () => {
     expect(screen.getByText('Never expires')).toBeInTheDocument()
   })
 
+  it('rotated keys show a grace chip, until or ended (#457)', async () => {
+    const future = new Date(Date.now() + 86400000).toISOString()
+    const past = new Date(Date.now() - 86400000).toISOString()
+    ;(fetchApiKeys as any).mockResolvedValue([
+      {
+        id: '1', name: 'In grace', key_prefix: 'agos_1111', is_active: true,
+        scopes: 'read', last_used_at: null, expires_at: null,
+        created_at: '2026-12-06T00:00:00Z', grace_expires_at: future,
+        rotated_to: '2',
+      },
+      {
+        id: '3', name: 'Grace over', key_prefix: 'agos_3333', is_active: true,
+        scopes: 'read', last_used_at: null, expires_at: null,
+        created_at: '2026-12-06T00:00:00Z', grace_expires_at: past,
+        rotated_to: '4',
+      },
+    ])
+    renderPage()
+    expect(await screen.findByText(/Grace until/)).toBeInTheDocument()
+    expect(screen.getByText(/Grace ended/)).toBeInTheDocument()
+  })
+
   it('empty state points at the one create button instead of adding another', async () => {
     ;(fetchApiKeys as any).mockResolvedValue([])
     renderPage()

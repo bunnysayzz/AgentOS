@@ -867,7 +867,9 @@ WHATSAPP_CONNECTOR = Connector(
     name="WhatsApp",
     description="Send WhatsApp messages through the official Meta Cloud API. "
     "Text inside the 24 hour customer window, approved templates outside it. "
-    "Webhook events are signature checked and deduped.",
+    "Webhook events are signature checked and deduped. "
+    "Sends are approval-gated: an agent must get approval before a "
+    "message goes out.",
     category="communication",
     auth_type="token",
     auth_fields=(

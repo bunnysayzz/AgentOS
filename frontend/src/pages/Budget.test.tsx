@@ -254,7 +254,7 @@ describe('Budget configure modal', () => {
     ;(api as any).patch?.mockResolvedValue?.({ data: {} })
   })
 
-  it('prefills the demo default, offers preset alert chips, and one cap button', async () => {
+  it('starts blank with no cap, offers the preset cap button and alert chips', async () => {
     mockBudget({
       monthly_limit_usd: null,
       daily_limit_usd: null,
@@ -266,8 +266,14 @@ describe('Budget configure modal', () => {
     renderBudget()
     await user.click(await screen.findByRole('button', { name: /configure budget/i }))
 
-    expect(screen.getByDisplayValue('25')).toBeInTheDocument()
-    expect(screen.getByDisplayValue('5')).toBeInTheDocument()
+    // No cap set means blank fields, not a $25/$5 prefill that a
+    // plain save would silently turn into a real cap (#457).
+    const limitInputs = screen.getAllByPlaceholderText('Leave empty for unlimited')
+    expect(limitInputs).toHaveLength(2)
+    for (const input of limitInputs) expect(input).toHaveValue(null)
+    expect(screen.queryByDisplayValue('25')).not.toBeInTheDocument()
+    // The demo cap is still one explicit click away.
+    expect(screen.getByRole('button', { name: /set a \$25\/month cap/i })).toBeInTheDocument()
     // Chips, not a slider: no range input and no dead email panel.
     expect(screen.queryByRole('slider')).not.toBeInTheDocument()
     expect(screen.queryByText('Email alerts not available')).not.toBeInTheDocument()
@@ -280,7 +286,7 @@ describe('Budget configure modal', () => {
     await waitFor(() =>
       expect((api as any).patch).toHaveBeenCalledWith(
         '/workspaces/ws-1/budget',
-        expect.objectContaining({ monthly_limit_usd: 25, daily_limit_usd: 5, alert_threshold_pct: 100 }),
+        expect.objectContaining({ monthly_limit_usd: null, daily_limit_usd: null, alert_threshold_pct: 100 }),
       ),
     )
   })

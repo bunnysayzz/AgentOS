@@ -109,6 +109,7 @@ function MemoryContent({ wsId }: { wsId: string }) {
     onSettled: (_data, _err, targetSessionId) => {
       qc.invalidateQueries({ queryKey: keys.sessionMemory(wsId, targetSessionId) })
       qc.invalidateQueries({ queryKey: keys.memorySessions(wsId) })
+      qc.invalidateQueries({ queryKey: keys.memorySearchPrefix(wsId) })
     },
     onSuccess: (_data, targetSessionId) => {
       if (sessionId === targetSessionId) setSessionId('')
@@ -141,6 +142,7 @@ function MemoryContent({ wsId }: { wsId: string }) {
       }
       qc.invalidateQueries({ queryKey: keys.sessionMemory(wsId, sid) })
       qc.invalidateQueries({ queryKey: keys.memorySessions(wsId) })
+      qc.invalidateQueries({ queryKey: keys.memorySearchPrefix(wsId) })
       // The entry's session opens at once, so a first entry saved
       // with no sessions around shows up immediately.
       setSessionId(sid)
@@ -170,6 +172,7 @@ function MemoryContent({ wsId }: { wsId: string }) {
     onSettled: () => {
       qc.invalidateQueries({ queryKey: keys.sessionMemory(wsId, sessionId) })
       qc.invalidateQueries({ queryKey: keys.memorySessions(wsId) })
+      qc.invalidateQueries({ queryKey: keys.memorySearchPrefix(wsId) })
     },
     onSuccess: () => {
       toast.success('Entry deleted', 'Memory entry removed.')
@@ -181,7 +184,7 @@ function MemoryContent({ wsId }: { wsId: string }) {
       api.patch(`/memory/${entryId}`, changes).then((r) => r.data),
     onSuccess: (_data, vars) => {
       qc.invalidateQueries({ queryKey: keys.sessionMemory(wsId, sessionId) })
-      qc.invalidateQueries({ queryKey: keys.memorySearch(wsId, searchTerm) })
+      qc.invalidateQueries({ queryKey: keys.memorySearchPrefix(wsId) })
       setEditingId(null)
       toast.success(vars.changes.review_status ? `Entry ${vars.changes.review_status}` : vars.changes.pinned !== undefined ? (vars.changes.pinned ? 'Entry pinned' : 'Entry unpinned') : 'Entry updated',
         vars.changes.review_status === 'approved' ? 'Agents can recall this entry now.' : vars.changes.review_status === 'rejected' ? 'Search will never return this entry.' : vars.changes.pinned ? 'Pinned entries survive compression and session clear.' : 'Memory entry saved.')
@@ -194,7 +197,7 @@ function MemoryContent({ wsId }: { wsId: string }) {
       api.post(`/workspaces/${wsId}/memory/${entryId}/supersede`, { content }).then((r) => r.data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: keys.sessionMemory(wsId, sessionId) })
-      qc.invalidateQueries({ queryKey: keys.memorySearch(wsId, searchTerm) })
+      qc.invalidateQueries({ queryKey: keys.memorySearchPrefix(wsId) })
       setEditingId(null)
       setSupersedingId(null)
       toast.success('Fact updated', 'The old version stays as history. Search now returns the new one.')
@@ -206,6 +209,8 @@ function MemoryContent({ wsId }: { wsId: string }) {
     mutationFn: () => api.post(`/workspaces/${wsId}/memory/consolidate`, null, { params: { session_id: sessionId, max_entries: 50 } }).then((r) => r.data),
     onSuccess: (data: { consolidated?: number; summarized?: boolean }) => {
       qc.invalidateQueries({ queryKey: keys.sessionMemory(wsId, sessionId) })
+      qc.invalidateQueries({ queryKey: keys.memorySearchPrefix(wsId) })
+      qc.invalidateQueries({ queryKey: keys.memorySessions(wsId) })
       const n = data?.consolidated ?? 0
       if (n === 0) {
         toast.success('Memory consolidated', 'Nothing past the limit, no entries removed.')

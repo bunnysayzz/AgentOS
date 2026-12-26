@@ -145,6 +145,12 @@ export default function DemoChat({
         key || undefined,
         controller.signal,
       )
+      // A reply landed, so the demo key state is not missing any
+      // more (#459): clear the flag or the composer stays locked
+      // behind a stale 503. Keep the key field open if the reply
+      // came through the guest's own key.
+      if (key) setShowKeyInput(true)
+      setKeyMissing(false)
       const reply = data.choices?.[0]?.message?.content || '(no reply)'
       setMessages([
         ...history,
@@ -340,7 +346,9 @@ export default function DemoChat({
               <p className="text-[11px] text-surface-500 mt-1.5">
                 {ownKey.trim()
                   ? 'Using your key for this chat. It lives only in this browser tab and is never saved on the server. Clear it to go back to the demo key.'
-                  : 'The demo provider is unavailable right now, so paste your own provider key to chat. It lives only in this browser tab and is never saved on the server.'}
+                  : keyMissing
+                    ? 'The demo provider is unavailable right now, so paste your own provider key to chat. It lives only in this browser tab and is never saved on the server.'
+                    : 'Paste your own provider key to use it instead of the demo key. It lives only in this browser tab and is never saved on the server.'}
               </p>
             </div>
           ) : (

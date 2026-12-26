@@ -43,15 +43,19 @@ export type TeamsQuery = { teams: { edges: Array<{ node: { id: string, name: str
 export type ToolsQueryVariables = Exact<{
   workspaceId: string | number;
   includeInactive?: boolean | null | undefined;
+  after?: string | null | undefined;
 }>;
 
 
-export type ToolsQuery = { tools: { edges: Array<{ node: { id: string, name: string, slug: string | null, description: string | null, toolType: string, source: string | null, schemaDefinition: unknown, parameters: unknown, authType: string, hasAuthConfig: boolean, isActive: boolean, retryConfig: unknown, tags: Array<string> | null, design: unknown, createdAt: string } }> } };
+export type ToolsQuery = { tools: { pageInfo: { hasNextPage: boolean, endCursor: string | null }, edges: Array<{ node: { id: string, name: string, slug: string | null, description: string | null, toolType: string, source: string | null, schemaDefinition: unknown, parameters: unknown, authType: string, hasAuthConfig: boolean, isActive: boolean, retryConfig: unknown, tags: Array<string> | null, design: unknown, createdAt: string } }> } };
 
-export type PublicToolsQueryVariables = Exact<{ [key: string]: never; }>;
+export type PublicToolsQueryVariables = Exact<{
+  after?: string | null | undefined;
+  includeInactive?: boolean | null | undefined;
+}>;
 
 
-export type PublicToolsQuery = { publicTools: { edges: Array<{ node: { id: string, name: string, slug: string | null, description: string | null, toolType: string, source: string | null, schemaDefinition: unknown, parameters: unknown, authType: string, hasAuthConfig: boolean, isActive: boolean, retryConfig: unknown, tags: Array<string> | null, design: unknown, createdAt: string } }> } };
+export type PublicToolsQuery = { publicTools: { pageInfo: { hasNextPage: boolean, endCursor: string | null }, edges: Array<{ node: { id: string, name: string, slug: string | null, description: string | null, toolType: string, source: string | null, schemaDefinition: unknown, parameters: unknown, authType: string, hasAuthConfig: boolean, isActive: boolean, retryConfig: unknown, tags: Array<string> | null, design: unknown, createdAt: string } }> } };
 
 export type McpToolsQueryVariables = Exact<{
   workspaceId: string | number;
@@ -134,7 +138,7 @@ export type ViewerQuery = { viewer: { id: string, email: string, username: strin
 export type ApiKeysQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type ApiKeysQuery = { apiKeys: { edges: Array<{ node: { id: string, name: string, keyPrefix: string, isActive: boolean, scopes: Array<string>, lastUsedAt: string | null, expiresAt: string | null, createdAt: string } }> } | null };
+export type ApiKeysQuery = { apiKeys: { edges: Array<{ node: { id: string, name: string, keyPrefix: string, isActive: boolean, scopes: Array<string>, lastUsedAt: string | null, expiresAt: string | null, createdAt: string, graceExpiresAt: string | null, rotatedFrom: string | null, rotatedTo: string | null } }> } | null };
 
 export type StorageSettingsQueryVariables = Exact<{ [key: string]: never; }>;
 

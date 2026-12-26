@@ -290,6 +290,9 @@ type ApiKey {
   lastUsedAt: DateTime
   expiresAt: DateTime
   createdAt: DateTime!
+  graceExpiresAt: DateTime
+  rotatedFrom: String
+  rotatedTo: String
 }
 
 type ApiKeyCountedConnection {
@@ -1858,7 +1861,7 @@ type Query {
   tools(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null, includeInactive: Boolean = null): ToolCountedConnection!
   tool(workspaceId: ID!, id: ID!): Tool!
   toolExecutions(workspaceId: ID!, toolId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): ToolExecutionCountedConnection!
-  publicTools(first: Int = null, after: String = null, last: Int = null, before: String = null): ToolCountedConnection!
+  publicTools(first: Int = null, after: String = null, last: Int = null, before: String = null, includeInactive: Boolean = null): ToolCountedConnection!
   mcpTools(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): McpToolCountedConnection!
   memoryEntries(workspaceId: ID!, agentId: ID = null, memoryType: String = null, first: Int = null, after: String = null, last: Int = null, before: String = null): MemoryEntryCountedConnection!
   memorySessions(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): MemorySessionCountedConnection!

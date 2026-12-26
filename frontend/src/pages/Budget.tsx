@@ -128,11 +128,13 @@ function BudgetContent({ wsId }: { wsId: string }) {
   const workspaceName = workspaceList.find((ws) => ws.id === wsId)?.name
   const [editing, setEditing] = useState(false)
   const [budgetFieldErrors, setBudgetFieldErrors] = useState<Record<string, string>>({})
-  // Prefilled to the demo default: a workspace with no budget yet
-  // starts from $25/month, $5/day instead of blank fields.
+  // No cap yet means blank fields (#457): prefilling $25/$5 made a
+  // workspace with no budget look capped, and saving without
+  // touching anything silently set that cap. The one-click preset
+  // button below still offers the demo cap on purpose.
   const [form, setForm] = useState<BudgetSettings>({
-    monthly_limit_usd: 25,
-    daily_limit_usd: 5,
+    monthly_limit_usd: null,
+    daily_limit_usd: null,
     alert_threshold_pct: 80,
     hard_limit: false,
     alert_webhook: null,
@@ -242,12 +244,12 @@ function BudgetContent({ wsId }: { wsId: string }) {
     : 'No budget cap set for this workspace.'
 
   const startEdit = () => {
-    // Existing limits stay; anything unset prefills to the demo
-    // default instead of a blank field.
+    // Existing limits stay; anything unset stays blank. No cap is
+    // a real state, not a $25/$5 default waiting to be saved.
     const current = budget?.budget
     setForm({
-      monthly_limit_usd: current?.monthly_limit_usd ?? DEMO_CAP.monthly_limit_usd,
-      daily_limit_usd: current?.daily_limit_usd ?? DEMO_CAP.daily_limit_usd,
+      monthly_limit_usd: current?.monthly_limit_usd ?? null,
+      daily_limit_usd: current?.daily_limit_usd ?? null,
       alert_threshold_pct: current?.alert_threshold_pct ?? 80,
       hard_limit: current?.hard_limit ?? false,
       alert_webhook: current?.alert_webhook ?? null,

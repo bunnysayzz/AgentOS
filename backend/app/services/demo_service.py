@@ -38,6 +38,7 @@ from app.core.collections import (
     EVAL_SUITES,
     KNOWLEDGE_CHUNKS,
     KNOWLEDGE_DOCUMENTS,
+    LLM_CALLS,
     LOG_EVENTS,
     MEMBERS,
     MEMORY,
@@ -350,6 +351,10 @@ async def _delete_demo_workspace(db: AnyDB, ws_id: str) -> None:
         CONNECTOR_APPROVALS,
         KNOWLEDGE_DOCUMENTS,
         KNOWLEDGE_CHUNKS,
+        # Spend ledger rows for the old demo workspace (#446): left
+        # behind, they kept counting against a workspace that no
+        # longer exists and inflated cross-workspace totals.
+        LLM_CALLS,
         RUNS,
         RUN_STEPS,
         WORKFLOWS,

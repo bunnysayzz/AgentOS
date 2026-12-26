@@ -8,7 +8,8 @@ interface SuiteListProps {
   selectedSuiteId: string | null
   onSelect: (id: string) => void
   onRefresh: () => void
-  onNewSuite: () => void
+  /** Absent for guests (#446): no New Suite button in the empty state. */
+  onNewSuite?: () => void
   /** Admin-only suite delete (#438); absent hides the control. */
   onDeleteSuite?: (suite: EvalSuite) => void
 }
@@ -36,9 +37,11 @@ export default function SuiteList({ suites, selectedSuiteId, onSelect, onRefresh
           title="No evaluation suites yet"
           description="A suite is a set of test cases with expected outputs. Create one, add cases, then run it against an agent to score quality before you ship changes."
           action={
-            <button onClick={onNewSuite} className="btn-primary inline-flex items-center gap-2">
-              <PlusIcon size={16} />New Suite
-            </button>
+            onNewSuite ? (
+              <button onClick={onNewSuite} className="btn-primary inline-flex items-center gap-2">
+                <PlusIcon size={16} />New Suite
+              </button>
+            ) : undefined
           }
         />
       ) : (

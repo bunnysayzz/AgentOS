@@ -256,14 +256,56 @@ async def execute_tool_endpoint(
     MCP synthetic id (``mcp:{server}:{name}``). Destructive tools are
     refused here (403): this path has no run and no approver, so they
     run through an agent instead, where the approval gate can ask
-    first. Arguments are validated against the tool schema next (400
-    lists the problems). The call goes through the tool runner's retry
-    + circuit breaker, so the response carries the attempts it took.
+    first. A saved Python tool is the one exception (#452): the
+    signed-in member clicking Execute is the approval for this test
+    run, same as the python-test endpoint, so it runs through the
+    sandbox service and a missing provider answers a named 503
+    instead of the generic destructive 403. Arguments are validated
+    against the tool schema next (400 lists the problems). The call
+    goes through the tool runner's retry + circuit breaker, so the
+    response carries the attempts it took.
     cost_usd is 0: tools carry no price, only model calls do.
     """
     tool = await tool_registry.resolve_tool(db, str(workspace.id), tool_id)
     if tool is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tool not found")
+    if str(tool.get("tool_type") or "") == "python":
+        problems = agent_runtime.validate_tool_args(tool, body.args or {})
+        if problems:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid tool arguments: " + "; ".join(problems),
+            )
+        from app.services import audit_service, sandbox_service
+
+        execution_id = new_id()
+        started = time.monotonic()
+        try:
+            result = await sandbox_service.execute_python_tool(
+                tool, body.args or {}, db=db
+            )
+        except sandbox_service.SandboxError as exc:
+            # Named refusal (no provider, provider down, bad code):
+            # the message says what to set up, never a bare 403.
+            raise HTTPException(status_code=exc.status_code, detail=exc.message)
+        audit_service.record_security_event(
+            db, "python_tool.executed",
+            user_id=str(current_user.id), workspace_id=str(workspace.id),
+            resource_type="tool", resource_id=str(tool.get("id")),
+            details={"provider": result.get("provider"),
+                     "code_hash": result.get("code_hash"),
+                     "ok": result.get("ok"),
+                     "duration_ms": result.get("duration_ms")},
+        )
+        return ToolExecuteResponse(
+            tool_id=str(tool.get("id")),
+            ok=bool(result.get("ok")),
+            result=result,
+            duration_ms=int((time.monotonic() - started) * 1000),
+            attempts=1,
+            cost_usd=0.0,
+            execution_id=execution_id,
+        )
     # Same gate as the MCP direct-execute path: a destructive tool
     # has no run and no approver here, so it is refused instead of
     # run. Run it through an agent, where the approval gate can ask

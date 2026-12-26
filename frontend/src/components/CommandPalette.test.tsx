@@ -94,3 +94,55 @@ describe('CommandPalette navigation entries', () => {
     expect(screen.queryByText('Approvals')).not.toBeInTheDocument()
   })
 })
+
+describe('CommandPalette ranking (#456)', () => {
+  beforeEach(() => {
+    useAuthStore.setState({
+      accessToken: 'tok', refreshToken: '', isAuthenticated: true, justSignedIn: false,
+      user: { id: 'u-1', email: 'u@example.com', username: 'user', fullName: 'User', isSuperuser: true },
+      signedInAt: Date.now(),
+    })
+    queryClient.clear()
+    vi.clearAllMocks()
+    ;(api.get as any).mockResolvedValue({ data: [] })
+    useCommandPalette.getState().open()
+  })
+
+  async function firstResultFor(query: string) {
+    const user = userEvent.setup()
+    renderPalette()
+    await user.type(screen.getByPlaceholderText(/search pages/i), query)
+    const options = await screen.findAllByRole('option')
+    expect(options.length).toBeGreaterThan(0)
+    // The highlighted entry is the first option, aria-selected.
+    expect(options[0]).toHaveAttribute('aria-selected', 'true')
+    return options[0].textContent ?? ''
+  }
+
+  it.each([
+    ['Agents', 'Agents'],
+    ['backup', 'Admin'],
+    ['audit', 'Admin'],
+    ['starter', 'Dashboard'],
+    ['logs', 'Logs'],
+    ['trash', 'Trash'],
+    ['ag-ui', 'API Keys'],
+  ])('query %s highlights %s first', async (query, label) => {
+    expect(await firstResultFor(query)).toContain(label)
+  })
+
+  it('filters workspace items and quick actions by the query', async () => {
+    ;(api.get as any).mockResolvedValue({
+      data: [{ id: 'ws-1', name: 'Zebra Workspace', slug: 'zebra', is_personal: false }],
+    })
+    const user = userEvent.setup()
+    renderPalette()
+    expect(await screen.findByText('Zebra Workspace')).toBeInTheDocument()
+    expect(screen.getByText('New agent')).toBeInTheDocument()
+
+    await user.type(screen.getByPlaceholderText(/search pages/i), 'backup')
+    expect(await screen.findByText('Admin')).toBeInTheDocument()
+    expect(screen.queryByText('Zebra Workspace')).not.toBeInTheDocument()
+    expect(screen.queryByText('New agent')).not.toBeInTheDocument()
+  })
+})

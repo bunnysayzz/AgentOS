@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ActivityIcon, AlertTriangleIcon, BarChart3Icon, ClockIcon, DollarSignIcon, ListOrderedIcon, PhoneIcon, PlusIcon, SendIcon } from '@/components/Icons'
+import { ActivityIcon, AlertTriangleIcon, BarChart3Icon, ClockIcon, DollarSignIcon, DownloadIcon, ListOrderedIcon, PhoneIcon, PlusIcon, SendIcon, ShieldCheckIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { fetchAuditLogs, fetchTelemetryEvents, fetchTelemetryStats } from '@/services/graphql'
 import { SkeletonStatCard } from '@/components/Skeleton'
@@ -15,6 +15,8 @@ import McpCalls from '@/components/mcp/McpCalls'
 import { cn } from '@/utils/cn'
 import { keys } from '@/api/keys'
 import { useIsGuest } from '@/utils/guest'
+import { useAuthStore } from '@/stores/authStore'
+import { apiErrorDetail } from '@/utils/apiError'
 import { formatCostUsd } from '../utils/cost'
 
 // ─── Shared table primitives ─────────────────────────────────────────
@@ -47,6 +49,99 @@ const actionBadge = (a: string) => cn(
 
 interface Event { id: string; event_name: string; event_type: string; severity: string; duration_ms?: number; cost_usd?: number; created_at: string }
 interface AuditLog { id: string; action: string; resource_type: string; resource_id?: string; created_at: string }
+
+interface AuditChainExportData {
+  format?: string
+  rows?: unknown[]
+  verification?: {
+    ok?: boolean
+    chained_rows?: number
+    unchained_rows?: number
+    broken?: string[]
+    head_hash?: string | null
+  }
+}
+
+function auditChainSummary(data: AuditChainExportData): string {
+  const v = data.verification ?? {}
+  const rows = Array.isArray(data.rows) ? data.rows.length : 0
+  const head = v.head_hash ? ` Head ${String(v.head_hash).slice(0, 12)}...` : ''
+  if (v.ok) {
+    return `Chain verified: ${v.chained_rows ?? 0} chained rows, `
+      + `${v.unchained_rows ?? 0} unchained rows from before the chain, `
+      + `${rows} rows in the export.${head}`
+  }
+  const broken = (v.broken ?? []).slice(0, 5).join(', ')
+  return `Chain verification failed: ${v.chained_rows ?? 0} chained rows, `
+    + `${v.unchained_rows ?? 0} unchained rows, broken at ${broken || 'an unknown row'}.${head}`
+}
+
+/**
+ * Export and verify the hash-chained audit log (#456). The endpoint
+ * is superuser-only (require_superuser), so this renders only for
+ * superusers, the same user.isSuperuser gate AdminTab uses. The
+ * export is the full chain, not one workspace slice: a sliced
+ * export reports linkage gaps where other workspaces' rows sit
+ * between this workspace's rows.
+ */
+function AuditChainExport() {
+  const isSuperuser = useAuthStore((state) => state.user?.isSuperuser)
+  const [busy, setBusy] = useState('')
+  const [summary, setSummary] = useState('')
+  const [error, setError] = useState('')
+
+  if (!isSuperuser) return null
+
+  const run = async (download: boolean) => {
+    setBusy(download ? 'export' : 'verify')
+    setSummary('')
+    setError('')
+    try {
+      const { data } = await api.get<AuditChainExportData>('/admin/audit-chain/export')
+      setSummary(auditChainSummary(data))
+      if (download) {
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+        const url = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = `agentos-audit-chain-${new Date().toISOString().slice(0, 10)}.json`
+        a.click()
+        URL.revokeObjectURL(url)
+      }
+    } catch (err) {
+      setError(apiErrorDetail(err) || 'The audit chain export did not run.')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  return (
+    <div className="glass-panel p-5 space-y-3">
+      <div>
+        <h3 className="font-medium flex items-center gap-2">
+          <ShieldCheckIcon size={16} className="text-primary-400" />
+          Audit chain
+        </h3>
+        <p className="text-sm text-surface-400 mt-1">
+          Every audit row commits to the previous row hash. Verify the chain here,
+          or export it as JSON to check offline. Superuser only, full chain across workspaces.
+        </p>
+      </div>
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+        <button type="button" className="btn-secondary flex items-center justify-center gap-2"
+          disabled={busy !== ''} onClick={() => void run(false)}>
+          <ShieldCheckIcon size={15} /> {busy === 'verify' ? 'Verifying...' : 'Verify audit chain'}
+        </button>
+        <button type="button" className="btn-secondary flex items-center justify-center gap-2"
+          disabled={busy !== ''} onClick={() => void run(true)}>
+          <DownloadIcon size={15} /> {busy === 'export' ? 'Exporting...' : 'Export audit chain'}
+        </button>
+      </div>
+      {summary && <p className="text-sm text-surface-300 break-words" aria-live="polite">{summary}</p>}
+      {error && <p className="text-sm text-red-300 break-words" role="alert">{error}</p>}
+    </div>
+  )
+}
 
 type TelemetryTab = 'stats' | 'events' | 'audit' | 'calls'
 
@@ -309,7 +404,9 @@ function TelemetryContent({ wsId }: { wsId: string }) {
       )}
 
       {tab === 'audit' && (
-        auditList.length === 0 ? (
+        <div className="space-y-4">
+          <AuditChainExport />
+          {auditList.length === 0 ? (
           <EmptyState
             icon={<ListOrderedIcon size={24} />}
             title="No audit logs yet"
@@ -351,7 +448,8 @@ function TelemetryContent({ wsId }: { wsId: string }) {
               </table>
             </div>
           </div>
-        )
+          )}
+        </div>
       )}
     </div>
   )
