@@ -678,6 +678,7 @@ def _record_call(
     ab_variant_id: str | None = None,
     tool_names: list[str] | None = None,
     cost_breakdown: dict | None = None,
+    usage_estimated: bool = False,
 ) -> dict:
     """Persist an LLM call record to Firestore.
 
@@ -718,6 +719,10 @@ def _record_call(
         # evenly across the distinct names.
         "tool_names": sorted({str(t) for t in (tool_names or []) if t}),
         "cost_breakdown": cost_breakdown,
+        # True when the provider reported no (or zero) usage and the
+        # token counts are a chars/4 estimate (#446), so surfaces can
+        # label them instead of presenting an estimate as measured.
+        "usage_estimated": bool(usage_estimated),
         "duration_ms": duration_ms,
         "is_cached": False,
         "is_error": is_error,
@@ -1925,12 +1930,34 @@ async def route(
                 message = result["choices"][0]["message"]
 
             duration_ms = int((time.monotonic() - start_time) * 1000)
+            # Explicit-zero usage (#446): some providers answer with
+            # usage {0, 0} instead of omitting it, and the .get(..., 10)
+            # defaults above only cover a missing key. A real call with
+            # messages and a reply cannot cost zero tokens; trusting
+            # the zeros verbatim zeroed the ledger, the budget check
+            # and the demo cap. Estimate the zero side chars/4, the
+            # same fallback the streaming path already uses, and flag
+            # the row as estimated.
+            usage_estimated = False
+            if not prompt_tokens:
+                prompt_tokens = max(len(str(messages_dict)) // 4, 10)
+                usage_estimated = True
+            if not completion_tokens and (response_content or message.get("tool_calls")):
+                completion_tokens = max(
+                    len(str(response_content or message.get("tool_calls"))) // 4, 10
+                )
+                usage_estimated = True
             total_tokens = prompt_tokens + completion_tokens
             # Provider-reported cost beats the price table; the table
             # beats an invented fallback (see model_pricing.py).
             priced = price_call(
                 actual_model, prompt_tokens, completion_tokens,
-                usage=result.get("usage") if isinstance(result, dict) else None,
+                # An estimated-usage call's provider cost block is the
+                # same untrusted zeros (#446): price the estimated
+                # tokens from the table instead of trusting cost 0.
+                usage=None if usage_estimated else (
+                    result.get("usage") if isinstance(result, dict) else None
+                ),
                 db=db,
             )
             cost_usd = priced["cost_usd"]
@@ -1955,6 +1982,7 @@ async def route(
                     if isinstance(tc, dict)
                 ],
                 cost_breakdown=priced.get("breakdown"),
+                usage_estimated=usage_estimated,
             )
             # Ledger row landed: real spend counts now, the held
             # estimate must stop counting.
@@ -1997,6 +2025,7 @@ async def route(
                     "prompt_tokens": prompt_tokens,
                     "completion_tokens": completion_tokens,
                     "total_tokens": total_tokens,
+                    "estimated": usage_estimated,
                 },
                 "cost_usd": cost_usd,
                 "tool_warnings": tool_warnings,
