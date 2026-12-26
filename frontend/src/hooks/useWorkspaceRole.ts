@@ -1,9 +1,9 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { useAuthStore } from '@/stores/authStore'
 import { useIsGuest } from '@/utils/guest'
 import { keys } from '@/api/keys'
-import { useWorkspaces } from '@/api/workspaces'
+import type { WorkspaceListItem } from '@/api/workspaces'
 
 const WRITER_ROLES = ['owner', 'admin', 'member']
 
@@ -20,9 +20,12 @@ const WRITER_ROLES = ['owner', 'admin', 'member']
 export function useWorkspaceRole(wsId: string | null) {
   const isGuest = useIsGuest()
   const isSuperuser = useAuthStore((s) => s.user?.isSuperuser)
-  // Cache read only: enabled false, so this never fetches on its own,
-  // it just subscribes to the list the switcher already loaded.
-  const { data: cachedWorkspaces } = useWorkspaces({ enabled: false })
+  // Cache read only: never fetches on its own, just seeds from the
+  // list the switcher already loaded. A subscribing disabled query
+  // here disturbed fake-timer race tests elsewhere, so read the
+  // cache directly instead.
+  const qc = useQueryClient()
+  const cachedWorkspaces = qc.getQueryData<WorkspaceListItem[]>(keys.workspaces)
   const cachedRole = wsId
     ? cachedWorkspaces?.find((ws) => ws.id === wsId)?.role ?? null
     : null
