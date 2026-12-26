@@ -27,6 +27,9 @@ dependencies = [
     "google-cloud-firestore>=2.16.0",
     "requests>=2.31.0",
     "pypdf>=7.0.0,<8.0.0",
+    "modal>=1.0",
+    "vercel-sandbox>=1.0",
+    "e2b-code-interpreter>=1.0",
 ]
 
 [project.optional-dependencies]

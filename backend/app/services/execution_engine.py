@@ -649,7 +649,7 @@ async def _run_tool_once(
             from app.services import sandbox_service
 
             try:
-                output = await sandbox_service.execute_python_tool(tool, params)
+                output = await sandbox_service.execute_python_tool(tool, params, db=db)
             except sandbox_service.SandboxError as exc:
                 output = {"ok": False, "error": exc.message,
                           "error_code": "sandbox_unavailable"
