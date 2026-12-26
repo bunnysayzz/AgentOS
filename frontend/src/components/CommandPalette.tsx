@@ -12,6 +12,7 @@ import {
   CpuIcon, FileTextIcon, KeyIcon, ArchiveIcon, GitBranchIcon, ActivityIcon,
   GlobeIcon, DashboardIcon, PlusIcon, ArrowRightIcon, LayersIcon, LinkIcon,
   BarChart3Icon, TrendingUpIcon, ServerIcon, WalletIcon, WebhookIcon, UserIcon, UserPlusIcon, PlayIcon, ShieldCheckIcon,
+  ScrollTextIcon, TrashIcon,
 } from '@/components/Icons'
 import type { IconProps } from '@/components/Icons'
 
@@ -36,6 +37,7 @@ interface CmdItem {
   action: () => void
   group: string
   keywords?: string
+  score: number
 }
 
 // ─── Nav destinations (grouped, industry-style) ─────────────────────
@@ -43,7 +45,7 @@ const NAV: { group: string; items: { label: string; path: string; icon: React.FC
   {
     group: 'Overview',
     items: [
-      { label: 'Dashboard', path: '/dashboard', icon: DashboardIcon },
+      { label: 'Dashboard', path: '/dashboard', icon: DashboardIcon, keywords: 'home overview starter pack get started setup' },
       { label: 'Approvals', path: '/approvals', icon: ShieldCheckIcon, keywords: 'approvals approve pending inbox decision waiting four eyes', signedInOnly: true },
       { label: 'Workspaces', path: '/workspaces', icon: UsersIcon, keywords: 'project team org' },
       { label: 'My invites', path: '/invites', icon: UserPlusIcon, keywords: 'invite team join accept' },
@@ -71,7 +73,9 @@ const NAV: { group: string; items: { label: string; path: string; icon: React.FC
       { label: 'Knowledge', path: '/knowledge', icon: BrainIcon, keywords: 'knowledge documents citations semantic search refund policy' },
       { label: 'Artifacts', path: '/artifacts', icon: ArchiveIcon, keywords: 'files assets versions' },
       { label: 'Graphs', path: '/graphs', icon: GitBranchIcon, keywords: 'execution traces nodes' },
-      { label: 'Telemetry', path: '/telemetry', icon: ActivityIcon, keywords: 'events audit logs metrics' },
+      { label: 'Telemetry', path: '/telemetry', icon: ActivityIcon, keywords: 'events logs metrics traces' },
+      { label: 'Logs', path: '/logs', icon: ScrollTextIcon, keywords: 'logs tail live stream component severity' },
+      { label: 'Trash', path: '/trash', icon: TrashIcon, keywords: 'trash deleted restore recover bin', signedInOnly: true },
     ],
   },
   {
@@ -89,26 +93,49 @@ const NAV: { group: string; items: { label: string; path: string; icon: React.FC
     group: 'Settings',
     items: [
       { label: 'Settings', path: '/settings', icon: UserIcon, keywords: 'account user profile settings' },
-      { label: 'Admin', path: '/admin', icon: ServerIcon, keywords: 'admin instance deployment settings', superuserOnly: true },
+      { label: 'Admin', path: '/admin', icon: ServerIcon, keywords: 'admin instance deployment settings backup offsite audit audit-chain restore key rotation', superuserOnly: true },
       { label: 'Providers', path: '/providers', icon: GlobeIcon, keywords: 'api keys openai anthropic' },
-      { label: 'API Keys', path: '/settings?tab=api-keys', icon: KeyIcon, keywords: 'tokens programmatic access' },
+      { label: 'API Keys', path: '/settings?tab=api-keys', icon: KeyIcon, keywords: 'tokens programmatic access ag-ui sse graphql mcp connect agent' },
       { label: 'Secrets', path: '/secrets', icon: KeyIcon, keywords: 'credentials vault' },
     ],
   },
 ]
 
-function matches(query: string, haystack: string): boolean {
-  if (!query) return true
-  const q = query.toLowerCase()
-  const h = haystack.toLowerCase()
-  // Fuzzy: every query char must appear in order
+function normalize(text: string): string {
+  return text.toLowerCase().replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
+function isSubsequence(query: string, haystack: string): boolean {
   let i = 0
-  for (const ch of q) {
-    i = h.indexOf(ch, i)
+  for (const ch of query) {
+    i = haystack.indexOf(ch, i)
     if (i === -1) return false
     i++
   }
   return true
+}
+
+/**
+ * Rank one palette entry for a query (#456). Higher wins, -1 means
+ * no match. Tiers: exact label, label prefix, label word prefix,
+ * label substring, keyword substring, subsequence. Before this,
+ * every fuzzy match was equal and group order decided the
+ * highlight, so "Agents" highlighted an Overview entry whose
+ * keywords merely contained the word.
+ */
+export function scorePaletteItem(query: string, label: string, keywords = ''): number {
+  const q = normalize(query)
+  if (!q) return 0
+  const name = normalize(label)
+  const words = normalize(keywords)
+  if (name === q) return 100
+  if (name.startsWith(q)) return 80
+  if (name.split(' ').some((word) => word.startsWith(q))) return 70
+  if (name.includes(q)) return 60
+  if (words.includes(q)) return 50
+  if (isSubsequence(q, name)) return 20
+  if (isSubsequence(q, `${name} ${words}`)) return 10
+  return -1
 }
 
 export default function CommandPalette() {
@@ -165,32 +192,42 @@ export default function CommandPalette() {
       for (const item of group.items) {
         if (item.superuserOnly && !isSuperuser) continue
         if (item.signedInOnly && isGuest) continue
-        const haystack = `${item.label} ${item.keywords || ''} ${group.group}`
-        if (matches(query, haystack)) {
+        const keywords = `${item.keywords || ''} ${group.group}`
+        const score = scorePaletteItem(query, item.label, keywords)
+        if (score >= 0) {
           navItems.push({
             id: `nav-${item.path}`,
             label: item.label,
             hint: group.group,
             icon: item.icon,
             group: group.group,
-            keywords: haystack,
+            keywords,
+            score,
             action: () => { navigate(item.path); close() },
           })
         }
       }
     }
 
-    const wsItems: CmdItem[] = wsWithDemo.map((ws) => ({
-      id: `ws-${ws.id}`,
-      label: ws.name,
-      hint: ws.is_demo ? 'Open demo workspace (read-only)' : 'Open workspace',
-      icon: UsersIcon,
-      group: 'Workspaces',
-      keywords: `workspace ${ws.name}${ws.is_demo ? ' demo read-only' : ''}`,
-      action: () => { setSelectedWorkspace(ws.id, isGuest ? 'guest' : 'signed-in'); navigate(`/workspaces/${ws.id}`); close() },
-    }))
+    // Workspaces and quick actions filter by the query too (#456):
+    // they used to render under every search, burying the match.
+    const wsItems: CmdItem[] = wsWithDemo.flatMap((ws) => {
+      const keywords = `workspace ${ws.name}${ws.is_demo ? ' demo read-only' : ''}`
+      const score = scorePaletteItem(query, ws.name, keywords)
+      if (score < 0) return []
+      return [{
+        id: `ws-${ws.id}`,
+        label: ws.name,
+        hint: ws.is_demo ? 'Open demo workspace (read-only)' : 'Open workspace',
+        icon: UsersIcon,
+        group: 'Workspaces',
+        keywords,
+        score,
+        action: () => { setSelectedWorkspace(ws.id, isGuest ? 'guest' : 'signed-in'); navigate(`/workspaces/${ws.id}`); close() },
+      }]
+    })
 
-    const quick: CmdItem[] = [
+    const quickAll: Omit<CmdItem, 'score'>[] = [
       // Guests see demo only: no workspace creation anywhere.
       ...(!isGuest
         ? [{ id: 'new-ws', label: 'New workspace', hint: 'Create', icon: PlusIcon, group: 'Actions', keywords: 'create workspace new', action: () => { navigate('/workspaces?new=1'); close() } }]
@@ -202,12 +239,28 @@ export default function CommandPalette() {
       { id: 'add-provider', label: 'Add provider', hint: 'Configure', icon: GlobeIcon, group: 'Actions', keywords: 'add api key provider configure', action: () => { navigate('/providers'); close() } },
       { id: 'new-tool', label: 'New tool', hint: 'Create', icon: WrenchIcon, group: 'Actions', keywords: 'create tool new', action: () => { navigate('/tools'); close() } },
     ]
+    const quick: CmdItem[] = quickAll.flatMap((item) => {
+      const score = scorePaletteItem(query, item.label, item.keywords)
+      return score >= 0 ? [{ ...item, score }] : []
+    })
 
+    // Ranked by score, stable on the original order for ties, so
+    // the highlighted first result is the best match, not the
+    // first group that happened to contain a fuzzy hit.
     return [...navItems, ...wsItems, ...quick]
+      .map((item, index) => ({ item, index }))
+      .sort((a, b) => b.item.score - a.item.score || a.index - b.index)
+      .map(({ item }) => item)
   }, [query, wsWithDemo, navigate, setSelectedWorkspace, isSuperuser, selectedWorkspaceId, isGuest])
 
-  // Group for display
+  // Group for display. With a query the ranked order is the point,
+  // so results render as one list; group sections would put a weak
+  // Overview match above the exact match in a later group. Empty
+  // query keeps the grouped browse layout.
   const groups = useMemo(() => {
+    if (query.trim()) {
+      return items.length ? [{ group: 'Results', items }] : []
+    }
     const order = ['Overview', 'Build', 'Data', 'Test & Ship', 'Settings', 'Workspaces', 'Actions']
     const map = new Map<string, CmdItem[]>()
     for (const item of items) {
@@ -215,7 +268,7 @@ export default function CommandPalette() {
       map.get(item.group)!.push(item)
     }
     return order.filter((g) => map.has(g)).map((g) => ({ group: g, items: map.get(g)! }))
-  }, [items])
+  }, [items, query])
 
   // Flattened for keyboard nav
   const flat = useMemo(() => groups.flatMap((g) => g.items), [groups])

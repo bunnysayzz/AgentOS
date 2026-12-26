@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Evaluations from './Evaluations'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { useAuthStore } from '@/stores/authStore'
 
 vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
@@ -34,6 +35,7 @@ function renderPage() {
 describe('Evaluations', () => {
   beforeEach(() => {
     useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1' })
+    useAuthStore.setState({ isAuthenticated: true })
     queryClient.clear()
     vi.clearAllMocks()
     ;(fetchEvalSuites as any).mockResolvedValue([])
@@ -50,6 +52,14 @@ describe('Evaluations', () => {
     expect(await screen.findByText('No evaluation suites yet')).toBeInTheDocument()
     expect(await screen.findByTestId('eval-empty-guidance')).toBeInTheDocument()
     expect(screen.getByText(/Make test from run/)).toBeInTheDocument()
+  })
+
+  it('hides New Suite from guests, including the empty state (#446)', async () => {
+    useAuthStore.setState({ isAuthenticated: false, user: null })
+    renderPage()
+    expect(await screen.findByText('No evaluation suites yet')).toBeInTheDocument()
+    expect(screen.getByText('Sign in to create suites')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /new suite/i })).not.toBeInTheDocument()
   })
 
   it('auto-runs a selected run via the execute endpoint', async () => {

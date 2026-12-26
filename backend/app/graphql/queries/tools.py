@@ -128,15 +128,19 @@ async def resolve_public_tools(
     after: str | None = None,
     last: int | None = None,
     before: str | None = None,
+    include_inactive: bool | None = None,
 ) -> ToolConnection:
     """Public tools. REST twin: GET /tools/public.
 
     Public to everyone, guests included, exactly as REST.
+    ``include_inactive`` matches the workspace tools list so the
+    "Show disabled" toggle can surface a disabled public tool.
     """
     ctx = info.context
     rows, total = await fetch_all(
         lambda page, page_size: tool_service.list_public_tools(
-            ctx.db, page=page, page_size=page_size
+            ctx.db, page=page, page_size=page_size,
+            include_inactive=bool(include_inactive),
         )
     )
     return build_connection(

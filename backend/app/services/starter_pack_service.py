@@ -159,6 +159,22 @@ def _live(db: AnyDB, coll: str, workspace_id: str) -> list[dict]:
     ]
 
 
+# Names shown in the install preview. Agent and workflow names live
+# here so the preview and the installer cannot drift apart.
+_AGENT_NAMES = ["Daily Helper", "Research Starter", "Writing Starter"]
+_WORKFLOW_NAME = "Morning Brief (starter)"
+
+
+def starter_contents() -> dict:
+    """What the pack installs, by name, for the preview card."""
+    return {
+        "tools": [t.name for t in _TOOLS],
+        "agents": list(_AGENT_NAMES),
+        "prompts": [p["name"] for p in _PROMPTS],
+        "workflows": [_WORKFLOW_NAME],
+    }
+
+
 def starter_status(db: AnyDB, workspace_id: str) -> dict:
     tools = [t for t in _live(db, TOOLS, workspace_id)
              if MARKER in (t.get("tags") or [])]
@@ -176,6 +192,7 @@ def starter_status(db: AnyDB, workspace_id: str) -> dict:
         "agents": len(agents),
         "prompts": len(prompts),
         "workflows": len(workflows),
+        "contents": starter_contents(),
     }
 
 
@@ -242,7 +259,7 @@ async def install_starter_pack(db: AnyDB, workspace: dict,
 
     agent_defs = [
         {
-            "name": "Daily Helper",
+            "name": _AGENT_NAMES[0],
             "description": "Weather, currency, time and quick maths with real tools.",
             "system_prompt": (
                 "You are a practical daily helper. Use the weather tool for "
@@ -256,7 +273,7 @@ async def install_starter_pack(db: AnyDB, workspace: dict,
                                  "calculator", "current-datetime"),
         },
         {
-            "name": "Research Starter",
+            "name": _AGENT_NAMES[1],
             "description": "Searches and reads pages, cites every claim.",
             "system_prompt": (
                 "You research topics with web search and web extract. Every "
@@ -267,7 +284,7 @@ async def install_starter_pack(db: AnyDB, workspace: dict,
             "tool_ids": tool_ids("web-search", "web-extract", "word-counter"),
         },
         {
-            "name": "Writing Starter",
+            "name": _AGENT_NAMES[2],
             "description": "Plain rewrites and JSON/text utilities.",
             "system_prompt": (
                 "You rewrite text plainly and directly, keeping every fact, "
@@ -305,11 +322,11 @@ async def install_starter_pack(db: AnyDB, workspace: dict,
         agents_by_name[definition["name"]] = row
 
     existing_workflows = {w.get("name"): w for w in _live(db, WORKFLOWS, workspace_id)}
-    workflow_name = "Morning Brief (starter)"
+    workflow_name = _WORKFLOW_NAME
     if workflow_name in existing_workflows:
         reused["workflows"].append(workflow_name)
     else:
-        daily = agents_by_name.get("Daily Helper") or {}
+        daily = agents_by_name.get(_AGENT_NAMES[0]) or {}
         currency = tools_by_slug.get("starter-currency") or {}
         dag = {
             "nodes": [

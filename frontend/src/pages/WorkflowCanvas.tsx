@@ -16,9 +16,9 @@ import { PlayIcon } from '@/components/Icons'
 import api, { getWorkflowNodeTypes } from '@/services/api'
 import {
   fetchCanvasExecution,
-  runCanvasSingleNode,
   type CanvasExecution,
 } from '@/services/graphql'
+import { isAbortOrTimeoutError } from '@/utils/apiError'
 import { useCanvasStore } from '@/stores/canvas'
 import { useConfirmStore } from '@/stores/confirmStore'
 import { useUIStore } from '@/stores/uiStore'
@@ -84,6 +84,32 @@ export function afterLayoutSettles(cb: () => void): () => void {
     cancelAnimationFrame(raf1)
     cancelAnimationFrame(raf2)
   }
+}
+
+/** Where a palette click-add lands (#453): centred on the visible
+ * viewport, cascading around the centre (centre, one row up, one
+ * row down, ...) instead of stepping down from the centre, which
+ * put the 4th and 5th node 600-800px below centre and below the
+ * fold. ``existingCount`` includes the trigger node. */
+export function paletteAddPosition(
+  centre: { x: number; y: number },
+  existingCount: number,
+  pitch: number,
+): { x: number; y: number } {
+  const offsets = [0, -1, 1, -2, 2]
+  const step = offsets[Math.max(0, existingCount - 1) % offsets.length]
+  return {
+    x: centre.x - NODE_WIDTH / 2,
+    y: centre.y - pitch / 2 + step * pitch,
+  }
+}
+
+/** Named run failure (#453): never the raw abort text. */
+export function canvasRunErrorMessage(err: unknown, fallback = 'The run could not be started'): string {
+  if (isAbortOrTimeoutError(err)) {
+    return 'The run request timed out before the server answered. It may still have started, so check the run list before running it again.'
+  }
+  return apiErrorMessage(err, fallback)
 }
 
 /** Per-trigger summary next to the badge: the URL to copy, or the curl. */
@@ -854,9 +880,19 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
       if (fromId) {
         // Connect mode: put the new node just right of its source so the
         // edge reads left to right and nothing stacks on the trigger.
+        // Then centre the viewport on it (#453): right of a source at
+        // the pane edge is off-screen otherwise.
         const from = state.nodes.find((n) => n.id === fromId)
         if (from) {
-          addNode(type, { x: from.position.x + 300, y: from.position.y })
+          const position = { x: from.position.x + 300, y: from.position.y }
+          addNode(type, position)
+          afterLayoutSettles(() => {
+            reactFlow.setCenter(
+              position.x + NODE_WIDTH / 2,
+              position.y + rowPitchForNodeType(type) / 2,
+              { zoom: reactFlow.getZoom(), duration: 200 },
+            )
+          })
           setPaletteOpen(false)
           return
         }
@@ -866,11 +902,11 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
         toast.error('Could not connect', 'The node to connect after is gone. Pick a node on the canvas and try again.')
         return
       }
-      // Plain add: pane centre, stepped down by a full row pitch per
-      // node (V-P1-7). The old (count % 5) * 40px nudge still overlapped
-      // about 80 percent of a 220px-wide node, so three palette clicks
-      // made a pile at pane centre. A full pitch apart, each new node
-      // lands clear below the last one.
+      // Plain add: visible viewport centre, cascading around it by
+      // a full row pitch per node (V-P1-7, #453). Stepping only
+      // down from the centre put later nodes below the fold; the
+      // cascade stays around the centre and setCenter then puts
+      // the new node in the middle of the pane either way.
       const el = wrapperRef.current
       // screenToFlowPosition takes client coordinates. Passing the pane
       // width alone ignored the sidebar and palette offsets, so the new
@@ -883,8 +919,15 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             y: rect.top + rect.height / 2,
           })
         : { x: 80, y: 80 }
-      const step = state.nodes.length % 5
-      addNode(type, { x: centre.x, y: centre.y + step * rowPitchForNodeType(type) })
+      const pitch = rowPitchForNodeType(type)
+      const position = paletteAddPosition(centre, state.nodes.length, pitch)
+      addNode(type, position)
+      afterLayoutSettles(() => {
+        reactFlow.setCenter(position.x + NODE_WIDTH / 2, position.y + pitch / 2, {
+          zoom: reactFlow.getZoom(),
+          duration: 200,
+        })
+      })
       // On a narrow screen the palette is an overlay: picking a node
       // closes it so the user sees the node land on the canvas.
       setPaletteOpen(false)
@@ -1035,21 +1078,25 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   }, [])
 
   const rerunNode = useMutation({
+    // REST twin with a longer timeout (#453): the GraphQL client
+    // aborts at 10s, which on a cold server killed the start and
+    // toasted the raw abort text. The re-run itself is async on
+    // the server; startWatching polls it to terminal.
     mutationFn: ({ nodeId, inputOverride }: { nodeId: string; inputOverride?: Record<string, unknown> | null }) =>
-      runCanvasSingleNode({
-        workspaceId: wsId,
-        workflowId: workflow.id,
-        executionId: (activeExecution?.id || lastRun?.id) as string,
-        nodeId,
-        ...(inputOverride ? { inputOverride } : {}),
-      }),
+      api
+        .post<WorkflowExecution>(
+          `/workspaces/${wsId}/workflows/${workflow.id}/executions/${(activeExecution?.id || lastRun?.id) as string}/nodes/${nodeId}/rerun`,
+          inputOverride ? { input_override: inputOverride } : {},
+          { timeout: 60_000 },
+        )
+        .then((r) => r.data),
     onMutate: ({ nodeId }) => setRerunningNodeId(nodeId),
     onSettled: () => setRerunningNodeId(null),
     onSuccess: (execution) => {
       toast.success('Node re-run started', 'Upstream outputs are replayed, only this node onward runs.')
       startWatching(execution.id)
     },
-    onError: (err: unknown) => toast.error('Re-run failed', apiErrorMessage(err)),
+    onError: (err: unknown) => toast.error('Re-run failed', canvasRunErrorMessage(err, 'The re-run could not be started')),
   })
 
   const approveRun = useMutation({
@@ -1063,7 +1110,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
       toast.success('Decision recorded', 'The run continues from the approval gate.')
       qc.invalidateQueries({ queryKey: keys.canvasExecution(wsId, workflow.id, activeExecutionId) })
     },
-    onError: (err: unknown) => toast.error('Approval failed', apiErrorMessage(err)),
+    onError: (err: unknown) => toast.error('Approval failed', canvasRunErrorMessage(err, 'The decision could not be recorded')),
   })
 
   // Pins live in the DAG, so they save into the draft like every
@@ -1122,7 +1169,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
     // minimap and controls below the fold, which the old fixed
     // h-[calc(100vh-280px)] on the shell itself did.
     <div
-      className="flex flex-col gap-3 h-[calc(100dvh-260px)] min-h-[596px] w-full min-w-0"
+      className="flex flex-col gap-3 h-[calc(100dvh-260px)] min-h-[420px] w-full min-w-0"
       data-testid="workflow-canvas"
     >
       {/* Top bar: trigger badge, dirty state, run/test, tidy up.

@@ -43,9 +43,9 @@ describe('prefetchPageData', () => {
     prefetchPageData(client, '/tools', 'ws-1', false)
     await vi.waitFor(() => {
       expect(client.getQueryData(keys.tools('ws-1', false))).toEqual([])
-      expect(client.getQueryData(keys.publicTools)).toEqual([])
+      expect(client.getQueryData(keys.publicToolsList(false))).toEqual([])
     })
-    expect(fetchTools).toHaveBeenCalledWith({ workspaceId: 'ws-1', includeInactive: null })
+    expect(fetchTools).toHaveBeenCalledWith({ workspaceId: 'ws-1', includeInactive: true })
     expect(fetchPublicTools).toHaveBeenCalled()
   })
 

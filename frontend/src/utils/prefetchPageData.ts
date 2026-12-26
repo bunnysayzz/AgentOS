@@ -73,10 +73,10 @@ export function prefetchPageData(
     case '/tools':
       if (wsId) {
         prefetch(keys.tools(wsId, false), () =>
-          fetchTools({ workspaceId: wsId, includeInactive: null }),
+          fetchTools({ workspaceId: wsId, includeInactive: true }),
         )
       }
-      prefetch(keys.publicTools, () => fetchPublicTools())
+      prefetch(keys.publicToolsList(false), () => fetchPublicTools(true))
       break
     case '/connectors':
       if (wsId) {

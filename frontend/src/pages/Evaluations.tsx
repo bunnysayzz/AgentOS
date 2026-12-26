@@ -67,10 +67,43 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
   const selectedSuite = suiteList.find((s) => s.id === selectedSuiteId) || null
   const selectedRun = runList.find((r) => r.id === selectedRunId) || null
 
+  // Cache-first writes (#455): the mutation response lands in the
+  // list cache at once, so create/update/delete show immediately
+  // instead of waiting for the invalidate refetch. The invalidate
+  // still runs, so the server stays the source of truth.
+  const upsertSuite = (suite: EvalSuite) => {
+    if (!suite?.id) return
+    const row: EvalSuite = {
+      ...suite,
+      test_cases: suite.test_cases ?? [],
+      updated_at: suite.updated_at ?? suite.created_at,
+    }
+    qc.setQueryData<EvalSuite[]>(keys.evalSuites(wsId), (old) => {
+      const list = Array.isArray(old) ? old : []
+      return list.some((s) => s.id === row.id)
+        ? list.map((s) => (s.id === row.id ? { ...s, ...row } : s))
+        : [...list, row]
+    })
+  }
+  const upsertRun = (run: EvalRun) => {
+    if (!run?.id) return
+    const row: EvalRun = { ...run, results: run.results ?? [], summary: run.summary ?? null }
+    const suiteIds = [...new Set([run.suite_id, selectedSuiteId].filter(Boolean))] as string[]
+    for (const suiteId of suiteIds) {
+      qc.setQueryData<EvalRun[]>(keys.evalRuns(wsId, suiteId), (old) => {
+        const list = Array.isArray(old) ? old : []
+        return list.some((r) => r.id === row.id)
+          ? list.map((r) => (r.id === row.id ? { ...r, ...row } : r))
+          : [...list, row]
+      })
+    }
+  }
+
   const { mutateAsync: createSuite, isPending: creatingSuite } = useMutation({
     mutationFn: (d: { name: string; description?: string; agent_id?: string }) =>
       api.post<EvalSuite>(`/workspaces/${wsId}/evaluations/suites`, d).then((r) => r.data),
     onSuccess: (suite) => {
+      upsertSuite(suite)
       qc.invalidateQueries({ queryKey: keys.evalSuites(wsId) })
       setSuiteName('')
       setSuiteDesc('')
@@ -87,6 +120,9 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
     mutationFn: (suiteId: string) =>
       api.delete(`/workspaces/${wsId}/evaluations/suites/${suiteId}`).then((r) => r.data),
     onSuccess: (data, suiteId) => {
+      qc.setQueryData<EvalSuite[]>(keys.evalSuites(wsId), (old) =>
+        (Array.isArray(old) ? old : []).filter((s) => s.id !== suiteId),
+      )
       qc.invalidateQueries({ queryKey: keys.evalSuites(wsId) })
       qc.invalidateQueries({ queryKey: keys.evalRuns(wsId, suiteId) })
       if (selectedSuiteId === suiteId) {
@@ -103,7 +139,19 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
   const { mutateAsync: addTestCase, isPending: addingTc } = useMutation({
     mutationFn: (d: { input: string; expected_output?: string; criteria?: string }) =>
       api.post(`/workspaces/${wsId}/evaluations/suites/${selectedSuiteId}/test-cases`, d).then((r) => r.data),
-    onSuccess: () => {
+    onSuccess: (data) => {
+      if (data?.test_cases && data?.id) {
+        upsertSuite(data as EvalSuite)
+      } else if (data?.id && selectedSuiteId) {
+        qc.setQueryData<EvalSuite[]>(keys.evalSuites(wsId), (old) =>
+          (Array.isArray(old) ? old : []).map((s) =>
+            s.id === selectedSuiteId &&
+            !(s.test_cases ?? []).some((tc) => tc.id === data.id)
+              ? { ...s, test_cases: [...(s.test_cases ?? []), data] }
+              : s,
+          ),
+        )
+      }
       qc.invalidateQueries({ queryKey: keys.evalSuites(wsId) })
       toast.success('Test case added')
     },
@@ -114,6 +162,7 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
     mutationFn: (d: { suite_id: string; agent_id?: string; model_name?: string; repeat_k?: number }) =>
       api.post<EvalRun>(`/workspaces/${wsId}/evaluations/runs`, d).then((r) => r.data),
     onSuccess: (run) => {
+      upsertRun(run)
       qc.invalidateQueries({ queryKey: keys.evalRuns(wsId, selectedSuiteId) })
       setSelectedRunId(run.id)
       setRegression(null)
@@ -125,7 +174,18 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
   const { mutateAsync: recordResult, isPending: recording } = useMutation({
     mutationFn: (d: { test_case_id: string; input: string; actual_output: string; score: number; judge_reasoning?: string }) =>
       api.post(`/workspaces/${wsId}/evaluations/runs/${selectedRunId}/results`, d).then((r) => r.data),
-    onSuccess: () => {
+    onSuccess: (data) => {
+      if (data?.results && data?.id) {
+        upsertRun(data as EvalRun)
+      } else if (data?.id && selectedRunId) {
+        qc.setQueryData<EvalRun[]>(keys.evalRuns(wsId, selectedSuiteId), (old) =>
+          (Array.isArray(old) ? old : []).map((r) =>
+            r.id === selectedRunId && !(r.results ?? []).some((res) => res.id === data.id)
+              ? { ...r, results: [...(r.results ?? []), data] }
+              : r,
+          ),
+        )
+      }
       qc.invalidateQueries({ queryKey: keys.evalRuns(wsId, selectedSuiteId) })
       toast.success('Result recorded')
     },
@@ -135,6 +195,7 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
   const { mutate: completeRun, isPending: completing } = useMutation({
     mutationFn: () => api.post<EvalRun>(`/workspaces/${wsId}/evaluations/runs/${selectedRunId}/complete`).then((r) => r.data),
     onSuccess: (run) => {
+      upsertRun(run)
       qc.invalidateQueries({ queryKey: keys.evalRuns(wsId, selectedSuiteId) })
       invalidateSpend(qc, wsId)
       setSelectedRunId(run.id)
@@ -147,6 +208,7 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
   const { mutate: executeRun, isPending: executingRun } = useMutation({
     mutationFn: () => api.post<EvalRun>(`/workspaces/${wsId}/evaluations/runs/${selectedRunId}/execute`).then((r) => r.data),
     onSuccess: (run) => {
+      upsertRun(run)
       qc.invalidateQueries({ queryKey: keys.evalRuns(wsId, selectedSuiteId) })
       invalidateSpend(qc, wsId)
       setSelectedRunId(run.id)
@@ -190,7 +252,7 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
         }
       />
 
-      {showCreateSuite && (
+      {showCreateSuite && !isGuest && (
         <CreateModal
           title="Create Evaluation Suite"
           onClose={() => setShowCreateSuite(false)}
@@ -263,7 +325,7 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
           selectedSuiteId={selectedSuiteId}
           onSelect={(id) => { setSelectedSuiteId(id); setSelectedRunId(null); setRegression(null) }}
           onRefresh={() => qc.invalidateQueries({ queryKey: keys.evalSuites(wsId) })}
-          onNewSuite={() => setShowCreateSuite(true)}
+          onNewSuite={isGuest ? undefined : () => setShowCreateSuite(true)}
           onDeleteSuite={canAdmin ? (suite) => confirm.danger(
             'Delete suite?',
             `Delete "${suite.name}" and all its runs? This cannot be undone. Spend already recorded stays in the budget ledger.`,

@@ -24,6 +24,7 @@ interface ApiKey {
   created_at: string
   grace_expires_at?: string | null
   rotated_from?: string | null
+  rotated_to?: string | null
 }
 
 interface ApiKeyCreated extends ApiKey {
@@ -76,6 +77,18 @@ function formatDate(value: string | null): string {
 
 function isExpired(key: ApiKey): boolean {
   return !!key.expires_at && new Date(key.expires_at).getTime() < Date.now()
+}
+
+// A rotated-away key keeps working until its grace expiry, then
+// stops even though it still reads active. Say which side of that
+// line it is on, with the date.
+function graceChip(key: ApiKey): string | null {
+  if (!key.grace_expires_at) return null
+  const until = new Date(key.grace_expires_at).getTime()
+  if (Number.isNaN(until)) return null
+  return until > Date.now()
+    ? `Grace until ${formatDate(key.grace_expires_at)}`
+    : `Grace ended ${formatDate(key.grace_expires_at)}`
 }
 
 export default function ApiKeysTab() {
@@ -198,6 +211,11 @@ export default function ApiKeysTab() {
               Expired
             </span>
           )}
+          {graceChip(key) && (
+            <span className="chip text-xs !border-amber-500/30 !text-amber-400 !bg-amber-500/10">
+              {graceChip(key)}
+            </span>
+          )}
         </div>
         <code className="mt-1 block text-xs text-surface-500 font-mono break-all">
           {key.key_prefix}••••••••
@@ -206,9 +224,6 @@ export default function ApiKeysTab() {
           <span>Scopes: {scopeNames(key.scopes)}</span>
           <span>Created {formatDate(key.created_at)}</span>
           <span>Last used {formatDate(key.last_used_at)}</span>
-          {key.grace_expires_at && (
-            <span>Rotated: old key stops {formatDate(key.grace_expires_at)}</span>
-          )}
           <span>
             {key.expires_at
               ? `${isExpired(key) ? 'Expired' : 'Expires'} ${formatDate(key.expires_at)}`

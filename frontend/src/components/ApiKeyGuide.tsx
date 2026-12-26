@@ -14,9 +14,10 @@ import { keys } from '@/api/keys'
  * config per client with a copy button on every snippet, the live app
  * URL filled in, and the just-created key used when one is on screen
  * (otherwise a YOUR_API_KEY placeholder). Only real transports are
- * documented: the /mcp server plus a GraphQL call. REST is internal
- * same-origin frontend transport and never accepts an API key, so
- * no REST snippet belongs in this guide.
+ * documented: the /mcp server, a GraphQL call, and the AG-UI SSE
+ * stream at /ag-ui (an event protocol, so it cannot ride GraphQL
+ * polling). REST is internal same-origin frontend transport and
+ * never accepts an API key, so no REST snippet belongs here.
  *
  * Everything on this page is live data, nothing is hardcoded:
  * - the tool list comes from GET /mcp/tools (read off the MCP server
@@ -187,8 +188,19 @@ async def main():
 
 asyncio.run(main())`,
       prompt: `Connect to my AgentOS MCP server at ${mcpUrl} using the API key ${key} as a Bearer token. List my workspaces, then list the agents in my first workspace.`,
+      agui: `curl -N -X POST ${origin}/ag-ui/${selectedWorkspaceId ?? 'YOUR_WORKSPACE_ID'}/YOUR_AGENT_ID \
+  -H "X-API-Key: ${key}" \
+  -H "Content-Type: application/json" \
+  -H "Accept: text/event-stream" \
+  -d '{
+    "threadId": "thread-1",
+    "runId": "run-1",
+    "messages": [
+      { "role": "user", "content": "Summarize the latest run for me." }
+    ]
+  }'`,
     }
-  }, [origin, key, exampleTool])
+  }, [origin, key, exampleTool, selectedWorkspaceId])
 
   return (
     <div className="glass-panel p-5 space-y-5">
@@ -269,6 +281,36 @@ asyncio.run(main())`,
             text={snippets.python}
           />
         )}
+      </div>
+
+      {/* AG-UI stream: run one agent and stream its events as SSE.
+          Endpoint, headers and payload mirror backend/app/api/agui.py. */}
+      <div className="space-y-3">
+        <div>
+          <h4 className="text-xs font-medium text-surface-300">Stream an agent with AG-UI (SSE)</h4>
+          <p className="text-xs text-surface-500 mt-1">
+            POST to <code className="font-mono text-surface-300">/ag-ui/&#123;workspace_id&#125;/&#123;agent_id&#125;</code> and
+            the run streams back as server-sent events, one <code className="font-mono text-surface-300">data:</code> JSON
+            object per event. The key needs write scope and its owner must be a Member or above in that
+            workspace (Viewers cannot run agents). Send the key as the X-API-Key header, or as
+            Authorization: Bearer. The body carries threadId, runId and messages; the last user message
+            is the prompt{selectedWorkspaceId ? ', and the snippet already uses your selected workspace' : ''}.
+            Swap in the agent id from the Agents page.
+          </p>
+          <p className="text-xs text-surface-500 mt-1">
+            Events you get back: TEXT_MESSAGE_START, TEXT_MESSAGE_CONTENT and TEXT_MESSAGE_END for the
+            reply text, RUN_STARTED and RUN_FINISHED around the run, TOOL_CALL_START, TOOL_CALL_ARGS,
+            TOOL_CALL_END and TOOL_CALL_RESULT for tool calls, and RUN_ERROR if the run fails. If the run
+            parks on an approval, the stream ends with a CUSTOM agentos.approval_required event naming the
+            run: approve or reject it in AgentOS, AG-UI clients cannot approve writes. The same budget
+            and approval gates as a UI run apply.
+          </p>
+        </div>
+        <Snippet
+          title="AG-UI run (curl)"
+          hint="curl -N keeps the stream open so events print as they arrive."
+          text={snippets.agui}
+        />
       </div>
 
       {/* Tell your agent */}
