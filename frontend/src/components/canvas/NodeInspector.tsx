@@ -23,6 +23,26 @@ function isComplexSchema(prop: Record<string, unknown>): boolean {
   return t === 'object' || t === 'array' || (!t && typeof prop.properties === 'object')
 }
 
+/** JSON placeholder per node type and field (#453): every array
+ * field used to show the switch-condition example, so an approval
+ * node's approvers box suggested condition JSON. Only switch cases
+ * get that example now. */
+export function jsonFieldPlaceholder(
+  nodeType: string | undefined,
+  fieldKey: string,
+  propType: unknown,
+): string {
+  if (propType !== 'array') return '{}'
+  if (nodeType === 'approval' && fieldKey === 'approvers') return '["approver@example.com"]'
+  if (nodeType === 'switch' && fieldKey === 'cases') {
+    return '[{"label": "approved", "expression": "..."}]'
+  }
+  if (fieldKey === 'scenarios') return '["billing", "support"]'
+  if (fieldKey === 'tools_requiring_approval' || fieldKey === 'tool_ids') return '["tool-id"]'
+  if (fieldKey === 'fields') return '[{"name": "email", "type": "email"}]'
+  return '[]'
+}
+
 /** One config field, rendered from the registry JSON Schema. */
 function SchemaField({
   fieldKey,
@@ -31,6 +51,7 @@ function SchemaField({
   onChange,
   options,
   mapSources,
+  nodeType,
 }: {
   fieldKey: string
   prop: Record<string, unknown>
@@ -38,6 +59,7 @@ function SchemaField({
   onChange: (value: unknown) => void
   options: RefOption[]
   mapSources?: MapSource[]
+  nodeType?: string
 }) {
   const label = fieldKey.replace(/_/g, ' ')
   const description = typeof prop.description === 'string' ? prop.description : ''
@@ -133,9 +155,7 @@ function SchemaField({
         description={description}
         value={value}
         onChange={onChange}
-        placeholder={
-          prop.type === 'array' ? '[{"label": "approved", "expression": "..."}]' : '{}'
-        }
+        placeholder={jsonFieldPlaceholder(nodeType, fieldKey, prop.type)}
       />
     )
   }
@@ -496,6 +516,7 @@ function AgentNodeFields({
                   value={config[key]}
                   onChange={(v) => setField(key, v)}
                   options={options[REF_PICKERS[key]] || []}
+                  nodeType="agent"
                 />
               ))}
           </div>
@@ -998,7 +1019,7 @@ export default function NodeInspector({
         onClick={() => setTab('inspector')}
         className={cn(
           'inline-flex h-9 flex-1 items-center justify-center rounded-md px-2 text-xs font-medium leading-none transition-colors',
-          tab === 'inspector' ? 'bg-surface-700 text-white' : 'text-surface-400 hover:text-surface-200',
+          tab === 'inspector' ? 'bg-surface-700 text-surface-100' : 'text-surface-400 hover:text-surface-200',
         )}
       >
         Inspector
@@ -1011,7 +1032,7 @@ export default function NodeInspector({
         data-testid="inspector-help-tab"
         className={cn(
           'inline-flex h-9 flex-1 items-center justify-center rounded-md px-2 text-xs font-medium leading-none transition-colors',
-          tab === 'help' ? 'bg-surface-700 text-white' : 'text-surface-400 hover:text-surface-200',
+          tab === 'help' ? 'bg-surface-700 text-surface-100' : 'text-surface-400 hover:text-surface-200',
         )}
       >
         How this works
@@ -1206,6 +1227,7 @@ export default function NodeInspector({
             onChange={(v) => setField(key, v)}
             options={options[REF_PICKERS[key]] || []}
             mapSources={mapSources}
+            nodeType={node.data.nodeType}
           />
         ))
       )}

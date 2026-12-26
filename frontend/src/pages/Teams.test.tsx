@@ -108,6 +108,25 @@ describe('Teams', () => {
     )
   })
 
+  it('shows a created team from the mutation response before the refetch lands (#455)', async () => {
+    const user = userEvent.setup()
+    // First load resolves; the post-create refetch never lands, so
+    // the new team can only be on screen from the cache insert.
+    ;(fetchTeams as any)
+      .mockReset()
+      .mockResolvedValueOnce(teamList)
+      .mockImplementation(() => new Promise(() => {}))
+    ;(api.post as any).mockResolvedValue({ data: { ...teamList[0], id: 'team-2', name: 'Cache Team' } })
+    renderTeams()
+    await user.click(await screen.findByText('New team'))
+    await user.type(screen.getByPlaceholderText('Brief Team'), 'Cache Team')
+    await user.selectOptions(screen.getByDisplayValue('Pick a supervisor agent'), 'agent-sup')
+    await user.click(screen.getAllByRole('checkbox')[0])
+    await user.click(screen.getByText('Create team'))
+    expect(await screen.findByText('Cache Team')).toBeInTheDocument()
+    expect(await screen.findByText('Run Cache Team')).toBeInTheDocument()
+  })
+
   it('runs a team and shows the synthesis plus child runs', async () => {
     const user = userEvent.setup()
     ;(api.post as any).mockResolvedValue({

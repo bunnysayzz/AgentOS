@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { apiErrorMessage } from '@/types/api'
+import { isAbortOrTimeoutError } from '@/utils/apiError'
 import { toast } from '@/stores/toastStore'
-import { executeCanvasWorkflow, startCanvasWorkflow } from '@/services/graphql'
 import type { WF } from '@/pages/WorkflowDetail'
 import { keys } from '@/api/keys'
 import { invalidateSpend } from '@/api/invalidateSpend'
@@ -171,24 +171,45 @@ export default function TestDrawer({
       // box on a Slack/webhook node would fire the real webhook from a
       // test run (the template placeholder target fails the run), so
       // those stay on test-target-or-skip like any other test run.
-      const execution = await executeCanvasWorkflow({
-        workspaceId: wsId,
-        id: workflow.id,
-        inputData,
-        isTest: true,
-        deliverForReal: deliverForReal && emailDeliverNodes.length > 0,
-        deliverEmailTo: deliverEmailTo.trim() || undefined,
-      })
-      await startCanvasWorkflow({ workspaceId: wsId, id: execution.id })
+      // REST twin with a 60s timeout (#453): the GraphQL client aborts
+      // at 10s, which on a cold server surfaced as a raw abort and
+      // left a possibly-started run unwatched.
+      const execution = await api
+        .post(`/workspaces/${wsId}/workflows/${workflow.id}/execute`, {
+          input_data: inputData,
+          is_test: true,
+          deliver_for_real: deliverForReal && emailDeliverNodes.length > 0,
+          deliver_email_to: deliverEmailTo.trim() || undefined,
+        }, { timeout: 60_000 })
+        .then((r) => r.data)
+      try {
+        await api.post(
+          `/workspaces/${wsId}/workflows/${workflow.id}/executions/${execution.id}/start`,
+          undefined,
+          { timeout: 60_000 },
+        )
+      } catch (err) {
+        // The execution row exists and may have started server-side:
+        // watch it instead of claiming the run failed.
+        return { ...execution, startError: err }
+      }
       return execution
     },
     onSuccess: (execution) => {
       invalidateSpend(qc, wsId)
       setLastRunId(execution.id)
-      toast.success('Test run started', 'Watch the nodes light up on the canvas.')
+      if (execution.startError) {
+        toast.error('Test run start unconfirmed', isAbortOrTimeoutError(execution.startError)
+          ? 'The start request timed out. The run may still have started, so watch it here before running again.'
+          : apiErrorMessage(execution.startError))
+      } else {
+        toast.success('Test run started', 'Watch the nodes light up on the canvas.')
+      }
       onRunStarted(execution.id)
     },
-    onError: (err: unknown) => toast.error('Test run failed', apiErrorMessage(err)),
+    onError: (err: unknown) => toast.error('Test run failed', isAbortOrTimeoutError(err)
+      ? 'The run request timed out before the server answered. It may still have started, so check Executions before running it again.'
+      : apiErrorMessage(err)),
   })
 
   const saveSample = useMutation({
@@ -383,7 +404,7 @@ export default function TestDrawer({
                 data-testid="test-drawer-input-mode-text"
                 className={
                   inputMode === 'text'
-                    ? 'px-2.5 py-1 text-xs rounded-md bg-surface-700 text-white'
+                    ? 'px-2.5 py-1 text-xs rounded-md bg-surface-700 text-surface-100'
                     : 'px-2.5 py-1 text-xs rounded-md text-surface-400 hover:text-surface-200'
                 }
               >
@@ -396,7 +417,7 @@ export default function TestDrawer({
                 data-testid="test-drawer-input-mode-json"
                 className={
                   inputMode === 'json'
-                    ? 'px-2.5 py-1 text-xs rounded-md bg-surface-700 text-white'
+                    ? 'px-2.5 py-1 text-xs rounded-md bg-surface-700 text-surface-100'
                     : 'px-2.5 py-1 text-xs rounded-md text-surface-400 hover:text-surface-200'
                 }
               >

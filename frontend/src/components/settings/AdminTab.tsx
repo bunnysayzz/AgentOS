@@ -387,6 +387,32 @@ function BackupSection() {
   )
 }
 
+
+interface AuditChainExport {
+  rows?: unknown[]
+  verification?: {
+    ok?: boolean
+    chained_rows?: number
+    unchained_rows?: number
+    broken?: string[]
+    head_hash?: string | null
+  }
+}
+
+function auditChainSummary(data: AuditChainExport): string {
+  const v = data.verification ?? {}
+  const rows = Array.isArray(data.rows) ? data.rows.length : 0
+  const head = v.head_hash ? ` Head ${String(v.head_hash).slice(0, 12)}...` : ''
+  if (v.ok) {
+    return `Audit chain verified: ${v.chained_rows ?? 0} chained rows, `
+      + `${v.unchained_rows ?? 0} unchained rows from before the chain, `
+      + `${rows} rows in the export.${head}`
+  }
+  const broken = (v.broken ?? []).slice(0, 5).join(', ')
+  return `Audit chain verification failed: ${v.chained_rows ?? 0} chained rows, `
+    + `${v.unchained_rows ?? 0} unchained rows, broken at ${broken || 'an unknown row'}.${head}`
+}
+
 function OpsSection() {
   const [offsite, setOffsite] = useState<{ enabled: boolean; configured: boolean; bucket: string | null; last_backup_at: string | null; last_error: string | null; note: string } | null>(null)
   const [rotation, setRotation] = useState<{ encryption: { previous_configured: boolean; note: string }; jwt: { current_kid: string; previous_configured: boolean; note: string } } | null>(null)
@@ -408,6 +434,31 @@ function OpsSection() {
       setReport(JSON.stringify(data, null, 2).slice(0, 2000))
     } catch (e) {
       setReport(apiErrorDetail(e) || 'That did not run.')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  // Audit chain gets a readable verify summary plus a JSON
+  // download (#456), not a truncated raw dump of the whole export.
+  const auditChain = async (download: boolean) => {
+    setBusy(download ? 'audit-export' : 'audit')
+    setReport('')
+    try {
+      const { data } = await api.get<AuditChainExport>('/admin/audit-chain/export')
+      setReport(auditChainSummary(data))
+      if (download) {
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+        const url = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = `agentos-audit-chain-${new Date().toISOString().slice(0, 10)}.json`
+        a.click()
+        URL.revokeObjectURL(url)
+        toast.success('Audit chain exported. Verify it offline any time.')
+      }
+    } catch (e) {
+      setReport(apiErrorDetail(e) || 'The audit chain export did not run.')
     } finally {
       setBusy('')
     }
@@ -444,8 +495,11 @@ function OpsSection() {
         <button className="btn-secondary" disabled={busy !== ''} onClick={() => act('reencrypt', () => api.post('/admin/key-rotation/reencrypt', { dry_run: false }))}>
           Re-encrypt secrets now
         </button>
-        <button className="btn-secondary" disabled={busy !== ''} onClick={() => act('audit', () => api.get('/admin/audit-chain/export'))}>
-          Verify audit chain
+        <button className="btn-secondary" disabled={busy !== ''} onClick={() => void auditChain(false)}>
+          {busy === 'audit' ? 'Verifying...' : 'Verify audit chain'}
+        </button>
+        <button className="btn-secondary" disabled={busy !== ''} onClick={() => void auditChain(true)}>
+          {busy === 'audit-export' ? 'Exporting...' : 'Export audit chain'}
         </button>
       </div>
       {report && <pre className="text-xs bg-surface-900/70 border border-surface-700 rounded-lg p-3 overflow-x-auto whitespace-pre-wrap" aria-live="polite">{report}</pre>}

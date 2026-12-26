@@ -92,6 +92,9 @@ export const keys = {
     ['session-memory', wsId, sessionId] as const,
   memorySearch: (wsId: QueryKeyId, searchTerm: string) =>
     ['memory-search', wsId, searchTerm] as const,
+  // Prefix form: memory writes invalidate every search term at once,
+  // not just the term currently on screen (#455).
+  memorySearchPrefix: (wsId: QueryKeyId) => ['memory-search', wsId] as const,
 
   // ─── Teams / orchestrators ───────────────────────────────────────
   teams: (wsId: QueryKeyId) => ['teams', wsId] as const,
@@ -180,6 +183,8 @@ export const keys = {
   guideMcpServers: (wsIdOrInstance: string) =>
     ['guide-mcp-servers', wsIdOrInstance] as const,
   publicTools: ['public-tools'] as const,
+  publicToolsList: (showDisabled?: boolean) =>
+    (showDisabled === undefined ? ['public-tools'] as const : ['public-tools', showDisabled] as const),
   gallery: ['gallery'] as const,
   evalSuites: (wsId: QueryKeyId) => ['eval-suites', wsId] as const,
   evalRuns: (wsId: QueryKeyId, suiteId: QueryKeyId) => ['eval-runs', wsId, suiteId] as const,

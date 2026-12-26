@@ -112,7 +112,9 @@ export default function TabBar<T extends string>({ tabs, active, onChange, class
             onClick={() => onChange(t.id)}
             className={cn(
               'relative inline-flex h-9 min-w-max flex-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13px] font-medium leading-none transition-colors duration-150',
-              isActive ? 'text-white' : 'text-surface-400 hover:text-surface-200',
+              // Dark text on the yellow pill (#458): white on
+              // primary-500/600 is under 2.5:1 in both themes.
+              isActive ? 'text-[#111111]' : 'text-surface-400 hover:text-surface-200',
             )}
           >
             {isActive && (

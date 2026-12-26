@@ -36,6 +36,7 @@ describe('ChatInterface', () => {
     })
     vi.clearAllMocks()
     queryClient.clear()
+    window.localStorage.clear()
   })
 
   it('renders the welcome message and configured provider', async () => {
@@ -401,6 +402,7 @@ describe('ChatInterface receipt (#431)', () => {
     })
     vi.clearAllMocks()
     queryClient.clear()
+    window.localStorage.clear()
   })
 
   it('streamed run shows a receipt with no onRunEvent and invalidates spend', async () => {
@@ -467,5 +469,149 @@ describe('ChatInterface receipt (#431)', () => {
     )
     expect(await screen.findByText('Paused')).toBeInTheDocument()
     expect(screen.queryByText('Ready')).not.toBeInTheDocument()
+  })
+})
+
+describe('ChatInterface draft and stop (#451)', () => {
+  beforeEach(() => {
+    useAuthStore.setState({
+      accessToken: 'tok', refreshToken: '', isAuthenticated: true,
+      user: { id: 'u1', email: 'a@b.com', username: 'a', fullName: 'A' },
+    })
+    vi.clearAllMocks()
+    queryClient.clear()
+    window.localStorage.clear()
+  })
+
+  function renderAgentChat(agentId = 'agent-1') {
+    return render(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <ChatInterface title="Agent Chat" placeholder="Type a message..." workspaceId="ws-1" agentId={agentId} showProviderSelector={false} />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+  }
+
+  it('restores the draft per workspace and target, and clears it on send and clearChat', async () => {
+    ;(api.post as any).mockResolvedValue({
+      data: { run_id: 'run-1', session_id: 'sess-1', status: 'completed', output: 'Ran it!' },
+    })
+    const user = userEvent.setup()
+    const first = renderAgentChat('agent-1')
+    await user.type(await screen.findByPlaceholderText('Type a message...'), 'half typed thought')
+    first.unmount()
+
+    // Reload / tab switch back: the draft is restored for this agent.
+    const second = renderAgentChat('agent-1')
+    expect(await screen.findByDisplayValue('half typed thought')).toBeInTheDocument()
+    second.unmount()
+
+    // A different agent in the same workspace has its own empty box.
+    const other = renderAgentChat('agent-2')
+    const otherInput = await screen.findByPlaceholderText('Type a message...')
+    expect(otherInput).toHaveValue('')
+    other.unmount()
+
+    // Sending clears the stored draft.
+    const third = renderAgentChat('agent-1')
+    const input = await screen.findByDisplayValue('half typed thought')
+    await user.type(input, '{enter}')
+    expect(await screen.findByText('Ran it!')).toBeInTheDocument()
+    expect(input).toHaveValue('')
+    third.unmount()
+    const fourth = renderAgentChat('agent-1')
+    expect(await screen.findByPlaceholderText('Type a message...')).toHaveValue('')
+
+    // clearChat clears the draft too.
+    await user.type(screen.getByPlaceholderText('Type a message...'), 'another draft')
+    await user.click(screen.getByTitle('Clear chat'))
+    expect(screen.getByPlaceholderText('Type a message...')).toHaveValue('')
+    fourth.unmount()
+    renderAgentChat('agent-1')
+    expect(await screen.findByPlaceholderText('Type a message...')).toHaveValue('')
+  })
+
+  function hangingStreamFetch(firstDelta: string | null) {
+    // First call streams one delta (or none) then hangs until the
+    // abort signal errors the reader, like a real fetch. Later calls
+    // answer a completed reply, for the Retry.
+    let calls = 0
+    return vi.fn((_url: string, init: any) => {
+      calls += 1
+      if (calls > 1) {
+        const sse = [
+          'event: RunStarted\ndata: {"type":"run_started","run_id":"run-2","session_id":"sess-9"}\n\n',
+          'event: ModelDelta\ndata: {"type":"model_delta","content":"Full reply"}\n\n',
+          'event: RunCompleted\ndata: {"type":"run_completed","run_id":"run-2","session_id":"sess-9","status":"completed","output":"Full reply"}\n\n',
+        ].join('')
+        return Promise.resolve({
+          ok: true,
+          body: new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode(sse))
+              controller.close()
+            },
+          }),
+        })
+      }
+      const body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(
+            'event: RunStarted\ndata: {"type":"run_started","run_id":"run-9","session_id":"sess-9"}\n\n',
+          ))
+          if (firstDelta) {
+            controller.enqueue(new TextEncoder().encode(
+              `event: ModelDelta\ndata: {"type":"model_delta","content":${JSON.stringify(firstDelta)}}\n\n`,
+            ))
+          }
+          init.signal.addEventListener('abort', () => {
+            controller.error(new DOMException('aborted', 'AbortError'))
+          })
+        },
+      })
+      return Promise.resolve({ ok: true, body })
+    })
+  }
+
+  it('stop mid-stream keeps the partial reply with Stopped, copy, and Retry', async () => {
+    const fetchMock = hangingStreamFetch('Partial ans')
+    vi.stubGlobal('fetch', fetchMock)
+    ;(api.post as any).mockResolvedValue({ data: {} })
+    const user = userEvent.setup()
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+    renderAgentChat()
+    await user.type(await screen.findByPlaceholderText('Type a message...'), 'write a lot{enter}')
+    expect(await screen.findByText(/Partial ans/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /stop generating/i }))
+    expect(await screen.findByTestId('chat-stopped-label')).toHaveTextContent('Stopped')
+    expect(screen.getByText(/Partial ans/)).toBeInTheDocument()
+
+    // Copy still works on the partial reply.
+    await user.click(screen.getByTitle('Copy message'))
+    expect(writeText).toHaveBeenCalledWith('Partial ans')
+
+    // Retry resends the last user message.
+    await user.click(screen.getByTestId('chat-retry'))
+    expect(await screen.findByText('Full reply')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body).input).toBe('write a lot')
+    vi.unstubAllGlobals()
+  })
+
+  it('stop before the first token keeps a Stopped bubble with Retry', async () => {
+    const fetchMock = hangingStreamFetch(null)
+    vi.stubGlobal('fetch', fetchMock)
+    ;(api.post as any).mockResolvedValue({ data: {} })
+    const user = userEvent.setup()
+    renderAgentChat()
+    await user.type(await screen.findByPlaceholderText('Type a message...'), 'hello there{enter}')
+    await user.click(await screen.findByRole('button', { name: /stop generating/i }))
+    expect(await screen.findByTestId('chat-stopped-label')).toHaveTextContent('Stopped')
+    expect(screen.getByTestId('chat-retry')).toBeInTheDocument()
+    await user.click(screen.getByTestId('chat-retry'))
+    expect(await screen.findByText('Full reply')).toBeInTheDocument()
+    vi.unstubAllGlobals()
   })
 })

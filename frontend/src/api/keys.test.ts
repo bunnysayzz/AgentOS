@@ -58,6 +58,8 @@ describe('key factories', () => {
     expect(keys.demoWorkspace).toEqual(['demo-workspace'])
     expect(keys.domainInWorkspace('agents', 'ws-1')).toEqual(['agents', 'ws-1'])
     expect(keys.domain('agents')).toEqual(['agents'])
+    expect(keys.memorySearch('ws-1', 'refund')).toEqual(['memory-search', 'ws-1', 'refund'])
+    expect(keys.memorySearchPrefix('ws-1')).toEqual(['memory-search', 'ws-1'])
   })
 
   it('no hand-built queryKey literal survives outside api/keys.ts', () => {

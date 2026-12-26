@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
-import WorkflowCanvas, { afterLayoutSettles } from './WorkflowCanvas'
+import WorkflowCanvas, { afterLayoutSettles, canvasRunErrorMessage, paletteAddPosition } from './WorkflowCanvas'
+import { jsonFieldPlaceholder } from '@/components/canvas/NodeInspector'
+import { workflowRunErrorMessage } from './WorkflowDetail'
 import ConfirmDialog from '@/components/ConfirmDialog'
 import { useCanvasStore } from '@/stores/canvas'
 import { useAuthStore } from '@/stores/authStore'
@@ -663,5 +665,41 @@ describe('guest canvas is read-only (#427)', () => {
     expect(screen.queryByTestId('inspector-add-after')).not.toBeInTheDocument()
     expect(apiPatch).not.toHaveBeenCalled()
     expect(apiPut).not.toHaveBeenCalled()
+  })
+})
+
+describe('workflow run and placement (#453)', () => {
+  it('palette add cascades around the viewport centre, not below the fold', () => {
+    const centre = { x: 500, y: 400 }
+    const pitch = AGENT_ROW_PITCH
+    // existingCount includes the trigger: first add is centred.
+    const positions = [1, 2, 3, 4, 5].map((count) => paletteAddPosition(centre, count, pitch))
+    expect(positions[0].y + pitch / 2).toBe(centre.y)
+    for (const pos of positions) {
+      // Every landing spot stays within two rows of the centre.
+      expect(Math.abs(pos.y + pitch / 2 - centre.y)).toBeLessThanOrEqual(2 * pitch)
+    }
+    const ys = positions.slice(0, 3).map((p) => p.y).sort((a, b) => a - b)
+    expect(ys[1] - ys[0]).toBeGreaterThanOrEqual(pitch)
+    expect(ys[2] - ys[1]).toBeGreaterThanOrEqual(pitch)
+  })
+
+  it('abort errors get a named message, never the raw abort text', () => {
+    const abort = new Error('signal is aborted without reason')
+    abort.name = 'AbortError'
+    for (const message of [canvasRunErrorMessage(abort), workflowRunErrorMessage(abort)]) {
+      expect(message).toContain('timed out')
+      expect(message).not.toContain('signal is aborted')
+    }
+    // A real server detail still passes through.
+    const server = { response: { data: { detail: 'Workflow is paused' } } }
+    expect(workflowRunErrorMessage(server)).toBe('Workflow is paused')
+  })
+
+  it('approval placeholder is approvers, not condition JSON', () => {
+    expect(jsonFieldPlaceholder('approval', 'approvers', 'array')).toBe('["approver@example.com"]')
+    expect(jsonFieldPlaceholder('switch', 'cases', 'array')).toContain('expression')
+    expect(jsonFieldPlaceholder('agent', 'tools_requiring_approval', 'array')).toBe('["tool-id"]')
+    expect(jsonFieldPlaceholder('loop', 'nodes', 'array')).toBe('[]')
   })
 })

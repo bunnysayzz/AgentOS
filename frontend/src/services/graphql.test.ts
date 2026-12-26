@@ -364,9 +364,44 @@ describe('PR 9 list fetchers', () => {
 
     expect(mockRequest).toHaveBeenCalledWith(
       expect.stringContaining('includeInactive'),
-      { workspaceId: 'ws-1', includeInactive: true },
+      { workspaceId: 'ws-1', includeInactive: true, after: null },
     )
     expect(rows[0]).toMatchObject({ id: 'tool-1', tool_type: 'builtin', is_active: false })
+  })
+
+  it('fetchTools walks cursors past the first 100 and stops on a repeat (#446)', async () => {
+    const node = (id: string) => ({
+      node: {
+        id, name: id, slug: id, description: null, toolType: 'builtin',
+        source: 'builtin', schemaDefinition: null, parameters: null,
+        authType: 'none', hasAuthConfig: false, isActive: true,
+        createdAt: '2026-01-01T00:00:00Z',
+      },
+    })
+    mockRequest
+      .mockResolvedValueOnce({
+        tools: { pageInfo: { hasNextPage: true, endCursor: 'c1' }, edges: [node('t1')] },
+      })
+      .mockResolvedValueOnce({
+        tools: { pageInfo: { hasNextPage: false, endCursor: 'c2' }, edges: [node('t2')] },
+      })
+    const rows = await fetchTools({ workspaceId: 'ws-1', includeInactive: null })
+    expect(rows.map((r) => r.id)).toEqual(['t1', 't2'])
+    expect(mockRequest).toHaveBeenLastCalledWith(
+      expect.stringContaining('pageInfo'),
+      { workspaceId: 'ws-1', includeInactive: null, after: 'c1' },
+    )
+  })
+
+  it('fetchPublicTools passes includeInactive through', async () => {
+    mockRequest.mockResolvedValue({
+      publicTools: { pageInfo: { hasNextPage: false, endCursor: null }, edges: [] },
+    })
+    await fetchPublicTools(true)
+    expect(mockRequest).toHaveBeenCalledWith(
+      expect.stringContaining('includeInactive'),
+      { after: null, includeInactive: true },
+    )
   })
 
   it('fetchPublicTools and fetchMcpTools map their nodes', async () => {
@@ -609,6 +644,8 @@ describe('PR 9 list fetchers', () => {
               id: 'k1', name: 'Key', keyPrefix: 'agos_1', isActive: true,
               scopes: ['read', 'write'], lastUsedAt: null, expiresAt: null,
               createdAt: '2026-01-01T00:00:00Z',
+              graceExpiresAt: '2026-01-02T00:00:00Z',
+              rotatedFrom: null, rotatedTo: 'k2',
             },
           },
           {
@@ -633,7 +670,10 @@ describe('PR 9 list fetchers', () => {
     expect(await fetchViewer()).toMatchObject({ full_name: 'A', is_superuser: false })
     const keys = await fetchApiKeys()
     expect(keys[0].scopes).toBe('read,write')
+    expect(keys[0].grace_expires_at).toBe('2026-01-02T00:00:00Z')
+    expect(keys[0].rotated_to).toBe('k2')
     expect(keys[1].scopes).toBeNull()
+    expect(keys[1].grace_expires_at).toBeNull()
     expect(await fetchStorageSettingsGraphQL()).toMatchObject({
       provider: 's3', endpoint_url: 'https://s3.example', secret_source: 'saved',
     })

@@ -1050,10 +1050,12 @@ class Query:
         after: str | None = None,
         last: int | None = None,
         before: str | None = None,
+        include_inactive: bool | None = None,
     ) -> ToolConnection:
         """Public tools. REST twin: GET /tools/public."""
         return await resolve_public_tools(
-            info, first=first, after=after, last=last, before=before
+            info, first=first, after=after, last=last, before=before,
+            include_inactive=include_inactive,
         )
 
     @strawberry.field

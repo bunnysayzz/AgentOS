@@ -154,6 +154,40 @@ describe('Knowledge', () => {
     )
   })
 
+  it('clears search citations when a document is deleted (#455)', async () => {
+    const user = userEvent.setup()
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url.endsWith('/knowledge/search')) {
+        return Promise.resolve({
+          data: {
+            citations: [{
+              n: 1, document_id: 'd1', document_name: 'policy.md', chunk_index: 0,
+              heading: 'Refund policy', excerpt: 'Refunds are issued within 14 days.',
+              score: 0.95, match: 'semantic', similarity: 0.91,
+            }],
+          },
+        })
+      }
+      if (url.endsWith('/knowledge/documents')) {
+        return Promise.resolve({
+          data: { documents: [{ id: 'd1', name: 'policy.md', char_count: 10, chunk_count: 1 }] },
+        })
+      }
+      return Promise.resolve({ data: {} })
+    })
+    ;(api.delete as any).mockResolvedValue({ data: {} })
+    renderKnowledge()
+    await screen.findByText('policy.md')
+    await user.type(screen.getByTestId('knowledge-search-input'), 'refund')
+    await user.click(screen.getByTestId('knowledge-search'))
+    expect(await screen.findByTestId('knowledge-citation')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /delete/i }))
+    await useConfirmStore.getState().options!.onConfirm()
+    await waitFor(() =>
+      expect(screen.queryByTestId('knowledge-citation')).not.toBeInTheDocument(),
+    )
+  })
+
   it('semantic panel saves provider and model', async () => {
     const user = userEvent.setup()
     ;(api.put as any).mockResolvedValue({

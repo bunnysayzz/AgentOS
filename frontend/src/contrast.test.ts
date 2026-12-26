@@ -69,6 +69,27 @@ describe('contrast tokens meet WCAG AA for normal text', () => {
     }
   })
 
+  it('active tab text is dark on the yellow pill, never white (#458)', () => {
+    const white: [number, number, number] = [0, 0, 100]
+    // #111111, the TabBar active label colour.
+    const ink: [number, number, number] = [0, 0, 6.7]
+    for (const theme of [light, dark]) {
+      for (const step of ['primary-500', 'primary-600']) {
+        expect(ratio(white, theme[step]), `white on ${step}`).toBeLessThan(4.5)
+        expect(ratio(ink, theme[step]), `dark on ${step}`).toBeGreaterThanOrEqual(4.5)
+      }
+      // Canvas tab chips: surface-100 on surface-700 in both themes.
+      expect(ratio(theme['surface-100'], theme['surface-700'])).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  it('light nav-active pair is white on near-black', () => {
+    expect(css).toContain(':root.light .nav-active')
+    const white: [number, number, number] = [0, 0, 100]
+    const ink: [number, number, number] = [0, 0, 6.7]
+    expect(ratio(white, ink)).toBeGreaterThanOrEqual(4.5)
+  })
+
   it('light status text overrides exist for the dark-picked hues', () => {
     for (const cls of ['text-red-400', 'text-emerald-400', 'text-amber-400', 'text-sky-400']) {
       expect(css).toContain(`:root.light .${cls}`)

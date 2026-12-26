@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { DownloadIcon, PauseIcon, PlayIcon, ScrollTextIcon } from '@/components/Icons'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
+import { SkeletonTable } from '@/components/Skeleton'
 import { exportLogs, fetchLogStats, fetchLogTail, type LogEvent } from '@/api/logs'
 import { cn } from '@/utils/cn'
 import { keys } from '@/api/keys'
@@ -31,11 +32,19 @@ export default function Logs() {
   const [agentId, setAgentId] = useState('')
   const [paused, setPaused] = useState(false)
   const [events, setEvents] = useState<LogEvent[]>([])
+  // #456: the empty state used to render before the first tail
+  // answered (and on tail failure), right under stat cards showing
+  // events in the last 24h. hasLoaded flips only when a tail for the
+  // current filters settles; tailError keeps the failure visible
+  // with a retry instead of a fake empty list.
+  const [hasLoaded, setHasLoaded] = useState(false)
+  const [tailError, setTailError] = useState<string | null>(null)
+  const [retryNonce, setRetryNonce] = useState(0)
   const cursorRef = useRef<string | undefined>(undefined)
   const filtersRef = useRef({ severity, component, search, run_id: runId, agent_id: agentId })
   filtersRef.current = { severity, component, search, run_id: runId, agent_id: agentId }
 
-  const { data: stats } = useQuery({
+  const { data: stats, isLoading: statsLoading } = useQuery({
     queryKey: keys.logStats,
     queryFn: fetchLogStats,
     refetchInterval: paused ? false : 10000,
@@ -44,16 +53,26 @@ export default function Logs() {
   useEffect(() => {
     cursorRef.current = undefined
     setEvents([])
+    setHasLoaded(false)
+    setTailError(null)
   }, [severity, component, search, runId, agentId])
 
   useEffect(() => {
     if (paused) return
     let cancelled = false
     const tick = async () => {
+      // Snapshot the filters this tick answers for. A slow tick
+      // that resolves after the filters changed must not paint
+      // rows (or an error, or a loaded flag) for the old filter
+      // set over the new one.
+      const snapshot = JSON.stringify(filtersRef.current)
+      const isStale = () => cancelled || JSON.stringify(filtersRef.current) !== snapshot
       try {
         const data = await fetchLogTail(filtersRef.current, cursorRef.current)
-        if (cancelled) return
+        if (isStale()) return
         if (data.cursor) cursorRef.current = data.cursor
+        setHasLoaded(true)
+        setTailError(null)
         if (data.events.length) {
           setEvents((prev) => {
             const seen = new Set(prev.map((e) => e.event_id))
@@ -61,8 +80,14 @@ export default function Logs() {
             return [...prev, ...fresh].slice(-500)
           })
         }
-      } catch {
-        // Tail keeps polling, a transient failure shows as no new rows.
+      } catch (err) {
+        if (isStale()) return
+        // Polling continues, but the failure is shown, not hidden
+        // behind an empty state. Rows already on screen stay.
+        setHasLoaded(true)
+        setTailError(err instanceof Error && err.message
+          ? err.message
+          : 'The log tail request failed.')
       }
     }
     void tick()
@@ -71,7 +96,17 @@ export default function Logs() {
       cancelled = true
       window.clearInterval(timer)
     }
-  }, [paused, severity, component, search, runId, agentId])
+  }, [paused, severity, component, search, runId, agentId, retryNonce])
+
+  const retryTail = () => {
+    setTailError(null)
+    if (events.length === 0) setHasLoaded(false)
+    setPaused(false)
+    setRetryNonce((n) => n + 1)
+  }
+
+  const hasFilters = Boolean(severity || component || search || runId || agentId)
+  const events24h = stats?.events_24h ?? 0
 
   const dropped = (stats?.sinks ?? []).reduce((sum, s) => sum + (s.counters?.dropped ?? 0), 0)
   const dead = stats?.dead_letters ?? 0
@@ -85,10 +120,10 @@ export default function Logs() {
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         {[
-          { label: 'Events 24h', value: String(stats?.events_24h ?? 0) },
-          { label: 'GB per day estimate', value: String(stats?.gb_per_day_estimate ?? 0) },
-          { label: 'Dropped', value: String(dropped) },
-          { label: 'Dead letters', value: String(dead) },
+          { label: 'Events 24h', value: statsLoading ? '...' : String(stats?.events_24h ?? 0) },
+          { label: 'GB per day estimate', value: statsLoading ? '...' : String(stats?.gb_per_day_estimate ?? 0) },
+          { label: 'Dropped', value: statsLoading ? '...' : String(dropped) },
+          { label: 'Dead letters', value: statsLoading ? '...' : String(dead) },
         ].map((card) => (
           <div key={card.label} className="card p-4 min-w-0">
             <p className="text-[11px] uppercase tracking-wide text-surface-500">{card.label}</p>
@@ -156,10 +191,40 @@ export default function Logs() {
             value={agentId} onChange={(e) => setAgentId(e.target.value)} />
         </div>
 
-        {events.length === 0 ? (
-          <EmptyState icon={<ScrollTextIcon size={28} />} title="No log events yet"
-            description="Run an agent or wait for app activity. Events land here as they happen." />
+        {!hasLoaded ? (
+          <div aria-busy="true" role="status" aria-label="Loading log events">
+            <p className="text-sm text-surface-500 mb-3">
+              {paused ? 'Tail is paused before the first load. Resume to load log events.' : 'Loading log events...'}
+            </p>
+            <SkeletonTable rows={5} />
+          </div>
+        ) : tailError && events.length === 0 ? (
+          <div className="card p-6 text-center space-y-3" role="alert">
+            <ScrollTextIcon size={28} className="mx-auto text-red-400" />
+            <h3 className="text-base font-medium">Could not load log events</h3>
+            <p className="text-sm text-surface-500 break-words">
+              {tailError} The counters above can still be right, this tail request is what failed.
+            </p>
+            <button type="button" className="btn-primary text-xs" onClick={retryTail}>
+              Retry
+            </button>
+          </div>
+        ) : events.length === 0 ? (
+          <EmptyState icon={<ScrollTextIcon size={28} />}
+            title={hasFilters || events24h > 0 ? 'No matching log events' : 'No log events yet'}
+            description={hasFilters
+              ? `No events match the current filters${events24h > 0 ? `, out of ${events24h} events in the last 24h` : ''}. Clear a filter or wait for new activity.`
+              : events24h > 0
+                ? `${events24h} events landed in the last 24h, but none are in this tail window yet. New events land here as they happen.`
+                : 'Run an agent or wait for app activity. Events land here as they happen.'} />
         ) : (
+          <>
+          {tailError && (
+            <div className="card p-3 text-sm text-red-300 flex flex-wrap items-center gap-3" role="alert">
+              <span className="break-words">Live tail is failing: {tailError} Showing the last rows that loaded.</span>
+              <button type="button" className="btn-secondary text-xs" onClick={retryTail}>Retry</button>
+            </div>
+          )}
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
@@ -186,6 +251,7 @@ export default function Logs() {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </div>
     </div>

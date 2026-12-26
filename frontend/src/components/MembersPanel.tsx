@@ -54,7 +54,11 @@ export default function MembersPanel({
   const [inviteEmail, setInviteEmail] = useState('')
   const [inviteRole, setInviteRole] = useState('member')
   const [inviteError, setInviteError] = useState('')
-  const [createdInviteLink, setCreatedInviteLink] = useState('')
+  // The one-time link plus which invite it belongs to, so revoking
+  // that invite clears the link instead of leaving a dead one on
+  // screen (#455). inviteId is null when the response carried no id;
+  // any revoke then clears it.
+  const [createdInviteLink, setCreatedInviteLink] = useState<{ inviteId: string | null; link: string } | null>(null)
   const [linkCopied, setLinkCopied] = useState(false)
   const [reauthAction, setReauthAction] = useState<ReauthAction | null>(null)
   const [transferTarget, setTransferTarget] = useState<WorkspaceMember | null>(null)
@@ -64,7 +68,7 @@ export default function MembersPanel({
   const [revokeKeys, setRevokeKeys] = useState(true)
   const [transferError, setTransferError] = useState('')
 
-  const { data: members } = useQuery({
+  const { data: members, isLoading: membersLoading } = useQuery({
     queryKey: keys.workspaceMembers(workspaceId),
     queryFn: () => api.get<WorkspaceMember[]>(`/workspaces/${workspaceId}/members`).then((r) => r.data),
     // Members are auth-only (backend 401s guests); don't even fetch for them.
@@ -95,7 +99,7 @@ export default function MembersPanel({
     enabled: !!transferTarget,
   })
 
-  const { data: invites } = useQuery({
+  const { data: invites, isLoading: invitesLoading } = useQuery({
     queryKey: keys.workspaceInvites(workspaceId),
     queryFn: () => api.get<TeamInvite[]>(`/workspaces/${workspaceId}/team/invites`).then((r) => r.data),
     enabled: !!workspaceId && canManage,
@@ -117,7 +121,10 @@ export default function MembersPanel({
       // No email is sent (this app has no mail transport): the link below
       // is the invite. The token is shown once, at creation.
       if (data?.invite_token) {
-        setCreatedInviteLink(`${window.location.origin}/invite/${data.invite_token}`)
+        setCreatedInviteLink({
+          inviteId: data.id ? String(data.id) : null,
+          link: `${window.location.origin}/invite/${data.invite_token}`,
+        })
         setLinkCopied(false)
       }
       toast.success('Invite created', 'No email is sent. Copy the link below and send it to them yourself.')
@@ -127,7 +134,13 @@ export default function MembersPanel({
 
   const { mutate: cancelInvite } = useMutation({
     mutationFn: (inviteId: string) => api.post(`/workspaces/${workspaceId}/team/invites/${inviteId}/cancel`).then((r) => r.data),
-    onSuccess: () => {
+    onSuccess: (_data, inviteId) => {
+      // A revoked invite's one-time link must not stay on screen
+      // looking copyable; it no longer works.
+      setCreatedInviteLink((current) =>
+        current && (current.inviteId === null || current.inviteId === inviteId) ? null : current,
+      )
+      setLinkCopied(false)
       qc.invalidateQueries({ queryKey: keys.workspaceInvites(workspaceId) })
       toast.success('Invite revoked', 'The invite link no longer works.')
     },
@@ -140,10 +153,13 @@ export default function MembersPanel({
         ? api.post(`/workspaces/${workspaceId}/team/invites/${inviteId}/resend`, { reauth_token: reauthToken })
         : api.post(`/workspaces/${workspaceId}/team/invites/${inviteId}/resend`)
       ).then((r) => r.data),
-    onSuccess: (data) => {
+    onSuccess: (data, vars) => {
       qc.invalidateQueries({ queryKey: keys.workspaceInvites(workspaceId) })
       if (data?.invite_token) {
-        setCreatedInviteLink(`${window.location.origin}/invite/${data.invite_token}`)
+        setCreatedInviteLink({
+          inviteId: data.id ? String(data.id) : vars.inviteId,
+          link: `${window.location.origin}/invite/${data.invite_token}`,
+        })
         setLinkCopied(false)
       }
       toast.success('Invite resent', 'A fresh link is below. The old link no longer works.')
@@ -225,7 +241,7 @@ export default function MembersPanel({
   return (
       <div id="members-section" className="glass-panel p-5">
         <div className="mb-3">
-          <h3 className="font-medium flex items-center gap-2"><UsersIcon size={16} />Members ({memberList.length})</h3>
+          <h3 className="font-medium flex items-center gap-2"><UsersIcon size={16} />Members{membersLoading ? '' : ` (${memberList.length})`}</h3>
           <p className="text-xs text-surface-500 mt-1">
             People with access to this workspace. Viewer can look but not run. Member can run and edit.
             Admin also manages members, providers, budget and API keys. Owner can transfer or delete the workspace.
@@ -256,7 +272,9 @@ export default function MembersPanel({
           </div>
         )}
         <div className="space-y-2">
-          {memberList.length === 0 ? (
+          {membersLoading ? (
+            <p className="py-4 text-center text-sm text-surface-500" aria-busy="true">Loading members...</p>
+          ) : memberList.length === 0 ? (
             <div className="py-4 text-center">
               <p className="text-sm text-surface-500">No members yet. Invite someone below to add them.</p>
             </div>
@@ -353,7 +371,7 @@ export default function MembersPanel({
         {canManage && !isPersonal && (
           <div className="mt-6 pt-5 border-t border-surface-700/30">
             <h4 className="font-medium flex items-center gap-2 mb-1">
-              <MailIcon size={15} />Pending invites ({Array.isArray(invites) ? invites.length : 0})
+              <MailIcon size={15} />Pending invites{invitesLoading ? '' : ` (${Array.isArray(invites) ? invites.length : 0})`}
             </h4>
             <p className="text-xs text-surface-500 mb-3">
               Invite someone by email. No email is sent: copy the invite link after creating it and send it yourself. The link works for 7 days and only the invited address can accept it.
@@ -392,10 +410,10 @@ export default function MembersPanel({
               <div className="px-3 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-sm mb-3">
                 <p className="text-emerald-300 font-medium mb-1.5">Invite link, copy it now. It is only shown once.</p>
                 <div className="flex items-center gap-2">
-                  <code className="flex-1 min-w-0 truncate text-xs text-surface-300 bg-surface-900/60 rounded-lg px-2 py-1.5">{createdInviteLink}</code>
+                  <code className="flex-1 min-w-0 truncate text-xs text-surface-300 bg-surface-900/60 rounded-lg px-2 py-1.5">{createdInviteLink.link}</code>
                   <button
                     type="button"
-                    onClick={() => { navigator.clipboard.writeText(createdInviteLink); setLinkCopied(true); setTimeout(() => setLinkCopied(false), 2000) }}
+                    onClick={() => { navigator.clipboard.writeText(createdInviteLink.link); setLinkCopied(true); setTimeout(() => setLinkCopied(false), 2000) }}
                     className="btn-primary text-xs py-1.5 px-3 flex-shrink-0"
                   >
                     {linkCopied ? 'Copied' : 'Copy link'}
@@ -435,7 +453,9 @@ export default function MembersPanel({
                 ))}
               </div>
             )}
-            {Array.isArray(invites) && invites.length === 0 && (
+            {invitesLoading ? (
+              <p className="text-sm text-surface-500" aria-busy="true">Loading invites...</p>
+            ) : Array.isArray(invites) && invites.length === 0 && (
               <p className="text-sm text-surface-500">No pending invites.</p>
             )}
           </div>

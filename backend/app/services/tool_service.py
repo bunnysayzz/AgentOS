@@ -403,12 +403,20 @@ async def count_workspace_tools(db: AnyDB, workspace_id: str) -> int:
 
 
 async def list_public_tools(
-    db: AnyDB, page: int = 1, page_size: int = 50
+    db: AnyDB, page: int = 1, page_size: int = 50,
+    include_inactive: bool = False,
 ) -> tuple[list[dict], int]:
-    """List all public/builtin tools."""
+    """List all public/builtin tools.
+
+    ``include_inactive`` mirrors the workspace list: a disabled
+    public tool stays hidden by default, but the Tools page "Show
+    disabled" toggle needs it back so it can be re-enabled.
+    """
     rows = [
         r for r in db.query(TOOLS)
-        if r.get("is_public") and r.get("is_active") and not r.get("deleted_at")
+        if r.get("is_public")
+        and (include_inactive or r.get("is_active"))
+        and not r.get("deleted_at")
         and is_valid_tool_row(r)
     ]
     rows.sort(key=lambda r: r.get("name") or "")
