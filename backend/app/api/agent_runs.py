@@ -267,6 +267,7 @@ async def create_run(
                     session_id=body.session_id, user_id=user_id,
                     budget_overrides=_budget_overrides(body),
                     trigger_source=body.trigger_source,
+                    stream_deltas=True,
                 ):
                     if event.get("run_id"):
                         run_id = event.get("run_id")
@@ -303,7 +304,10 @@ async def create_run(
                     except BaseException:  # noqa: BLE001 - disconnect notify never fails the run
                         pass
 
-        return StreamingResponse(_event_source(), media_type="text/event-stream")
+        return StreamingResponse(
+            _event_source(), media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     result = await agent_runtime.run_agent(
         db, agent, body.input,

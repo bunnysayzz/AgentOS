@@ -829,8 +829,12 @@ async def _call_model(
     eval_run_id: str | None = None,
     budget: dict | None = None,
     ab_variant_id: str | None = None,
+    on_delta=None,
 ) -> dict:
     """One LLM call with tools when bound, plain completion otherwise.
+
+    ``on_delta`` forwards provider text chunks as they arrive (#462);
+    the returned dict is the same either way.
 
     Returns a raw-style dict: {provider, model, message, usage, cost_usd}.
     The tool-free path keeps using ``route_chat_completion`` (same call
@@ -872,6 +876,11 @@ async def _call_model(
     # kwarg.
     if ab_variant_id is not None:
         extra["ab_variant_id"] = ab_variant_id
+    # Same rule for on_delta: only passed when the caller wants live
+    # chunks. A gateway stand-in that ignores it streams nothing, and
+    # the loop falls back to one delta with the full content.
+    if on_delta is not None:
+        extra["on_delta"] = on_delta
     if tool_schemas:
         return await mcp_service.route_chat_completion_raw(
             db,
@@ -1217,8 +1226,15 @@ async def run_agent_stream(
     team_id: str | None = None,
     orchestrator_id: str | None = None,
     eval_run_id: str | None = None,
+    stream_deltas: bool = False,
 ):
     """Run the ReAct loop, yielding SSE-shaped events as it goes.
+
+    ``stream_deltas`` is set by the live SSE surfaces (agent run
+    stream, AG-UI): provider chunks then arrive as model_delta
+    events while the model is still generating (#462). Sync callers
+    (run_agent and everything on it) leave it off and keep the
+    plain non-streaming provider call, one full-content delta.
 
     Events: run_started, model_delta, tool_call_started,
     tool_call_completed, run_completed, run_failed, run_paused. The
@@ -2090,12 +2106,47 @@ async def run_agent_stream(
                     return
 
             model_started = time.monotonic()
+            # Stream provider chunks to the caller as they arrive
+            # (#462): the model call runs as a task, on_delta queues
+            # each chunk, and this loop yields it as a model_delta
+            # event at once instead of one full-content delta after
+            # the whole reply landed (typing dots, then everything).
+            delta_queue: asyncio.Queue = asyncio.Queue()
+            streamed_parts: list[str] = []
+
+            async def _on_delta(chunk: str) -> None:
+                streamed_parts.append(chunk)
+                delta_queue.put_nowait(chunk)
+
+            model_task = asyncio.create_task(_call_model(
+                db, agent, messages, tool_schemas, execution_id,
+                api_key_override, run.get("user_id"), run=run,
+                eval_run_id=eval_run_id, budget=budget,
+                ab_variant_id=run.get("ab_variant_id"),
+                on_delta=_on_delta if stream_deltas else None,
+            ))
             try:
                 # The gateway reserves this call (the one enforcement
                 # point): a refused call raises BudgetExceededError
                 # here, and the loop records the block the same way
                 # its own pre-call check used to.
-                raw = await _call_model(db, agent, messages, tool_schemas, execution_id, api_key_override, run.get("user_id"), run=run, eval_run_id=eval_run_id, budget=budget, ab_variant_id=run.get("ab_variant_id"))
+                while not model_task.done():
+                    try:
+                        chunk = await asyncio.wait_for(delta_queue.get(), 0.05)
+                    except asyncio.TimeoutError:
+                        continue
+                    yield {
+                        "type": "model_delta",
+                        "run_id": str(run["id"]),
+                        "content": chunk,
+                    }
+                while not delta_queue.empty():
+                    yield {
+                        "type": "model_delta",
+                        "run_id": str(run["id"]),
+                        "content": delta_queue.get_nowait(),
+                    }
+                raw = model_task.result()
             except BudgetExceededError as exc:
                 await run_store.add_step(db, run, {
                     "kind": "guardrail",
@@ -2109,6 +2160,12 @@ async def run_agent_stream(
                 raise
             except Exception as exc:
                 raise RunError(str(exc))
+            finally:
+                # Stop / disconnect closes this generator mid-stream:
+                # cancel the provider call too, so a stopped run
+                # stops spending instead of finishing in the dark.
+                if not model_task.done():
+                    model_task.cancel()
             provider_used = raw.get("provider") or provider_used
             model_used = raw.get("model") or model_used
             run["_provider"] = provider_used
@@ -2159,7 +2216,12 @@ async def run_agent_stream(
             yield {
                 "type": "model_delta",
                 "run_id": str(run["id"]),
-                "content": content,
+                # Chunks already streamed live above; re-yielding the
+                # full content would duplicate the bubble. This last
+                # delta carries model + usage for the inspector, and
+                # the full text only when nothing streamed (native
+                # provider, non-streaming gateway stand-in).
+                "content": "" if streamed_parts else content,
                 "model": model_used,
                 "usage": {
                     "prompt_tokens": prompt_tokens,
