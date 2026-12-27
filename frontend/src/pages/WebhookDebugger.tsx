@@ -1,3 +1,4 @@
+import { formatDurationMs } from '@/utils/duration'
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
@@ -247,7 +248,7 @@ function WebhookDebuggerContent({ wsId }: { wsId: string }) {
                     <div className="flex items-center gap-2">
                       {log.duration_ms != null && (
                         <span className="text-xs text-surface-500 flex items-center gap-1">
-                          <ClockIcon size={10} />{log.duration_ms}ms
+                          <ClockIcon size={10} /> {formatDurationMs(log.duration_ms)}
                         </span>
                       )}
                       <button
@@ -307,7 +308,7 @@ function WebhookDebuggerContent({ wsId }: { wsId: string }) {
                 {selectedLog.duration_ms != null && (
                   <p className="text-xs text-surface-500">
                     <ClockIcon size={10} className="inline mr-1" />
-                    {selectedLog.duration_ms}ms
+                    {formatDurationMs(selectedLog.duration_ms)}
                   </p>
                 )}
                 {selectedLog.error && (

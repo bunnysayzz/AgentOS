@@ -164,7 +164,7 @@ export default function MCPGateway() {
             )}
           </div>
           <p className="text-xs text-surface-500 -mt-2">
-            The best-maintained open-source MCP servers, verified against their upstream repos.
+            The best-maintained open-source MCP servers, verified against their upstream repos.{' '}
             {isGuest ? 'Sign in to add one. Copy config works as a guest.' : 'Add prefills the form above and runs Verify Connection; the custom form stays for any other server.'}
           </p>
           {marketplaceQuery.isLoading ? (

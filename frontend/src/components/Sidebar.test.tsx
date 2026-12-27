@@ -264,6 +264,17 @@ describe('Sidebar brand link', () => {
     expect(workflows).toHaveClass('nav-active')
   })
 
+  it('active highlight swaps instantly, no colour fade (#467)', async () => {
+    renderSidebar('/logs')
+    const logs = await screen.findByRole('link', { name: 'Logs' })
+    expect(logs).toHaveClass('nav-active')
+    // A colour transition left the previous page black and the
+    // current page grey mid-navigation.
+    expect(logs.className).not.toContain('transition-colors')
+    expect(logs.className).not.toContain('transition-all')
+    expect(screen.getByRole('link', { name: 'Telemetry' })).not.toHaveClass('nav-active')
+  })
+
   it('switcher dropdown is a solid panel, not glass', async () => {
     // Regression: the dropdown used glass-panel, 50% transparent in
     // dark mode, so page content showed through it. Floating surfaces

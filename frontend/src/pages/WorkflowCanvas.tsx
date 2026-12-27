@@ -412,13 +412,22 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   // below once the new nodes have rendered and been measured, so
   // fitView measures the new graph, not the old one.
   const fitOnNextNodesRef = useRef(false)
-  // Fit View must be able to zoom below the 0.6x manual floor: a
-  // 5-node chain spans ~1760 flow units, which needs ~0.45x in a
-  // typical pane, so a fit clamped at 0.6x can never show all of it.
-  // The floor still applies to manual zooming (minZoom on the flow).
+  // Fit floor is the manual 0.6x floor (#468): fitting a wide chain
+  // at ~0.45x showed every node but as unreadable flattened pills
+  // (detail hides below 0.5x). A readable first view that pans beats
+  // a complete illegible one; the minimap shows the whole graph.
+  // Padding reserves the minimap corner only while it is open: it
+  // starts closed, and reserving 196px for a hidden panel shrank
+  // every fitted graph for nothing.
   const fitViewToGraph = useCallback(() => {
-    reactFlow.fitView({ padding: 0.1, maxZoom: 1.1, minZoom: 0.1 })
-  }, [reactFlow])
+    reactFlow.fitView({
+      padding: minimapOpen
+        ? { top: '10%', left: '10%', right: 196, bottom: 140 }
+        : { top: '8%', left: '8%', right: '8%', bottom: '8%' },
+      maxZoom: 1.1,
+      minZoom: 0.6,
+    })
+  }, [reactFlow, minimapOpen])
   // Which hard error the autosave-paused notice was dismissed for;
   // a new error shows it again.
   const [autosaveNoteDismissedFor, setAutosaveNoteDismissedFor] = useState<string | null>(null)
@@ -1544,17 +1553,15 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             // Empty canvas: cap fitView at 1x so the lone 180px trigger
             // renders at natural size, centered, with room around it.
             // Bare fitView zoomed it to the 2x cap (~360px wide).
-            // Non-empty canvases keep the 2x cap. minZoom 0.1 lets a
-            // fit zoom below the 0.6x manual floor, so a wide chain
-            // actually fits; manual zooming still bottoms out at 0.6x.
-            // Asymmetric padding reserves the minimap corner
-            // (168x112 + margin, bottom-right) and the controls
-            // corner (bottom-left), so a fitted node never lands
-            // under either panel where it cannot be clicked (#462).
+            // minZoom matches the 0.6x manual floor (#468): below it
+            // nodes are unreadable pills. Padding reserves the
+            // minimap corner only while the minimap is open.
             fitViewOptions={{
-              padding: { top: '10%', left: '10%', right: 196, bottom: 140 },
+              padding: minimapOpen
+                ? { top: '10%', left: '10%', right: 196, bottom: 140 }
+                : { top: '8%', left: '8%', right: '8%', bottom: '8%' },
               maxZoom: isEmptyCanvas ? 1 : 1.1,
-              minZoom: 0.1,
+              minZoom: 0.6,
             }}
             // V-P1-10: the flow follows the app theme instead of
             // hardcoding dark, so dots, edges, controls, and the
@@ -1598,7 +1605,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             type="button"
             onClick={() => setMinimapOpen((open) => !open)}
             aria-expanded={minimapOpen}
-            className={`absolute right-3 z-10 max-lg:hidden rounded-lg border border-surface-600 bg-surface-900/90 px-2.5 py-1.5 text-xs text-surface-300 hover:text-surface-100 ${minimapOpen ? 'bottom-[132px]' : 'bottom-3'}`}
+            className={`absolute right-3 z-10 max-lg:hidden rounded-lg border border-surface-600 bg-surface-900/90 px-2.5 py-1.5 text-xs text-surface-300 hover:text-surface-100 ${minimapOpen ? 'bottom-[152px]' : 'bottom-3'}`}
             style={minimapClearance > 0 ? { right: minimapClearance + 12 } : undefined}
           >
             {minimapOpen ? 'Hide minimap' : 'Minimap'}

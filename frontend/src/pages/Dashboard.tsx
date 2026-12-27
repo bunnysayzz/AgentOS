@@ -1000,7 +1000,7 @@ export default function Dashboard() {
           Usage may be out of date, refresh
         </button>
       ) : null}
-      <span className="chip">last {DASHBOARD_WINDOW_DAYS} days · {usageScope}</span>
+      <span className="chip">{`last ${DASHBOARD_WINDOW_DAYS} days · ${usageScope}`}</span>
     </div>
     <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
       {platformCards.map((card) => (
@@ -1034,10 +1034,10 @@ export default function Dashboard() {
             <span className="text-sm font-medium text-surface-100">{run.agent_name || 'Agent'}</span>
             <span className={cn('text-xs font-medium', run.status === 'completed' ? 'text-emerald-400' : run.status === 'failed' ? 'text-red-400' : run.status === 'awaiting_approval' || run.status === 'paused' ? 'text-amber-400' : 'text-surface-400')}>{run.status}</span>
             {run.model ? <span className="text-xs text-surface-400">{run.model}</span> : null}
-            <span className="text-xs text-surface-400 tabular-nums">{(run.total_tokens ?? 0).toLocaleString()} tokens</span>
+            <span className="text-xs text-surface-400 tabular-nums">{`${(run.total_tokens ?? 0).toLocaleString()} tokens`}</span>
             {(run.failed_calls ?? 0) > 0 && (
               <span className="text-xs text-red-400 tabular-nums">
-                {(run.failed_calls ?? 0)} failed call{(run.failed_calls ?? 0) === 1 ? '' : 's'}
+                {`${run.failed_calls ?? 0} failed call${(run.failed_calls ?? 0) === 1 ? '' : 's'}`}
               </span>
             )}
             <span className="text-xs text-emerald-400 tabular-nums">{formatCostUsd((run.cost_usd ?? 0))}</span>

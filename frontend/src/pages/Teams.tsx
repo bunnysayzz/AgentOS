@@ -85,7 +85,7 @@ const DEFAULT_FORM = {
 export default function Teams() {
   const wsId = useWorkspaceId()
   return (
-    <RequireWorkspace title="Teams" description="Select a workspace to view teams" wsId={wsId}>
+    <RequireWorkspace title="Agent Teams" description="Select a workspace to view agent teams" wsId={wsId}>
       {(wsId) => <TeamsContent wsId={wsId} />}
     </RequireWorkspace>
   )
@@ -290,7 +290,7 @@ function TeamsContent({ wsId }: { wsId: string }) {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Teams"
+        title="Agent Teams"
         subtitle="A supervisor agent that delegates to member agents, then synthesizes their results. Supervisor routing only for now."
         actions={
           isGuest ? (

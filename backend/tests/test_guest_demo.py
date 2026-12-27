@@ -304,6 +304,99 @@ async def test_demo_chat_all_published_agents_answer_on_demo_provider(
         assert resp.json()["choices"][0]["message"]["content"] == "Mock LLM response"
 
 
+async def test_demo_chat_stream_sse_with_receipt(client: AsyncClient, auth_headers: dict, monkeypatch):
+    """#466: stream=true answers SSE deltas plus a terminal receipt,
+    not one JSON blob after a long Thinking..."""
+    import json as _json
+
+    demo = await _demo_workspace(client)
+    agent = demo["published_agents"][0]
+    await _configure_provider_for_agent(client, auth_headers, agent, monkeypatch)
+
+    async def _fake_stream(api_key, messages, model, temperature, max_tokens, base_url=None, **kwargs):
+        yield {"type": "delta", "content": "Mock LLM "}
+        yield {"type": "delta", "content": "response"}
+        yield {"type": "usage", "prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+        yield {"type": "finish", "finish_reason": "stop"}
+
+    monkeypatch.setattr(mcp_service, "_stream_openai_compatible", _fake_stream)
+    resp = await client.post(
+        "/api/v1/demo/chat",
+        json={"agent_id": agent["id"], "stream": True,
+              "messages": [{"role": "user", "content": "Hello"}]},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["content-type"].startswith("text/event-stream")
+    assert resp.headers["x-demo-chat-remaining-minute"] == "4"
+    events = [
+        _json.loads(line[5:])
+        for line in resp.text.splitlines() if line.startswith("data:")
+    ]
+    types = [e["type"] for e in events]
+    assert types[0] == "run_started", types
+    assert "model_delta" in types, types
+    assert "".join(e.get("content") or "" for e in events) == "Mock LLM response"
+    terminal = events[-1]
+    assert terminal["type"] == "run_completed"
+    assert terminal["run_id"]
+    assert terminal["usage"]["total_tokens"] == 15
+    # Tool internals never reach a guest.
+    assert all("args" not in e and "output" not in e or e["type"] == "run_completed" for e in events)
+
+
+async def test_demo_chat_stream_failed_run_still_carries_receipt(
+    client: AsyncClient, auth_headers: dict, monkeypatch
+):
+    """#466: a failed streamed run ends with run_failed carrying the
+    run id and usage, so the chat can show a receipt instead of a
+    bare error while the dashboard shows the spend."""
+    import json as _json
+
+    demo = await _demo_workspace(client)
+    agent = demo["published_agents"][0]
+    await _configure_provider_for_agent(client, auth_headers, agent, monkeypatch)
+
+    async def _boom(api_key, messages, model, temperature, max_tokens, base_url=None, **kwargs):
+        raise RuntimeError("provider exploded")
+
+    monkeypatch.setattr(mcp_service, "_call_openai_compatible", _boom)
+
+    async def _boom_stream(api_key, messages, model, temperature, max_tokens, base_url=None, **kwargs):
+        raise RuntimeError("provider exploded")
+        yield  # pragma: no cover - makes this an async generator
+
+    monkeypatch.setattr(mcp_service, "_stream_openai_compatible", _boom_stream)
+    resp = await client.post(
+        "/api/v1/demo/chat",
+        json={"agent_id": agent["id"], "stream": True,
+              "messages": [{"role": "user", "content": "Hello"}]},
+    )
+    assert resp.status_code == 200, resp.text
+    events = [
+        _json.loads(line[5:])
+        for line in resp.text.splitlines() if line.startswith("data:")
+    ]
+    terminal = events[-1]
+    assert terminal["type"] == "run_failed", events
+    assert terminal["run_id"]
+    assert "usage" in terminal
+    assert "did not" in terminal["error"]
+
+
+async def test_demo_chat_stream_no_provider_still_503_json(client: AsyncClient):
+    """#466: validation failures answer plain HTTP errors even when
+    stream=true, never a broken half-stream."""
+    demo = await _demo_workspace(client)
+    agent_id = demo["published_agents"][0]["id"]
+    resp = await client.post(
+        "/api/v1/demo/chat",
+        json={"agent_id": agent_id, "stream": True,
+              "messages": [{"role": "user", "content": "Hello"}]},
+    )
+    assert resp.status_code == 503, resp.text
+    assert "not configured" in resp.json()["detail"].lower()
+
+
 async def test_demo_chat_rate_limit_429(client: AsyncClient, auth_headers: dict, monkeypatch):
     demo = await _demo_workspace(client)
     agent = demo["published_agents"][0]

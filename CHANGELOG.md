@@ -2,6 +2,21 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.64 - 2026-12-27
+
+- Deep UI evening batch (#466-#470): guest demo chat streams token
+  by token over SSE, Stop keeps the partial with its run receipt,
+  failed and approval-parked runs show the receipt too, and chat
+  panels sit above the floating theme toggle. Sidebar active
+  highlight swaps instantly instead of fading through grey-on-grey.
+  Workflow canvas fits at a readable zoom with tighter columns,
+  minimap clears the attribution, inspector no longer clips.
+  Budget breakdown error no longer claims totals are unaffected
+  when they failed too. Formatting: palette result count, dashboard
+  spacing, human durations instead of raw ms, MCP paragraph space,
+  Logs sentence punctuation, Agent Teams naming everywhere, 404
+  page carries logo, brand and its own title.
+
 ## v0.4.63 - 2026-12-27
 
 - Run inspector stop sync (#462): pressing Stop in a streaming

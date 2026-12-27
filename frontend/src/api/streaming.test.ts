@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { buildMcpStreamUrl, buildRunPath, buildRunStreamUrl, openStream } from './streaming'
+import { buildDemoChatStreamUrl, buildMcpStreamUrl, buildRunPath, buildRunStreamUrl, openStream } from './streaming'
 import { useAuthStore } from '@/stores/authStore'
 
 function countApiV1(url: string): number {
@@ -30,6 +30,12 @@ describe('buildRunStreamUrl', () => {
     // count the occurrences: exactly one, and the full path matches.
     expect(countApiV1(url)).toBe(1)
     expect(url).toBe(`http://localhost:8000/api/v1${path}`)
+  })
+
+  it('builds the guest demo chat stream URL with /api/v1 exactly once', () => {
+    const url = buildDemoChatStreamUrl()
+    expect(countApiV1(url)).toBe(1)
+    expect(url).toBe('http://localhost:8000/api/v1/demo/chat')
   })
 
   it('builds the MCP gateway stream URL with /api/v1 exactly once', () => {

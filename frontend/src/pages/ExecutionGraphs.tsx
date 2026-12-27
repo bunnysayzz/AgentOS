@@ -1,3 +1,4 @@
+import { formatDurationMs } from '@/utils/duration'
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
@@ -43,8 +44,7 @@ interface RecentExecution {
 
 function fmtDuration(ms?: number | null) {
   if (ms == null) return null
-  if (ms < 1000) return `${ms}ms`
-  return `${(ms / 1000).toFixed(1)}s`
+  return formatDurationMs(ms)
 }
 
 export default function ExecutionGraphs() {

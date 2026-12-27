@@ -853,7 +853,9 @@ html { scrollbar-gutter: stable; }
   border-radius: 12px;
   overflow: hidden;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-  margin: 12px;
+  /* Bottom margin clears the React Flow attribution in the same
+     corner (#468); 12px sat the minimap right on top of it. */
+  margin: 12px 12px 32px;
 }
 .react-flow__controls {
   border: 1px solid hsl(var(--surface-600) / 0.7);

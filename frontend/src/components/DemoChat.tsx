@@ -46,6 +46,19 @@ type ChatMessage = DemoChatMessage & {
   runId?: string | null
   totalTokens?: number
   costUsd?: number
+  status?: string
+}
+
+/** Receipt line shared by completed, stopped and failed runs (#466):
+ * a run that spent tokens must say so in the chat, not only on the
+ * dashboard later. */
+function receiptText(status: string, m: { runId?: string | null; totalTokens?: number; costUsd?: number }): string {
+  let text = status
+  if (m.totalTokens != null || m.costUsd != null || m.runId) text += ' Receipt'
+  if (m.totalTokens != null) text += ` · ${m.totalTokens.toLocaleString()} tokens`
+  if (m.costUsd != null) text += ` · ${formatCostUsd(m.costUsd)}`
+  if (m.runId) text += ` · run ${m.runId.slice(0, 8)}`
+  return text
 }
 
 function prefersReducedMotion() {
@@ -80,6 +93,12 @@ export default function DemoChat({
   const [remaining, setRemaining] = useState<{ minute?: number; hour?: number } | null>(null)
   const [expanded, setExpanded] = useState(false)
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null)
+  // Live streamed partial + the run it belongs to (#466): Stop keeps
+  // the partial as a stopped bubble with its run receipt.
+  const [partial, setPartial] = useState('')
+  const [lastReceipt, setLastReceipt] = useState<{ status: string; runId?: string | null; totalTokens?: number; costUsd?: number } | null>(null)
+  const runIdRef = useRef<string | null>(null)
+  const partialRef = useRef('')
   const [pinned, setPinned] = useState(true)
 
   const controllerRef = useRef<AbortController | null>(null)
@@ -132,6 +151,10 @@ export default function DemoChat({
   const run = async (history: ChatMessage[], restoreOnFailure?: ChatMessage[]) => {
     setError(null)
     setStopped(false)
+    setLastReceipt(null)
+    setPartial('')
+    partialRef.current = ''
+    runIdRef.current = null
     setMessages(history)
     setSending(true)
     stoppedRef.current = false
@@ -144,7 +167,40 @@ export default function DemoChat({
         history.slice(-10).map(({ role, content }) => ({ role, content })),
         key || undefined,
         controller.signal,
+        (chunk) => {
+          partialRef.current += chunk
+          setPartial(partialRef.current)
+        },
+        (runId) => {
+          runIdRef.current = runId
+        },
       )
+      const receipt = {
+        runId: data.run_id ?? runIdRef.current,
+        totalTokens: data.usage?.total_tokens,
+        costUsd: data.cost_usd,
+      }
+      if (data.remainingMinute != null || data.remainingHour != null) {
+        setRemaining({ minute: data.remainingMinute, hour: data.remainingHour })
+      }
+      if (queryClient) invalidateSpend(queryClient)
+      if (data.status && data.status !== 'completed') {
+        // Failed or approval-parked run (#466): the terminal event
+        // carried the receipt, so show it with the error instead of
+        // leaving the spend visible only on the dashboard. Any
+        // partial reply stays as a failed bubble.
+        const status = data.status === 'awaiting_approval' || data.status === 'paused' ? 'paused' : 'failed'
+        if (status === 'failed') setKeyMissing(true)
+        setError(data.error || 'Demo chat failed. Try again.')
+        setLastReceipt({ status, ...receipt })
+        const partialText = data.choices?.[0]?.message?.content || partialRef.current
+        setMessages(
+          partialText
+            ? [...history, { role: 'assistant' as const, content: partialText, status, ...receipt }]
+            : (restoreOnFailure ?? history),
+        )
+        return
+      }
       // A reply landed, so the demo key state is not missing any
       // more (#459): clear the flag or the composer stays locked
       // behind a stale 503. Keep the key field open if the reply
@@ -154,28 +210,24 @@ export default function DemoChat({
       const reply = data.choices?.[0]?.message?.content || '(no reply)'
       setMessages([
         ...history,
-        {
-          role: 'assistant' as const,
-          content: reply,
-          runId: data.run_id ?? null,
-          totalTokens: data.usage?.total_tokens,
-          costUsd: data.cost_usd,
-        },
+        { role: 'assistant' as const, content: reply, status: 'completed', ...receipt },
       ])
       // Guest chat spend lands in the demo workspace ledger (#441):
       // mark usage stale here so every host page agrees, not only
       // the dashboard that remembered to pass onRunComplete.
-      if (queryClient) invalidateSpend(queryClient)
       onRunComplete?.()
-      if (data.remainingMinute != null || data.remainingHour != null) {
-        setRemaining({ minute: data.remainingMinute, hour: data.remainingHour })
-      }
     } catch (err: unknown) {
       if (stoppedRef.current || (isAbortOrTimeoutError(err) && controller.signal.aborted)) {
-        // The guest pressed stop: keep their message, say so plainly,
-        // offer retry. Not an error state.
+        // The guest pressed stop: keep whatever streamed as a
+        // stopped bubble with its run receipt (#466), say so
+        // plainly, offer retry. Not an error state.
         setStopped(true)
-        setMessages(restoreOnFailure ?? history)
+        setLastReceipt({ status: 'stopped', runId: runIdRef.current })
+        setMessages(
+          partialRef.current
+            ? [...history, { role: 'assistant' as const, content: partialRef.current, status: 'stopped', runId: runIdRef.current }]
+            : (restoreOnFailure ?? history),
+        )
       } else {
         const status = apiErrorStatus(err)
         const detail = apiErrorDetail(err) || 'Demo chat failed. Try again.'
@@ -197,11 +249,14 @@ export default function DemoChat({
         } else {
           setError(detail)
         }
+        if (runIdRef.current) setLastReceipt({ status: 'failed', runId: runIdRef.current })
         // The typed message stays in the thread, ready to retry.
         setMessages(restoreOnFailure ?? history)
       }
     } finally {
       setSending(false)
+      setPartial('')
+      partialRef.current = ''
       controllerRef.current = null
       composerRef.current?.focus({ preventScroll: true })
     }
@@ -414,11 +469,7 @@ export default function DemoChat({
                       className="text-[11px] text-surface-500 tabular-nums"
                       title={m.runId ? `Run ${m.runId}` : undefined}
                     >
-                      {'completed'}
-                      {(m.totalTokens != null || m.costUsd != null || m.runId) && ' Receipt'}
-                      {m.totalTokens != null && ` · ${m.totalTokens.toLocaleString()} tokens`}
-                      {m.costUsd != null && ` · ${formatCostUsd(m.costUsd)}`}
-                      {m.runId && ` · run ${m.runId.slice(0, 8)}`}
+                      {receiptText(m.status || 'completed', m)}
                     </p>
                     <button
                       type="button"
@@ -460,15 +511,22 @@ export default function DemoChat({
           ))}
           {sending && (
             <div className="flex justify-start" aria-live="polite">
-              <div className="rounded-2xl px-3.5 py-2.5 bg-surface-800/70 text-sm text-surface-400">
-                Thinking…
+              <div className="max-w-[85%] rounded-2xl px-3.5 py-2.5 bg-surface-800/70 text-sm text-surface-200 whitespace-pre-wrap break-words" data-testid="demo-chat-streaming">
+                {partial || <span className="text-surface-400">Thinking…</span>}
               </div>
             </div>
           )}
           {stopped && !sending && (
             <div className="rounded-xl border border-surface-700/50 bg-surface-800/50 px-3.5 py-2.5 text-sm text-surface-300 flex flex-wrap items-center gap-2">
-              <span className="flex-1 min-w-[10rem]">Stopped. Your message is still here.</span>
-              {lastIsUser && (
+              <span className="flex-1 min-w-[10rem]">
+                Stopped. Your message is still here.
+                {lastReceipt && !lastIsAssistant && (
+                  <span className="block text-[11px] text-surface-500 tabular-nums" data-testid="demo-chat-stopped-receipt">
+                    {receiptText(lastReceipt.status, lastReceipt)}
+                  </span>
+                )}
+              </span>
+              {(lastIsUser || lastIsAssistant) && (
                 <button type="button" onClick={retry} className="btn-secondary text-xs">
                   <RefreshCwIcon size={12} />
                   Retry
@@ -482,6 +540,11 @@ export default function DemoChat({
               className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-sm text-amber-200"
             >
               {error}
+              {lastReceipt && (
+                <span className="block mt-1 text-[11px] tabular-nums opacity-80" data-testid="demo-chat-error-receipt">
+                  {receiptText(lastReceipt.status, lastReceipt)}
+                </span>
+              )}
               {keyMissing && (
                 <span className="block mt-1">
                   <Link to="/login" className="font-semibold underline underline-offset-2">
@@ -490,7 +553,7 @@ export default function DemoChat({
                   and add your own provider key to chat instead.
                 </span>
               )}
-              {lastIsUser && !sending && (
+              {(lastIsUser || lastIsAssistant) && !sending && (
                 <span className="block mt-2">
                   <button type="button" onClick={retry} className="btn-secondary text-xs">
                     <RefreshCwIcon size={12} />

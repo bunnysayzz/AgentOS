@@ -130,7 +130,10 @@ export type CanvasEdge = Edge<{ label?: string; condition?: string }>
 
 export const NODE_WIDTH = 240
 export const NODE_HEIGHT = 72
-export const COLUMN_GAP = 330
+// 300, not 330 (#468): trigger + 3 columns spanned ~1240 units at
+// 330, so the fitted zoom in a typical pane dropped under 0.5 where
+// node detail hides and seeded workflows read as flattened pills.
+export const COLUMN_GAP = 300
 /** Legacy single row pitch, kept for callers that only need a rough gap.
     autoLayout uses the per-type pitch below instead. */
 export const ROW_GAP = 130

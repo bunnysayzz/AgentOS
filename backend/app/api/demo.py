@@ -8,11 +8,13 @@ runs through the shared agent runtime, so the agent keeps its tools
 and the run is traced like any other run.
 """
 
+import json
 import threading
 import time
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.api.deps import get_current_active_user, require_superuser
@@ -78,6 +80,58 @@ class DemoChatRequest(BaseModel):
 
     agent_id: UUID
     messages: list[ChatMessage] = Field(min_length=1, max_length=GUEST_CHAT_MAX_MESSAGES)
+    # True streams the reply token by token over SSE (#466); the
+    # default keeps the plain JSON completion for API callers.
+    stream: bool = False
+
+
+def _demo_stream_event(event: dict) -> dict | None:
+    """One runtime event, trimmed to what a guest may see (#466).
+
+    Tool args and outputs stay server-side; the guest gets the tool
+    name and whether it worked. Terminal events keep run id and
+    usage so the chat can show a receipt for completed, failed and
+    paused runs alike, not only for replies that landed.
+    """
+    kind = event.get("type")
+    run_id = event.get("run_id")
+    if kind == "run_started":
+        return {"type": kind, "run_id": run_id, "status": "running"}
+    if kind == "model_delta":
+        return {"type": kind, "run_id": run_id, "content": event.get("content") or ""}
+    if kind == "tool_call_started":
+        return {"type": kind, "run_id": run_id, "tool": event.get("tool")}
+    if kind == "tool_call_completed":
+        return {"type": kind, "run_id": run_id, "tool": event.get("tool"), "ok": bool(event.get("ok"))}
+    if kind == "run_completed":
+        return {
+            "type": kind, "run_id": run_id, "status": "completed",
+            "output": event.get("output") or "", "usage": event.get("usage") or {},
+        }
+    if kind == "run_paused":
+        return {
+            "type": kind, "run_id": run_id,
+            "status": event.get("status") or "awaiting_approval",
+            "error": (
+                "This run is waiting for approval of a tool call "
+                f"(run {run_id}). Demo guests can't approve tool calls: "
+                "sign in and run it in your own workspace, or ask "
+                "something that doesn't need that tool."
+            ),
+            "usage": event.get("usage") or {},
+        }
+    if kind == "run_failed":
+        return {
+            "type": kind, "run_id": run_id,
+            "status": event.get("status") or "failed",
+            "error": (
+                "Demo chat is unavailable: the configured provider did not "
+                "answer. Sign in and add your own provider key, or paste "
+                "your own key in the chat box to use it for this session only."
+            ),
+            "usage": event.get("usage") or {},
+        }
+    return None
 
 
 @router.post("/seed", status_code=201)
@@ -130,7 +184,7 @@ async def get_public_demo_workspace(db=Depends(get_db)):
     return summary
 
 
-@router.post("/chat", response_model=ChatCompletionResponse)
+@router.post("/chat")
 async def demo_chat(
     body: DemoChatRequest,
     request: Request,
@@ -229,6 +283,54 @@ async def demo_chat(
 
     last_message = body.messages[-1]
     history = body.messages[-GUEST_CHAT_MAX_MESSAGES:-1]
+    max_tokens = min(
+        int(agent.get("max_tokens") or GUEST_CHAT_MAX_TOKENS),
+        GUEST_CHAT_MAX_TOKENS,
+    )
+    if body.stream:
+        # SSE variant (#466): same caps, same runtime, same trace,
+        # but provider chunks reach the guest as they arrive and the
+        # terminal event carries the receipt even when the run fails
+        # or parks. Validation above already ran, so a bad request
+        # still answers a plain HTTP error, never a broken stream.
+        async def _event_source():
+            completed = False
+            async for event in agent_runtime.run_agent_stream(
+                db,
+                agent,
+                last_message.content or "",
+                user_id=None,
+                store_memory=False,
+                history=history,
+                max_tokens_per_call=max_tokens,
+                api_key_override=byok_key,
+                budget_overrides={"max_turns": 5},
+                stream_deltas=True,
+            ):
+                trimmed = _demo_stream_event(event)
+                if trimmed is None:
+                    continue
+                if trimmed["type"] == "run_completed":
+                    completed = True
+                yield f"data: {json.dumps(trimmed, default=str)}\n\n"
+            if completed and not byok_key:
+                try:
+                    from app.services import provider_service
+
+                    provider_service.mark_provider_success(db, provider)
+                except Exception:  # noqa: BLE001 - health stamp never fails chat
+                    pass
+
+        return StreamingResponse(
+            _event_source(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+                "X-Demo-Chat-Remaining-Minute": str(remaining_minute),
+                "X-Demo-Chat-Remaining-Hour": str(remaining_hour),
+            },
+        )
     try:
         result = await agent_runtime.run_agent(
             db,
@@ -237,10 +339,7 @@ async def demo_chat(
             user_id=None,
             store_memory=False,
             history=history,
-            max_tokens_per_call=min(
-                int(agent.get("max_tokens") or GUEST_CHAT_MAX_TOKENS),
-                GUEST_CHAT_MAX_TOKENS,
-            ),
+            max_tokens_per_call=max_tokens,
             api_key_override=byok_key,
             budget_overrides={"max_turns": 5},
         )

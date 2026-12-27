@@ -37,6 +37,11 @@ export function buildRunStreamUrl(
   return `${getApiBaseUrl().replace(/\/+$/, '')}${buildRunPath(kind, workspaceId, targetId)}`
 }
 
+/** Absolute stream URL for the public guest demo chat (#466). */
+export function buildDemoChatStreamUrl(): string {
+  return `${getApiBaseUrl().replace(/\/+$/, '')}/demo/chat`
+}
+
 /** Absolute stream URL for the plain MCP gateway chat. */
 export function buildMcpStreamUrl(): string {
   return `${getApiBaseUrl().replace(/\/+$/, '')}/mcp/chat/stream`
@@ -78,8 +83,9 @@ export async function openStream(
   url: string,
   body: unknown,
   signal?: AbortSignal,
+  extraHeaders?: Record<string, string>,
 ): Promise<Response | null> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', ...extraHeaders }
   const token = useAuthStore.getState().accessToken
   if (token) headers.Authorization = `Bearer ${token}`
   return fetch(url, {

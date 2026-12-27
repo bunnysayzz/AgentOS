@@ -1,3 +1,4 @@
+import { formatDurationMs } from '@/utils/duration'
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
@@ -411,7 +412,7 @@ function ABTestingContent({ wsId }: { wsId: string }) {
                         </div>
                         <div className="p-2 rounded-lg bg-surface-900/50">
                           <p className="text-[10px] text-surface-500 uppercase tracking-wide">Latency</p>
-                          <p className="text-sm font-bold text-surface-100 mt-0.5">{stats.avg_latency_ms != null ? `${stats.avg_latency_ms}ms` : '-'}</p>
+                          <p className="text-sm font-bold text-surface-100 mt-0.5">{formatDurationMs(stats.avg_latency_ms)}</p>
                         </div>
                         <div className="p-2 rounded-lg bg-surface-900/50">
                           <p className="text-[10px] text-surface-500 uppercase tracking-wide">Tokens</p>

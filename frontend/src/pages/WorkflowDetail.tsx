@@ -1,3 +1,4 @@
+import { formatDurationMs } from '@/utils/duration'
 import { useEffect, useRef } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -364,7 +365,7 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
               <div className="card"><ActivityIcon size={18} className="text-primary-400 mb-2" /><p className="text-2xl font-bold">{execList.length}</p><p className="text-xs text-surface-500">Total Executions</p></div>
               <div className="card"><CheckIcon size={18} className="text-emerald-400 mb-2" /><p className="text-2xl font-bold">{completedCount}</p><p className="text-xs text-surface-500">Completed</p></div>
               <div className="card"><AlertTriangleIcon size={18} className={cn('mb-2', failedCount > 0 ? 'text-red-400' : 'text-surface-500')} /><p className="text-2xl font-bold">{failedCount}</p><p className="text-xs text-surface-500">Failed</p></div>
-              <div className="card"><ActivityIcon size={18} className="text-amber-400 mb-2" /><p className="text-2xl font-bold">{totalDuration}ms</p><p className="text-xs text-surface-500">Total Duration</p></div>
+              <div className="card"><ActivityIcon size={18} className="text-amber-400 mb-2" /><p className="text-2xl font-bold">{formatDurationMs(totalDuration)}</p><p className="text-xs text-surface-500">Total Duration</p></div>
             </div>
           )}
         </div>

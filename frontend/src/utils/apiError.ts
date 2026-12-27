@@ -240,3 +240,12 @@ export function describeFailure(source: string, error: unknown): FailureDetail {
 export function isQuotaFailure(detail: FailureDetail): boolean {
   return /quota/i.test(detail.message ?? '')
 }
+
+/** A message as a finished sentence: adds the full stop when the
+ * server text ends without one, so "...(HTTP 429)" followed by the
+ * next sentence never reads as one run-on (#470). */
+export function ensureSentence(text: string): string {
+  const trimmed = text.trim()
+  if (!trimmed) return trimmed
+  return /[.!?…]$/.test(trimmed) ? trimmed : `${trimmed}.`
+}

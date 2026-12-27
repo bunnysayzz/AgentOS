@@ -50,6 +50,8 @@ describe('DemoChat', () => {
       expect.arrayContaining([{ role: 'user', content: 'hello' }]),
       undefined,
       expect.any(AbortSignal),
+      expect.any(Function),
+      expect.any(Function),
     )
   })
 
@@ -202,6 +204,8 @@ describe('DemoChat', () => {
       [{ role: 'user', content: 'line one\nline two' }],
       undefined,
       expect.any(AbortSignal),
+      expect.any(Function),
+      expect.any(Function),
     )
   })
 
@@ -291,6 +295,8 @@ describe('DemoChat', () => {
       [{ role: 'user', content: 'What can you help with?' }],
       undefined,
       expect.any(AbortSignal),
+      expect.any(Function),
+      expect.any(Function),
     )
   })
 
@@ -314,5 +320,47 @@ describe('DemoChat', () => {
     expect(
       await screen.findByRole('button', { name: 'Jump to latest message' }),
     ).toBeInTheDocument()
+  })
+
+  it('streams partial text live and keeps it with a receipt on stop (#466)', async () => {
+    ;(demoChat as any).mockImplementation(
+      (_id: string, _msgs: unknown, _key: unknown, signal: AbortSignal, onDelta: any, onRunId: any) =>
+        new Promise((_resolve, reject) => {
+          onRunId('abcdef12-aaaa-bbbb-cccc-dddddddddddd')
+          onDelta('Partial ans')
+          signal.addEventListener('abort', () => {
+            const err: any = new Error('canceled')
+            err.code = 'ERR_CANCELED'
+            reject(err)
+          })
+        }),
+    )
+    const user = userEvent.setup()
+    renderChat()
+    await user.type(screen.getByPlaceholderText('Message Support Hero…'), 'hello{enter}')
+    expect(await screen.findByTestId('demo-chat-streaming')).toHaveTextContent('Partial ans')
+    await user.click(screen.getByRole('button', { name: 'Stop generating' }))
+    expect(await screen.findByText(/Stopped\. Your message is still here\./)).toBeInTheDocument()
+    expect(screen.getByText('Partial ans')).toBeInTheDocument()
+    expect(screen.getByTestId('demo-chat-usage').textContent).toBe('stopped Receipt · run abcdef12')
+  })
+
+  it('failed streamed run shows error plus receipt, partial kept (#466)', async () => {
+    ;(demoChat as any).mockResolvedValue({
+      choices: [{ message: { content: 'half a reply' } }],
+      status: 'failed',
+      error: 'Demo chat is unavailable: the configured provider did not answer.',
+      run_id: '12345678-aaaa-bbbb-cccc-dddddddddddd',
+      usage: { prompt_tokens: 700, completion_tokens: 129, total_tokens: 1976 },
+      cost_usd: 0.00039,
+    })
+    const user = userEvent.setup()
+    renderChat()
+    await user.type(screen.getByPlaceholderText('Message Support Hero…'), 'hello{enter}')
+    expect(await screen.findByText(/provider did not answer/i)).toBeInTheDocument()
+    expect(screen.getByText('half a reply')).toBeInTheDocument()
+    expect(screen.getByTestId('demo-chat-error-receipt').textContent).toBe(
+      'failed Receipt · 1,976 tokens · $0.00039 · run 12345678',
+    )
   })
 })

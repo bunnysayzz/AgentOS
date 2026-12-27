@@ -251,7 +251,7 @@ describe('Layout document titles', () => {
 
   it.each([
     ['/orchestrators', 'Orchestrators'],
-    ['/teams', 'Teams'],
+    ['/teams', 'Agent Teams'],
     ['/settings', 'Settings'],
     ['/invites', 'Invites'],
     ['/invite/abc123', 'Accept invite'],

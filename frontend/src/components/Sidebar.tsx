@@ -409,7 +409,11 @@ export default function Sidebar() {
           // whole stack drifts up on collapse. Icon-only links also
           // get a name + hover tooltip, so aiming at one icon can
           // never silently land on its neighbour.
-          'group relative flex items-center gap-3 px-3 py-2 h-9 rounded-xl text-[13px] font-medium transition-colors duration-200',
+          // No colour transition (#467): the 200ms fade left the previous
+          // page black-highlighted and the current page grey mid-
+          // navigation, labels grey-on-grey. Active swaps instantly;
+          // only the press scale animates.
+          'group relative flex items-center gap-3 px-3 py-2 h-9 rounded-xl text-[13px] font-medium transition-transform duration-200',
           active
             ? 'nav-active'
             : 'text-surface-400 hover:text-surface-100 hover:bg-surface-800/60 active:scale-[0.98]',
@@ -422,7 +426,7 @@ export default function Sidebar() {
             <span className="absolute left-0 top-1/2 -translate-y-1/2 w-0.5 h-5 rounded-full bg-primary-500" />
           )}
           <item.icon
-            className="w-[18px] h-[18px] flex-shrink-0 transition-colors"
+            className="w-[18px] h-[18px] flex-shrink-0"
             size={18}
           />
           {!collapsed && <span className="truncate">{item.label}</span>}
@@ -682,7 +686,7 @@ export default function Sidebar() {
                 title="Settings"
                 aria-current={location.pathname.startsWith('/settings') ? 'page' : undefined}
                 className={cn(
-                  'w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium transition-all duration-200 mb-1',
+                  'w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium transition-transform duration-200 mb-1',
                   location.pathname.startsWith('/settings')
                     ? 'nav-active'
                     : 'text-surface-400 hover:text-surface-200 hover:bg-surface-800/50',
@@ -736,7 +740,7 @@ export default function Sidebar() {
             title="Help and bug report"
             aria-current={location.pathname.startsWith('/help') ? 'page' : undefined}
             className={cn(
-              'w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium transition-all duration-200 mb-1',
+              'w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium transition-transform duration-200 mb-1',
               location.pathname.startsWith('/help')
                 ? 'nav-active'
                 : 'text-surface-400 hover:text-surface-200 hover:bg-surface-800/50',

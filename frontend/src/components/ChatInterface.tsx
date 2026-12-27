@@ -1,3 +1,4 @@
+import { formatDurationMs } from '@/utils/duration'
 import { useState, useRef, useEffect, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -46,11 +47,7 @@ function formatReceiptCost(n: number): string {
   return formatCostUsd(n, '$0.00')
 }
 
-function formatReceiptDuration(ms: number): string {
-  if (ms < 1000) return `${Math.round(ms)} ms`
-  const seconds = ms / 1000
-  return `${seconds >= 10 ? Math.round(seconds) : seconds.toFixed(1)} s`
-}
+const formatReceiptDuration = formatDurationMs
 
 /** The receipt line under an assistant bubble, matching DemoChat:
  * duration, tokens, cost, run id. Null when the run reported none
