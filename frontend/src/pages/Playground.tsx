@@ -392,10 +392,10 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
                 throw err
               }
             } : undefined}
-            onOutcome={async (outcome) => {
+            onOutcome={async (outcome, note) => {
               if (!runId) return
               try {
-                const updated = await postRunOutcome(wsId, runId, outcome)
+                const updated = await postRunOutcome(wsId, runId, outcome, note)
                 toast.success(outcome ? `Run marked ${outcome}` : 'Outcome cleared')
                 return updated
               } catch (err) {

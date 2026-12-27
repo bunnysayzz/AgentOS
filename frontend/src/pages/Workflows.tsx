@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ChevronRightIcon, PlusIcon, Trash2Icon, WorkflowIcon } from '@/components/Icons'
+import { ChevronRightIcon, CopyIcon, PlusIcon, Trash2Icon, WorkflowIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { fetchWorkflows } from '@/services/graphql'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
@@ -53,6 +53,7 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
   }, [])
 
   const [form, setForm] = useState(DEFAULT_FORM)
+  const [search, setSearch] = useState('')
 
   const { data: workflows, isLoading, isError, error, refetch } = useQuery({
     queryKey: keys.workflows(wsId),
@@ -88,6 +89,20 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
   })
 
   const list: WF[] = Array.isArray(workflows) ? workflows : []
+  const visible = search.trim()
+    ? list.filter((w) => `${w.name} ${w.description ?? ''} ${w.trigger_type ?? ''}`.toLowerCase().includes(search.trim().toLowerCase()))
+    : list
+
+  // Duplicate (#472): copy lands draft, manual trigger, no schedule.
+  const { mutate: duplicateWorkflow } = useMutation({
+    mutationFn: (id: string) => api.post<WF>(`/workspaces/${wsId}/workflows/${id}/duplicate`).then((r) => r.data),
+    onSuccess: (data) => {
+      qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
+      toast.success('Workflow duplicated', `"${data?.name ?? 'Copy'}" is a draft with a manual trigger. Arm it when ready.`)
+      if (data?.id) navigate(detailPath(data.id))
+    },
+    onError: (err: unknown) => toast.error('Could not duplicate workflow', apiErrorMessage(err)),
+  })
 
   // ── Delete a whole workflow ──
   // The backend endpoint existed all along; the list just never
@@ -120,6 +135,15 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
         actions={isGuest ? (<Link to="/login?next=/workflows&reason=Creating+workflows+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating workflows needs an account"><PlusIcon size={16} />New Workflow</Link>) : canWrite ? (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Workflow</button>) : undefined}
       />
       {isError && list.length > 0 && <StaleBadge onRetry={refetch} />}
+      {list.length > 3 && (
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search workflows by name, description or trigger"
+          aria-label="Search workflows"
+          className="input w-full max-w-md"
+        />
+      )}
       {isLoading ? (
         <div className="grid gap-3">{[1, 2, 3].map((i) => <SkeletonCard key={i} />)}</div>
       ) : isError && list.length === 0 ? (
@@ -132,8 +156,11 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
           action={isGuest ? (<Link to="/login?next=/workflows&reason=Creating+workflows+needs+an+account" className="btn-primary">Create Workflow</Link>) : canWrite ? (<button onClick={() => setShowCreate(true)} className="btn-primary">Create Workflow</button>) : undefined}
         />
       ) : (
+        visible.length === 0 ? (
+        <p className="text-sm text-surface-500">No workflows match "{search}".</p>
+      ) : (
         <div className="grid gap-3">
-          {list.map((wf) => (
+          {visible.map((wf) => (
             <div key={wf.id} onClick={() => navigate(detailPath(wf.id))} className="card flex items-center justify-between group cursor-pointer hover:border-surface-600/50 transition-all duration-200">
               <div className="flex items-center gap-4">
                 <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary-500/20 to-primary-600/20 border border-primary-500/10 flex items-center justify-center">
@@ -145,6 +172,17 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
                 </div>
               </div>
               <div className="flex items-center gap-1">
+                {canWrite && !isGuest && (
+                  <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); duplicateWorkflow(wf.id) }}
+                    className="p-2 rounded-lg text-surface-500 hover:text-primary-400 hover:bg-surface-800 transition-all"
+                    title="Duplicate workflow (draft copy, no schedule)"
+                    aria-label={`Duplicate ${wf.name}`}
+                  >
+                    <CopyIcon size={15} />
+                  </button>
+                )}
                 {canAdmin && (
                   <button
                     type="button"
@@ -161,7 +199,7 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
             </div>
           ))}
         </div>
-      )}
+      ))}
       {showCreate && !isGuest && canWrite && (
         <CreateModal
           title="Create Workflow"

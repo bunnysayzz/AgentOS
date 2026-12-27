@@ -559,9 +559,9 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
                     .then((r) => r.data as PublicRun)
                     .catch(() => null)
                 }
-                onOutcome={async (runId, outcome) => {
+                onOutcome={async (runId, outcome, note) => {
                   try {
-                    const updated = await postRunOutcome(wsId, runId, outcome)
+                    const updated = await postRunOutcome(wsId, runId, outcome, note)
                     toast.success(outcome ? `Run marked ${outcome}` : 'Outcome cleared')
                     return updated
                   } catch (err) {

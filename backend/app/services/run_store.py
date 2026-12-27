@@ -893,6 +893,7 @@ def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict
         # accepted outcome. None until someone marks it.
         "outcome": run.get("outcome"),
         "outcome_at": run.get("outcome_at"),
+        "outcome_note": run.get("outcome_note"),
         "outcome_by": run.get("outcome_by"),
         # Budget envelope landing: partial is completed work that
         # stopped at the cap, never dressed up as full success.

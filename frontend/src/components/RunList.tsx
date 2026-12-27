@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import RunReceipts from '@/components/RunReceipts'
 import { formatCostUsd } from '../utils/cost'
+import { downloadRunsCsv } from '@/utils/runsCsv'
 
 export interface TypedHandoff {
   from_agent?: string
@@ -67,6 +68,7 @@ export interface PublicRun {
   outcome?: RunOutcome | null
   outcome_at?: string | null
   outcome_by?: string | null
+  outcome_note?: string | null
   partial?: boolean
   landing?: { reason?: string | null; degraded_model?: string | null; next_action?: string | null } | null
   pending_approval?: { approval_id?: string; tool?: string; args?: Record<string, unknown>; reason?: string; stale_reasons?: string[] } | null
@@ -158,15 +160,23 @@ export function ContextBudgetMeter({ breakdown }: { breakdown: ContextBreakdown 
     mark again clears it. Without a handler the mark is read-only. */
 export function RunOutcomeButtons({
   outcome,
+  note,
   onOutcome,
   pending,
 }: {
   outcome?: RunOutcome | null
-  onOutcome?: (outcome: RunOutcome | null) => void
+  note?: string | null
+  onOutcome?: (outcome: RunOutcome | null, note?: string | null) => void
   pending?: boolean
 }) {
+  const [draft, setDraft] = useState(note ?? '')
   if (!onOutcome) {
-    return outcome ? <span className="chip text-[10px] capitalize">{outcome}</span> : null
+    return outcome ? (
+      <span className="inline-flex items-center gap-1.5">
+        <span className="chip text-[10px] capitalize">{outcome}</span>
+        {note && <span className="text-[11px] text-[var(--hatch-widget-muted)]">{note}</span>}
+      </span>
+    ) : null
   }
   return (
     <span className="inline-flex items-center gap-1.5" data-testid="run-outcome">
@@ -193,6 +203,26 @@ export function RunOutcomeButtons({
         Reject
       </button>
       {outcome && <span className="text-[11px] text-[var(--hatch-widget-muted)]">Marked {outcome}. Click again to clear.</span>}
+      {outcome && (
+        <span className="inline-flex items-center gap-1.5">
+          <input
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder="Why? (optional note)"
+            maxLength={500}
+            aria-label="Outcome note"
+            className="input text-xs px-2 py-1 w-52"
+          />
+          <button
+            type="button"
+            disabled={pending || draft.trim() === (note ?? '')}
+            onClick={() => onOutcome(outcome, draft.trim() || null)}
+            className="btn-secondary text-xs px-2 py-1 disabled:opacity-40"
+          >
+            Save note
+          </button>
+        </span>
+      )}
     </span>
   )
 }
@@ -229,21 +259,23 @@ export default function RunList({
   onFork?: (runId: string, fromStep: number) => void
   /** Mark a completed run accepted/rejected, or clear with null.
       Resolves with the updated run when the API returns one. */
-  onOutcome?: (runId: string, outcome: RunOutcome | null) => Promise<PublicRun | void>
+  onOutcome?: (runId: string, outcome: RunOutcome | null, note?: string | null) => Promise<PublicRun | void>
   /** Save a completed run as a reusable workspace skill. */
   onSaveSkill?: (runId: string) => void
 }) {
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [traces, setTraces] = useState<Record<string, PublicRun>>({})
   const [outcomeOverrides, setOutcomeOverrides] = useState<Record<string, RunOutcome | null>>({})
+  const [noteOverrides, setNoteOverrides] = useState<Record<string, string | null>>({})
   const [outcomePending, setOutcomePending] = useState<string | null>(null)
 
-  const markOutcome = async (runId: string, outcome: RunOutcome | null) => {
+  const markOutcome = async (runId: string, outcome: RunOutcome | null, note?: string | null) => {
     if (!onOutcome) return
     setOutcomePending(runId)
     try {
-      const updated = await onOutcome(runId, outcome)
+      const updated = await onOutcome(runId, outcome, note)
       setOutcomeOverrides((o) => ({ ...o, [runId]: updated?.outcome ?? outcome }))
+      setNoteOverrides((o) => ({ ...o, [runId]: updated?.outcome_note ?? (outcome ? note ?? null : null) }))
     } catch {
       // The page handler toasts the failure; the mark stays as it was.
     } finally {
@@ -272,6 +304,17 @@ export default function RunList({
   }
 
   return (
+    <div>
+      <div className="flex justify-end mb-2">
+        <button
+          type="button"
+          className="btn-secondary text-xs px-2 py-1"
+          onClick={() => downloadRunsCsv(runs)}
+          title="Download these runs as CSV for cost and quality review"
+        >
+          Export CSV
+        </button>
+      </div>
     <ul className="space-y-2">
       {runs.map((run) => {
         const full = traces[run.run_id] || run
@@ -341,8 +384,9 @@ export default function RunList({
                   <div>
                     <RunOutcomeButtons
                       outcome={outcomeOverrides[run.run_id] ?? full.outcome ?? null}
+                      note={noteOverrides[run.run_id] ?? full.outcome_note ?? null}
                       pending={outcomePending === run.run_id}
-                      onOutcome={onOutcome ? (outcome) => void markOutcome(run.run_id, outcome) : undefined}
+                      onOutcome={onOutcome ? (outcome, note) => void markOutcome(run.run_id, outcome, note) : undefined}
                     />
                   </div>
                 )}
@@ -407,5 +451,6 @@ export default function RunList({
         )
       })}
     </ul>
+    </div>
   )
 }

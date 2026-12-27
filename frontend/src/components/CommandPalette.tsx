@@ -251,6 +251,7 @@ export default function CommandPalette() {
       { id: 'new-workflow', label: 'New workflow', hint: 'Create', icon: WorkflowIcon, group: 'Actions', keywords: 'create workflow new', action: () => { navigate('/workflows'); close() } },
       { id: 'new-prompt', label: 'New prompt', hint: 'Create', icon: FileTextIcon, group: 'Actions', keywords: 'create prompt new', action: () => { navigate('/prompts'); close() } },
       { id: 'add-provider', label: 'Add provider', hint: 'Configure', icon: GlobeIcon, group: 'Actions', keywords: 'add api key provider configure', action: () => { navigate('/providers'); close() } },
+      { id: 'shortcuts', label: 'Keyboard shortcuts', hint: 'Press ?', icon: FileTextIcon, group: 'Actions', keywords: 'keyboard shortcuts keys help hotkeys', action: () => { close(); window.dispatchEvent(new Event('agentos:shortcuts')) } },
       { id: 'new-tool', label: 'New tool', hint: 'Create', icon: WrenchIcon, group: 'Actions', keywords: 'create tool new', action: () => { navigate('/tools'); close() } },
     ]
     const quick: CmdItem[] = quickAll.flatMap((item) => {

@@ -6,6 +6,7 @@ import ToastContainer from './Toast'
 import ConfirmDialog from './ConfirmDialog'
 import ErrorBoundary from './ErrorBoundary'
 import CommandPalette from './CommandPalette'
+import ShortcutsHelp from './ShortcutsHelp'
 import { RouteSkeleton, routeTitleLabel } from './Skeleton'
 import { useUIStore } from '@/stores/uiStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
@@ -220,6 +221,7 @@ export default function Layout() {
       <ToastContainer />
       <ConfirmDialog />
       <CommandPalette />
+      <ShortcutsHelp />
     </div>
     </ErrorBoundary>
   )

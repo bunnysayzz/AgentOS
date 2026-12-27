@@ -88,12 +88,12 @@ export default function RunInspector({
   onDecision?: (decision: 'approve' | 'reject' | 'edit', editedArgs?: Record<string, unknown>) => void
   decisionPending?: boolean
   /** Mark the completed run accepted/rejected, or clear with null. */
-  onOutcome?: (outcome: RunOutcome | null) => Promise<PublicRun | void>
+  onOutcome?: (outcome: RunOutcome | null, note?: string | null) => Promise<PublicRun | void>
   /** Save this completed run as a reusable skill. */
   onSaveSkill?: () => Promise<void>
 }) {
   const [copied, setCopied] = useState(false)
-  const [outcomeOverride, setOutcomeOverride] = useState<{ runId: string; outcome: RunOutcome | null } | null>(null)
+  const [outcomeOverride, setOutcomeOverride] = useState<{ runId: string; outcome: RunOutcome | null; note?: string | null } | null>(null)
   const [outcomePending, setOutcomePending] = useState(false)
   const [skillPending, setSkillPending] = useState(false)
   const [skillSaved, setSkillSaved] = useState(false)
@@ -273,11 +273,12 @@ export default function RunInspector({
       {status === 'completed' && runId && (onOutcome || trace?.outcome) && (
         <RunOutcomeButtons
           outcome={outcomeOverride?.runId === runId ? outcomeOverride.outcome : trace?.outcome ?? null}
+          note={outcomeOverride?.runId === runId ? outcomeOverride.note ?? null : trace?.outcome_note ?? null}
           pending={outcomePending}
-          onOutcome={onOutcome ? (outcome) => {
+          onOutcome={onOutcome ? (outcome, note) => {
             setOutcomePending(true)
-            onOutcome(outcome)
-              .then((updated) => setOutcomeOverride({ runId, outcome: updated?.outcome ?? outcome }))
+            onOutcome(outcome, note)
+              .then((updated) => setOutcomeOverride({ runId, outcome: updated?.outcome ?? outcome, note: updated?.outcome_note ?? (outcome ? note ?? null : null) }))
               .catch(() => {})
               .finally(() => setOutcomePending(false))
           } : undefined}
