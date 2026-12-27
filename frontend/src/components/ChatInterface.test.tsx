@@ -483,11 +483,11 @@ describe('ChatInterface draft and stop (#451)', () => {
     window.localStorage.clear()
   })
 
-  function renderAgentChat(agentId = 'agent-1') {
+  function renderAgentChat(agentId = 'agent-1', onRunEvent?: (event: any) => void) {
     return render(
       <MemoryRouter>
         <QueryClientProvider client={queryClient}>
-          <ChatInterface title="Agent Chat" placeholder="Type a message..." workspaceId="ws-1" agentId={agentId} showProviderSelector={false} />
+          <ChatInterface title="Agent Chat" placeholder="Type a message..." workspaceId="ws-1" agentId={agentId} showProviderSelector={false} onRunEvent={onRunEvent} />
         </QueryClientProvider>
       </MemoryRouter>,
     )
@@ -597,6 +597,56 @@ describe('ChatInterface draft and stop (#451)', () => {
     expect(await screen.findByText('Full reply')).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(JSON.parse(fetchMock.mock.calls[1][1].body).input).toBe('write a lot')
+    vi.unstubAllGlobals()
+  })
+
+  it('stop reports the run cancelled so the inspector leaves Running', async () => {
+    // Regression (#462): Stop aborted the stream and posted the
+    // cancel but sent no terminal run event, and the reconcile poll
+    // skips aborted streams, so the Playground run inspector stayed
+    // on Running while the bubble said Stopped.
+    const fetchMock = hangingStreamFetch('Partial ans')
+    vi.stubGlobal('fetch', fetchMock)
+    // A running run is flagged, not ended at once: the cancel answer
+    // still says running, and the stop must still read cancelled.
+    ;(api.post as any).mockResolvedValue({ data: { status: 'running' } })
+    const events: any[] = []
+    const user = userEvent.setup()
+    renderAgentChat('agent-1', (ev) => events.push(ev))
+    await user.type(await screen.findByPlaceholderText('Type a message...'), 'write a lot{enter}')
+    expect(await screen.findByText(/Partial ans/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /stop generating/i }))
+    expect(await screen.findByTestId('chat-stopped-label')).toHaveTextContent('Stopped')
+    await waitFor(() => expect(events).toContainEqual(
+      expect.objectContaining({ type: 'run_failed', run_id: 'run-9', status: 'cancelled' }),
+    ))
+    expect(api.post).toHaveBeenCalledWith(
+      '/workspaces/ws-1/agents/agent-1/runs/run-9/cancel',
+    )
+    vi.unstubAllGlobals()
+  })
+
+  it('stop after the run already finished keeps it completed', async () => {
+    // The cancel answers 400 for an ended run: re-read the stored
+    // run and report its real terminal status, never cancelled.
+    const fetchMock = hangingStreamFetch('Partial ans')
+    vi.stubGlobal('fetch', fetchMock)
+    ;(api.post as any).mockRejectedValue(new Error('Run is already completed'))
+    ;(api.get as any).mockResolvedValue({
+      data: { status: 'completed', output: 'Partial ans and the rest' },
+    })
+    const events: any[] = []
+    const user = userEvent.setup()
+    renderAgentChat('agent-1', (ev) => events.push(ev))
+    await user.type(await screen.findByPlaceholderText('Type a message...'), 'write a lot{enter}')
+    expect(await screen.findByText(/Partial ans/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /stop generating/i }))
+    await waitFor(() => expect(events).toContainEqual(
+      expect.objectContaining({ type: 'run_completed', run_id: 'run-9', status: 'completed' }),
+    ))
+    expect(events).not.toContainEqual(
+      expect.objectContaining({ status: 'cancelled' }),
+    )
     vi.unstubAllGlobals()
   })
 

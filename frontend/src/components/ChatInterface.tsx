@@ -963,7 +963,42 @@ export default function ChatInterface({
     const runId = currentRunIdRef.current
     if (runKind && workspaceId && runTargetId && runId) {
       currentRunIdRef.current = null
-      api.post(buildRunCancelPath(runKind, workspaceId, runTargetId, runId)).catch(() => {})
+      // The inspector only moves on a run event, and an aborted
+      // stream sends no terminal one (the reconcile poll skips
+      // aborted streams), so it sat on Running after Stop while the
+      // bubble said Stopped. Report the stop as the terminal event
+      // it is, with the stored status when the cancel answer (or a
+      // re-read after a 400) names one: a run that finished a beat
+      // before the click stays completed, not cancelled.
+      const reportStopped = (stored?: StoredRunTerminal | null) => {
+        const status = stored?.status
+        if (status === 'completed') {
+          onRunEvent?.({ type: 'run_completed', run_id: runId, status, output: stored?.output ?? undefined, usage: stored?.usage, duration_ms: stored?.duration_ms })
+        } else if (status === 'paused' || status === 'awaiting_approval') {
+          onRunEvent?.({ type: 'run_paused', run_id: runId, status, pending_approval: stored?.pending_approval ?? undefined, usage: stored?.usage, duration_ms: stored?.duration_ms })
+        } else {
+          onRunEvent?.({
+            type: 'run_failed', run_id: runId,
+            status: status === 'failed' ? 'failed' : 'cancelled',
+            error: stored?.error_message ?? undefined,
+            usage: stored?.usage, duration_ms: stored?.duration_ms,
+          })
+        }
+      }
+      api
+        .post(buildRunCancelPath(runKind, workspaceId, runTargetId, runId))
+        .then((r) => reportStopped(r.data as StoredRunTerminal))
+        .catch(async () => {
+          // Already ended (400) or unreachable: re-read the stored
+          // run once, and still report cancelled when even that
+          // fails, so the inspector never stays on Running.
+          try {
+            const { data } = await api.get(`${buildRunPath(runKind, workspaceId, runTargetId)}/${runId}`)
+            reportStopped(data as StoredRunTerminal)
+          } catch {
+            reportStopped(null)
+          }
+        })
     }
   }
 
