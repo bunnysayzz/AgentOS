@@ -37,6 +37,11 @@ export function buildRunStreamUrl(
   return `${getApiBaseUrl().replace(/\/+$/, '')}${buildRunPath(kind, workspaceId, targetId)}`
 }
 
+/** Absolute stream URL for the public guest demo chat (#466). */
+export function buildDemoChatStreamUrl(): string {
+  return `${getApiBaseUrl().replace(/\/+$/, '')}/demo/chat`
+}
+
 /** Absolute stream URL for the plain MCP gateway chat. */
 export function buildMcpStreamUrl(): string {
   return `${getApiBaseUrl().replace(/\/+$/, '')}/mcp/chat/stream`
@@ -78,8 +83,9 @@ export async function openStream(
   url: string,
   body: unknown,
   signal?: AbortSignal,
+  extraHeaders?: Record<string, string>,
 ): Promise<Response | null> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', ...extraHeaders }
   const token = useAuthStore.getState().accessToken
   if (token) headers.Authorization = `Bearer ${token}`
   return fetch(url, {
@@ -88,34 +94,4 @@ export async function openStream(
     body: JSON.stringify(body),
     signal,
   }).catch(() => null)
-}
-
-/** Absolute stream URL for the guest demo chat (#466). */
-export function buildDemoChatStreamUrl(): string {
-  return `${getApiBaseUrl().replace(/\/+$/, '')}/demo/chat`
-}
-
-/**
- * POST the guest demo chat stream. Same one-helper rule as run
- * chat: the fetch lives here, never in a page or service. The
- * guest's own provider key rides as a header for this request only.
- * Unlike openStream this returns the Response even when not OK, so
- * the caller can read the server detail (cap, no key) and keep one
- * error path; it only rejects on abort or a dead network.
- */
-export async function openDemoChatStream(
-  body: unknown,
-  apiKey?: string,
-  signal?: AbortSignal,
-): Promise<Response> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  if (apiKey) headers['X-Demo-Api-Key'] = apiKey
-  const token = useAuthStore.getState().accessToken
-  if (token) headers.Authorization = `Bearer ${token}`
-  return fetch(buildDemoChatStreamUrl(), {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(body),
-    signal,
-  })
 }

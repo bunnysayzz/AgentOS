@@ -1,5 +1,5 @@
 import api from '@/services/api'
-import { openDemoChatStream } from '@/api/streaming'
+import { buildDemoChatStreamUrl, openStream } from '@/api/streaming'
 
 export interface DemoAgent {
   id: string
@@ -68,11 +68,18 @@ export async function demoChat(
   onDelta?: (content: string) => void,
   onRunId?: (runId: string) => void,
 ): Promise<DemoChatResult> {
-  const resp = await openDemoChatStream(
+  const resp = await openStream(
+    buildDemoChatStreamUrl(),
     { agent_id: agentId, messages, stream: true },
-    apiKey,
     signal,
+    apiKey ? { 'X-Demo-Api-Key': apiKey } : undefined,
   )
+  if (!resp) {
+    const err: Error & { response?: { status: number; data: { detail?: string } } } =
+      new Error('Demo chat could not reach the server. Check your connection and try again.')
+    err.response = { status: 0, data: { detail: err.message } }
+    throw err
+  }
   const remainingMinute = Number(resp.headers?.get('x-demo-chat-remaining-minute'))
   const remainingHour = Number(resp.headers?.get('x-demo-chat-remaining-hour'))
   const remaining = {
