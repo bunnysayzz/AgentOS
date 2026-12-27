@@ -427,60 +427,17 @@ async def python_test(
     return result
 
 
-@router.get("/sandbox/credentials")
-async def sandbox_credentials_status(
+@router.get("/sandbox/status")
+async def sandbox_host_status(
     _admin: UserRow = Depends(require_superuser),
     db: AnyDB = Depends(get_db),
 ):
-    """Host sandbox setup status + guide (superuser). No secret values."""
+    """Host sandbox status (superuser). No provider needs a key:
+    monty runs on this server, microsandbox and docker_gvisor are
+    self-hosted. There is nothing to paste here anymore."""
     from app.services import sandbox_service
 
-    return {
-        "status": sandbox_service.provider_status(db),
-        "credentials": [
-            sandbox_service.credential_status(db, name)
-            for name in sandbox_service.CREDENTIAL_FIELDS
-        ],
-    }
-
-
-@router.put("/sandbox/credentials/{provider}")
-async def sandbox_credentials_set(
-    provider: str,
-    body: dict,
-    admin: UserRow = Depends(require_superuser),
-    db: AnyDB = Depends(get_db),
-):
-    """One-click key paste (superuser): stored encrypted, never returned."""
-    from app.services import audit_service, sandbox_service
-
-    try:
-        out = sandbox_service.set_credentials(
-            db, provider, body or {}, user_id=str(admin.id))
-    except sandbox_service.SandboxError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.message)
-    audit_service.record_security_event(
-        db, "sandbox.credentials_set", user_id=str(admin.id),
-        resource_type="sandbox", details={"provider": provider})
-    return out
-
-
-@router.delete("/sandbox/credentials/{provider}")
-async def sandbox_credentials_delete(
-    provider: str,
-    admin: UserRow = Depends(require_superuser),
-    db: AnyDB = Depends(get_db),
-):
-    from app.services import audit_service, sandbox_service
-
-    try:
-        out = sandbox_service.delete_credentials(db, provider)
-    except sandbox_service.SandboxError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.message)
-    audit_service.record_security_event(
-        db, "sandbox.credentials_deleted", user_id=str(admin.id),
-        resource_type="sandbox", details={"provider": provider})
-    return out
+    return {"status": sandbox_service.provider_status(db)}
 
 
 @router.post("/workspaces/{workspace_id}/tools/github-search/test-connection")

@@ -18,7 +18,7 @@ class Settings(BaseSettings):
 
     # Project
     PROJECT_NAME: str = "AgentOS"
-    VERSION: str = "0.4.65"
+    VERSION: str = "0.4.66"
     API_V1_PREFIX: str = "/api/v1"
     DEBUG: bool = False
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:3000"]
@@ -383,28 +383,19 @@ class Settings(BaseSettings):
     AGENTOS_OFFSITE_BACKUP_SECRET_ACCESS_KEY: str = ""
     AGENTOS_OFFSITE_BACKUP_KEEP: int = 14
 
-    # Python code tools sandbox (batch 12). Provider: auto (default),
-    # microsandbox, e2b, docker_gvisor, pyodide, none. Auto picks the
-    # first real sandbox that is actually available on this host and
-    # refuses to run when none is: user code never runs unsandboxed
-    # on the host by default. pyodide is the labelled capability-
-    # limited pure-Python tier and only runs when explicitly chosen.
+    # Python code tools sandbox. Provider: auto (default), monty,
+    # microsandbox, docker_gvisor, pyodide, none. Auto runs monty
+    # first: a sandboxed Python subset on this server, no external
+    # key or account, so Python tools work on Heroku and self-host
+    # out of the box. Microsandbox (KVM) and Docker+gVisor are the
+    # self-hosted full CPython options. pyodide is the labelled
+    # capability-limited pure-Python tier, explicit choice only.
+    # User code never runs unsandboxed on the host.
     AGENTOS_SANDBOX_PROVIDER: str = "auto"
     AGENTOS_SANDBOX_IMAGE: str = "python:3.12-slim"
     AGENTOS_SANDBOX_TIMEOUT_SECONDS: int = 30
     AGENTOS_SANDBOX_MEMORY_MB: int = 512
     AGENTOS_SANDBOX_CPUS: float = 1.0
-    E2B_API_KEY: str = ""
-    AGENTOS_E2B_TEMPLATE: str = ""
-    # Modal (recurring free credit) and Vercel Sandbox (hard-capped
-    # Hobby allowance) hosted sandboxes. Env wins over the encrypted
-    # Settings paste; values are never returned by any API.
-    MODAL_TOKEN_ID: str = ""
-    MODAL_TOKEN_SECRET: str = ""
-    AGENTOS_MODAL_APP: str = "agentos-sandbox"
-    VERCEL_TOKEN: str = ""
-    VERCEL_TEAM_ID: str = ""
-    VERCEL_PROJECT_ID: str = ""
 
     # WhatsApp Meta Cloud API webhook (batch 12). The app secret
     # verifies X-Hub-Signature-256; the verify token answers Meta's

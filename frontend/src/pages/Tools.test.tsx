@@ -94,7 +94,7 @@ describe('Tools - MCP section', () => {
 
   it('test run failure shows the named server reason as plain text (#462)', async () => {
     const user = userEvent.setup()
-    const detail = 'No sandbox provider is available on this host, so Python code will not run unsandboxed. Paste a Modal or Vercel key in Settings > Sandbox, or set up Microsandbox (KVM), E2B, or Docker+gVisor (runsc), or explicitly choose the capability-limited pyodide tier. The tool is saved and will run once a provider is ready.'
+    const detail = 'No sandbox provider is available on this host, so Python code will not run unsandboxed. Monty ships with the server and needs no key.'
     ;(api.post as any).mockRejectedValue(Object.assign(
       new Error('Request failed with status code 503'),
       { response: { status: 503, data: { detail } } },

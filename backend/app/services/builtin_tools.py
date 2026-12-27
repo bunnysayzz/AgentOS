@@ -1217,9 +1217,9 @@ async def _github_search(params: dict, ctx: dict | None = None) -> dict:
 # ─── Write code ─────────────────────────────────────────────────
 # Writes a file into the workspace as an artifact: downloadable,
 # versioned, and readable from the Artifacts page. It never touches
-# the host filesystem, and it never runs the code. Running code needs
-# a sandbox service with its own account (E2B, Daytona), which is
-# not wired up, so this tool only writes. A second write of the same
+# the host filesystem, and it never runs the code. Running user code
+# goes through Python code tools and the Monty sandbox instead, so
+# this tool only writes. A second write of the same
 # filename creates a second artifact row; the returned artifact_id
 # says which one it is.
 

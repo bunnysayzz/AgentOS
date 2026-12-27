@@ -2,7 +2,9 @@
 
 One click creates real, working pieces in the caller's own workspace:
 HTTP tools on verified no-key endpoints (Open-Meteo weather,
-Frankfurter currency, QRServer QR), agents bound to those tools plus
+Frankfurter currency, QRServer QR), one Python code tool that runs
+on the Monty sandbox with no key (orders summary), agents bound to
+those tools plus
 the public builtins, detailed prompt templates, and one workflow.
 Idempotent: every piece carries the starter-pack marker and a second
 run reuses what exists instead of duplicating. This is not a copy of
@@ -93,6 +95,54 @@ _TOOLS = [
         auth_type="none",
         is_public=False,
         tags=["starter", MARKER, "qr"],
+    ),
+    ToolCreate(
+        name="Orders Summary (Python)",
+        slug="starter-orders-summary",
+        description="Summarize orders by city with Python code running in the "
+                    "Monty sandbox on this server. No API key, no network. "
+                    "Pass orders as a list of {city, amount} and get per-city "
+                    "totals, the top city and the grand total back.",
+        tool_type="python",
+        source="python",
+        schema_definition={
+            "type": "object",
+            "properties": {
+                "orders": {
+                    "type": "array",
+                    "description": "Orders to summarize, each {city, amount}",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "city": {"type": "string"},
+                            "amount": {"type": "number"},
+                        },
+                        "required": ["city", "amount"],
+                    },
+                },
+            },
+            "required": ["orders"],
+            "additionalProperties": False,
+        },
+        parameters={
+            "code": (
+                "def run(params):\n"
+                "    totals = {}\n"
+                "    for order in params.get('orders') or []:\n"
+                "        city = order['city']\n"
+                "        totals[city] = totals.get(city, 0) + order['amount']\n"
+                "    top = max(totals, key=lambda c: totals[c]) if totals else None\n"
+                "    return {'totals': totals, 'top_city': top,\n"
+                "            'grand_total': sum(totals.values()),\n"
+                "            'order_count': len(params.get('orders') or [])}\n"
+            ),
+            "network": "off",
+            "allowlist": [],
+            "sandbox_provider": "auto",
+        },
+        auth_type="none",
+        is_public=False,
+        tags=["starter", MARKER, "python", "orders"],
     ),
 ]
 
