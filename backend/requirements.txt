@@ -72,8 +72,6 @@ ruff>=0.6.0
 mypy>=1.11.0
 pre-commit>=3.8.0
 
-### Hosted Python sandboxes (optional at runtime, imported lazily;
-### credentials come from Settings paste or env, never bundled)
-modal>=1.0
-vercel-sandbox>=1.0
-e2b-code-interpreter>=1.0
+### Python code tools sandbox: Monty subset on this server,
+### no external key or account (see app/services/code_runner.py)
+pydantic-monty==1.7.0

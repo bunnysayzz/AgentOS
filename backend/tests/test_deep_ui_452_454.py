@@ -30,7 +30,7 @@ class _UnavailableProvider:
 async def test_python_tool_execute_no_provider_is_named_503_not_403(
     client, auth_headers, test_workspace, monkeypatch
 ):
-    for name in ("microsandbox", "e2b", "docker_gvisor"):
+    for name in ("monty", "microsandbox", "docker_gvisor"):
         monkeypatch.setitem(
             sandbox_service._REGISTRY, name, _UnavailableProvider()
         )

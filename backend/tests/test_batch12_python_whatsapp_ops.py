@@ -48,7 +48,7 @@ class FakeProvider:
 
 @pytest.mark.asyncio
 async def test_auto_refuses_when_no_provider(monkeypatch):
-    for name in ("microsandbox", "e2b", "docker_gvisor"):
+    for name in ("monty", "microsandbox", "docker_gvisor"):
         monkeypatch.setitem(
             sandbox_service._REGISTRY, name, FakeProvider(available=False))
     with pytest.raises(SandboxError) as exc:
@@ -60,7 +60,7 @@ async def test_auto_refuses_when_no_provider(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_auto_never_picks_pyodide_tier(monkeypatch):
-    for name in ("microsandbox", "e2b", "docker_gvisor"):
+    for name in ("monty", "microsandbox", "docker_gvisor"):
         monkeypatch.setitem(
             sandbox_service._REGISTRY, name, FakeProvider(available=False))
     status = sandbox_service.provider_status()
@@ -69,10 +69,10 @@ async def test_auto_never_picks_pyodide_tier(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_fake_provider_contract(monkeypatch):
-    monkeypatch.setitem(sandbox_service._REGISTRY, "e2b", FakeProvider())
+    monkeypatch.setitem(sandbox_service._REGISTRY, "monty", FakeProvider())
     result = await sandbox_service.test_python_code(
         "def run(params):\n    return params\n", {"x": 2},
-        sandbox_provider="e2b")
+        sandbox_provider="monty")
     assert result["ok"] is True
     assert result["provider"] == "fake"
     assert result["result"] == {"echo": {"x": 2}}

@@ -2,6 +2,20 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.66 - 2026-12-28
+
+- Python code tools now run by default on Monty, a sandboxed Python
+  subset on this server. No external key or account, works on Heroku
+  and self-host. Modal, Vercel Sandbox and E2B providers are removed
+  completely, along with the Settings key paste and their env vars;
+  tools saved with those names run on Monty instead. Honest subset:
+  no numpy, pandas or requests, some stdlib absent. Microsandbox
+  (KVM) and Docker+gVisor stay as self-hosted full CPython options.
+  New structured CodeRunnerService (profiles, host-function
+  capabilities, allowlisted https egress through the SSRF guard,
+  host-call audit) is reusable beyond tools. Starter pack gains a
+  working Orders Summary Python tool.
+
 ## v0.4.65 - 2026-12-27
 
 - Lagging batch 13 (#472): duplicate agent and duplicate workflow in

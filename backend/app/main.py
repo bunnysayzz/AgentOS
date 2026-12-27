@@ -168,7 +168,25 @@ async def lifespan(app: FastAPI):
             print(f"⚠️  MCP session manager skipped: {e}")
             mcp_cm = None
 
+    # Code runner pool (Monty): Python tools run on this server with
+    # no external key. Best-effort start; run() also starts lazily,
+    # so a pool hiccup here never blocks boot.
+    try:
+        from app.services.code_runner import get_code_runner
+
+        await get_code_runner().start()
+        app.state.code_runner = get_code_runner()
+    except Exception as e:
+        print(f"⚠️  Code runner pool skipped: {e}")
+        app.state.code_runner = None
+
     yield
+
+    if getattr(app.state, "code_runner", None) is not None:
+        try:
+            await app.state.code_runner.stop()
+        except Exception:
+            pass
 
     if mcp_cm is not None:
         try:

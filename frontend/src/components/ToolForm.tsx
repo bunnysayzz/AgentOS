@@ -476,7 +476,7 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
             {kind === 'http'
               ? 'Wraps any HTTP API: the model fills the path and body from the schema below.'
               : kind === 'python'
-                ? 'Your Python runs in a sandbox (Modal, Vercel, Microsandbox, E2B, or Docker+gVisor), never unsandboxed on the host. Approval is required in agent runs. Paste a free key in Settings > Sandbox.'
+                ? 'Your Python runs in a sandbox on this server (Monty by default, no external key), never unsandboxed on the host. Monty is a Python subset: no numpy, pandas or requests. Approval is required in agent runs.'
                 : 'Binds one tool from a connected MCP server as a first-class workspace tool. The rest of that server stays out of your agents.'}
           </p>
         </div>
@@ -637,12 +637,10 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
               <label className="text-xs text-surface-400">
                 Sandbox
                 <select aria-label="Sandbox provider" value={sandboxProvider} onChange={(e) => setSandboxProvider(e.target.value)} className="input-field ml-2">
-                  <option value="auto">Auto (first available)</option>
-                  <option value="microsandbox">Microsandbox (KVM)</option>
-                  <option value="modal">Modal (free credit)</option>
-                  <option value="vercel">Vercel Sandbox (free capped)</option>
-                  <option value="e2b">E2B</option>
-                  <option value="docker_gvisor">Docker + gVisor</option>
+                  <option value="auto">Auto (Monty, no key)</option>
+                  <option value="monty">Monty (subset, no key)</option>
+                  <option value="microsandbox">Microsandbox (KVM, self-host)</option>
+                  <option value="docker_gvisor">Docker + gVisor (self-host)</option>
                   <option value="pyodide">Pyodide tier (capability-limited)</option>
                   <option value="browser_pyodide">Browser Pyodide (test only, your tab)</option>
                 </select>
@@ -662,7 +660,7 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
               <p className="text-xs text-surface-500">
                 {sandboxStatus.selected
                   ? `Auto picks ${sandboxStatus.selected} on this host.`
-                  : 'No sandbox provider is available on this host yet. The tool saves, but runs refuse until one is set up. The pyodide tier only runs when you pick it explicitly.'}
+                  : 'No sandbox provider is available on this host yet. The tool saves, but runs refuse until one is ready. The pyodide tier only runs when you pick it explicitly.'}
               </p>
             )}
             <div>
