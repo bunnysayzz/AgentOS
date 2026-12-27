@@ -2,6 +2,19 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.62 - 2026-12-27
+
+- Agent chat token streaming (#462): agent runs now stream provider
+  chunks live as model_delta events instead of showing typing dots
+  until the whole reply landed in one delta. OpenAI-compatible
+  providers are called with stream: true (tool-call fragments
+  reassembled, a provider that answers plain JSON still yields its
+  reply), native Anthropic/Google forward their text at the end, and
+  a failure after chunks were shown never falls back over the
+  partial reply. Stop cancels the provider call too. Revoking an
+  API key marks the row revoked at once instead of waiting for the
+  refetch.
+
 ## v0.4.61 - 2026-12-26
 
 - Deep UI recheck leftovers (#462): saved Python tool test runs show

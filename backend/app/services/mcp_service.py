@@ -1695,8 +1695,19 @@ async def route(
     budget: dict | None = None,
     simulate_on_failure: bool = False,
     ab_variant_id: str | None = None,
+    on_delta=None,
 ) -> dict:
-    """One internal gateway: every non-streaming model call runs here.
+    """One internal gateway: every model call runs here.
+
+    ``on_delta`` is an async callback taking each text chunk as the
+    provider produces it. When set, OpenAI-compatible providers are
+    called with ``stream: true`` and chunks are forwarded live (the
+    agent run loop turns them into ``model_delta`` events, #462);
+    the return value is the same raw dict either way. Native
+    Anthropic/Google calls stay single-shot and forward their text
+    as one chunk at the end, same as ``stream_chat_completion``.
+    Once any chunk has been forwarded a failure never falls back or
+    retries: a second provider would duplicate text already shown.
 
     ``run`` is the owning run row when the caller has one (agent run,
     team supervisor run): the gateway then only records the ledger
@@ -1837,6 +1848,9 @@ async def route(
     # done (success, a non-retryable error, or retries exhausted).
     provider_idx = 0
     rate_limit_retries = 0
+    # Set once on_delta has forwarded a chunk to the caller: from
+    # then on a failure must not retry or fall back (#462).
+    delta_streamed = False
     while provider_idx < len(providers_to_try):
         provider = providers_to_try[provider_idx]
         provider_config = await _get_provider_config_for_workspace(db, provider, workspace_id)
@@ -1859,10 +1873,29 @@ async def route(
                 default_model = (provider_config or {}).get("default_model") or _get_model_for_provider(provider)
                 actual_model = default_model or model_name
 
-            if not _is_native_provider(provider):
-                # All OpenAI-compatible providers (172+ from models.dev)
-                base_url = _base_url_for_provider(provider, provider_config)
-                result = await _call_openai_compatible(
+            async def _openai_result(base_url: str) -> dict:
+                # One OpenAI-compatible call, streamed when the caller
+                # asked for live deltas. The streamed shape is rebuilt
+                # into the same dict _call_openai_compatible returns,
+                # tool calls included, so everything below (usage,
+                # pricing, ledger) is shared.
+                nonlocal delta_streamed
+                if on_delta is None:
+                    return await _call_openai_compatible(
+                        api_key=api_key,
+                        messages=messages_dict,
+                        model=actual_model,
+                        temperature=temperature,
+                        max_tokens=request.max_tokens,
+                        base_url=base_url,
+                        tools=tools,
+                        provider=provider.value,
+                    )
+                parts: list[str] = []
+                streamed_tool_calls: list[dict] = []
+                streamed_usage: dict = {}
+                streamed_finish = "stop"
+                async for evt in _stream_openai_compatible(
                     api_key=api_key,
                     messages=messages_dict,
                     model=actual_model,
@@ -1871,7 +1904,37 @@ async def route(
                     base_url=base_url,
                     tools=tools,
                     provider=provider.value,
-                )
+                ):
+                    if evt["type"] == "delta" and evt.get("content"):
+                        parts.append(evt["content"])
+                        delta_streamed = True
+                        await on_delta(evt["content"])
+                    elif evt["type"] == "usage":
+                        streamed_usage = evt
+                    elif evt["type"] == "tool_calls":
+                        streamed_tool_calls = evt.get("tool_calls") or []
+                    elif evt["type"] == "finish":
+                        streamed_finish = evt.get("finish_reason") or streamed_finish
+                return {
+                    "choices": [{
+                        "message": {
+                            "role": "assistant",
+                            "content": "".join(parts),
+                            "tool_calls": streamed_tool_calls,
+                        },
+                        "finish_reason": streamed_finish,
+                    }],
+                    "usage": {
+                        "prompt_tokens": streamed_usage.get("prompt_tokens", 0),
+                        "completion_tokens": streamed_usage.get("completion_tokens", 0),
+                        "total_tokens": streamed_usage.get("total_tokens", 0),
+                    },
+                }
+
+            if not _is_native_provider(provider):
+                # All OpenAI-compatible providers (172+ from models.dev)
+                base_url = _base_url_for_provider(provider, provider_config)
+                result = await _openai_result(base_url)
                 response_content = result["choices"][0]["message"]["content"]
                 prompt_tokens = result["usage"].get("prompt_tokens", 10)
                 completion_tokens = result["usage"].get("completion_tokens", 10)
@@ -1890,6 +1953,9 @@ async def route(
                 completion_tokens = result["usage"]["completion_tokens"]
                 finish_reason = result["choices"][0].get("finish_reason", "stop")
                 message = result["choices"][0]["message"]
+                if on_delta is not None and response_content:
+                    delta_streamed = True
+                    await on_delta(response_content)
 
             elif provider == LLMProvider.GOOGLE:
                 gemini_tools, tool_warnings = openai_tools_to_gemini(tools)
@@ -1903,6 +1969,9 @@ async def route(
                 completion_tokens = result["usage"]["completion_tokens"]
                 finish_reason = result["choices"][0].get("finish_reason", "stop")
                 message = result["choices"][0]["message"]
+                if on_delta is not None and response_content:
+                    delta_streamed = True
+                    await on_delta(response_content)
 
             else:
                 # Every other provider is OpenAI-compatible. Fall back to the
@@ -1917,12 +1986,7 @@ async def route(
                         "Set a base URL in the Providers page, or choose a different provider.",
                         status_code=400,
                     )
-                result = await _call_openai_compatible(
-                    api_key=api_key, messages=messages_dict, model=actual_model,
-                    temperature=temperature, max_tokens=request.max_tokens,
-                    base_url=base_url, tools=tools,
-                    provider=provider.value,
-                )
+                result = await _openai_result(base_url)
                 response_content = result["choices"][0]["message"]["content"]
                 prompt_tokens = result["usage"].get("prompt_tokens", 10)
                 completion_tokens = result["usage"].get("completion_tokens", 10)
@@ -2064,6 +2128,11 @@ async def route(
             # backoff, honoring Retry-After): the next provider is only
             # tried once the retries are exhausted. A 402/quota error
             # is not retried — it will not clear on retry.
+            if delta_streamed:
+                # Text already reached the caller: retrying or falling
+                # back would stream a second reply over the partial
+                # one. Fail with what happened instead.
+                break
             if _is_transient_rate_limit_error(e, error_str):
                 if rate_limit_error is None:
                     rate_limit_error = error_str
@@ -2187,6 +2256,7 @@ async def route_chat_completion(
     run: dict | None = None,
     budget: dict | None = None,
     ab_variant_id: str | None = None,
+    on_delta=None,
 ) -> ChatCompletionResponse:
     """Route a chat completion request to the appropriate LLM provider.
 
@@ -2211,6 +2281,7 @@ async def route_chat_completion(
         budget=budget,
         ab_variant_id=ab_variant_id,
         simulate_on_failure=True,
+        on_delta=on_delta,
     )
     return ChatCompletionResponse(
         id=f"chatcmpl-{result['llm_call_id']}",
@@ -2246,6 +2317,7 @@ async def route_chat_completion_raw(
     run: dict | None = None,
     budget: dict | None = None,
     ab_variant_id: str | None = None,
+    on_delta=None,
 ) -> dict:
     """Like ``route_chat_completion`` but returns the raw first-choice message
     (content **and** ``tool_calls``) so callers can run a tool-calling loop.
@@ -2276,6 +2348,7 @@ async def route_chat_completion_raw(
         budget=budget,
         ab_variant_id=ab_variant_id,
         simulate_on_failure=False,
+        on_delta=on_delta,
     )
     return {
         "provider": result["provider"],
@@ -2309,11 +2382,17 @@ async def _stream_openai_compatible(
     max_tokens: int | None,
     base_url: str,
     provider: str = "",
+    tools: list[dict] | None = None,
 ):
     """Stream an OpenAI-compatible chat completion.
 
-    Yields ``{"type": "delta", "content": str}`` for each text token and
-    ``{"type": "usage", ...}`` when the provider reports token usage.
+    Yields ``{"type": "delta", "content": str}`` for each text chunk,
+    ``{"type": "usage", ...}`` when the provider reports token usage,
+    then ``{"type": "tool_calls", "tool_calls": [...]}`` when the model
+    called tools (fragments reassembled by index) and
+    ``{"type": "finish", "finish_reason": str}`` last. A provider
+    that ignores ``stream: true`` and answers plain JSON still yields
+    its whole reply as one delta instead of an empty stream (#462).
     """
     import json as _json
 
@@ -2326,6 +2405,8 @@ async def _stream_openai_compatible(
     }
     if max_tokens:
         body["max_tokens"] = max_tokens
+    if tools:
+        body["tools"] = tools
 
     from app.services.ssrf_guard import pin_if_custom
     import asyncio as _asyncio
@@ -2334,6 +2415,22 @@ async def _stream_openai_compatible(
         _pick_stream_url(base_url),
         get_provider_metadata(provider).get("base_url") if provider else None,
     )
+
+    def _text(content) -> str:
+        # Delta content is a string in the spec; some providers send
+        # OpenAI content parts instead. Join the text parts only.
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            return "".join(
+                str(part.get("text") or "")
+                for part in content
+                if isinstance(part, dict)
+            )
+        return ""
+
+    tool_fragments: dict[int, dict] = {}
+    finish_reason = "stop"
     async with httpx.AsyncClient(timeout=120, trust_env=False) as client:
         async with client.stream(
             "POST",
@@ -2351,10 +2448,43 @@ async def _stream_openai_compatible(
                     resp.status_code,
                 )
 
+            if "application/json" in (resp.headers.get("content-type") or ""):
+                # Provider ignored stream: true. One whole reply, one
+                # delta: honest, and never an empty bubble.
+                try:
+                    obj = _json.loads((await resp.aread()).decode(errors="replace"))
+                except ValueError:
+                    obj = {}
+                choices = obj.get("choices") or []
+                if choices:
+                    message = choices[0].get("message") or {}
+                    content = _text(message.get("content"))
+                    if content:
+                        yield {"type": "delta", "content": content}
+                    if message.get("tool_calls"):
+                        yield {"type": "tool_calls", "tool_calls": message["tool_calls"]}
+                    finish_reason = choices[0].get("finish_reason") or finish_reason
+                usage = obj.get("usage") or {}
+                if usage:
+                    yield {
+                        "type": "usage",
+                        "prompt_tokens": usage.get("prompt_tokens", 0),
+                        "completion_tokens": usage.get("completion_tokens", 0),
+                        "total_tokens": usage.get("total_tokens", 0),
+                    }
+                yield {"type": "finish", "finish_reason": finish_reason}
+                return
+
             async for line in resp.aiter_lines():
-                if not line.startswith("data:"):
+                line = line.strip()
+                if line.startswith("data:"):
+                    payload = line[5:].strip()
+                elif line.startswith("{"):
+                    # A few providers stream bare JSON lines, no SSE
+                    # data: prefix. Same chunk shape either way.
+                    payload = line
+                else:
                     continue
-                payload = line[5:].strip()
                 if not payload or payload == "[DONE]":
                     continue
                 try:
@@ -2364,10 +2494,33 @@ async def _stream_openai_compatible(
 
                 choices = obj.get("choices") or []
                 if choices:
-                    delta = choices[0].get("delta") or {}
-                    content = delta.get("content")
+                    choice = choices[0]
+                    delta = choice.get("delta") or {}
+                    content = _text(delta.get("content"))
                     if content:
                         yield {"type": "delta", "content": content}
+                    for pos, fragment in enumerate(delta.get("tool_calls") or []):
+                        if not isinstance(fragment, dict):
+                            continue
+                        index = fragment.get("index")
+                        if not isinstance(index, int):
+                            index = pos
+                        slot = tool_fragments.setdefault(index, {
+                            "id": "",
+                            "type": "function",
+                            "function": {"name": "", "arguments": ""},
+                        })
+                        if fragment.get("id"):
+                            slot["id"] = fragment["id"]
+                        if fragment.get("type"):
+                            slot["type"] = fragment["type"]
+                        fn = fragment.get("function") or {}
+                        if fn.get("name"):
+                            slot["function"]["name"] += fn["name"]
+                        if fn.get("arguments"):
+                            slot["function"]["arguments"] += fn["arguments"]
+                    if choice.get("finish_reason"):
+                        finish_reason = choice["finish_reason"]
 
                 usage = obj.get("usage")
                 if usage and usage.get("total_tokens"):
@@ -2378,6 +2531,12 @@ async def _stream_openai_compatible(
                         "total_tokens": usage.get("total_tokens", 0),
                     }
 
+    if tool_fragments:
+        yield {
+            "type": "tool_calls",
+            "tool_calls": [tool_fragments[i] for i in sorted(tool_fragments)],
+        }
+    yield {"type": "finish", "finish_reason": finish_reason}
 
 async def stream_chat_completion(
     db: AnyDB,

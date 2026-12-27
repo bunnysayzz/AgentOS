@@ -152,7 +152,15 @@ export default function ApiKeysTab() {
 
   const revokeMutation = useMutation({
     mutationFn: (id: string) => api.delete(`/api-keys/${id}`),
-    onSuccess: () => {
+    onSuccess: (_res, id) => {
+      // Mark the cached row revoked right away, like create inserts
+      // its row: invalidating alone left the key reading Active
+      // under the success toast until the refetch landed (#462).
+      qc.setQueryData<ApiKey[]>(queryKeys.apiKeys, (prev) =>
+        Array.isArray(prev)
+          ? prev.map((k) => (k.id === id ? { ...k, is_active: false } : k))
+          : prev,
+      )
       toast.success('API key revoked', 'The key has been deactivated.')
       qc.invalidateQueries({ queryKey: queryKeys.apiKeys })
       qc.invalidateQueries({ queryKey: queryKeys.dashboardStats() })

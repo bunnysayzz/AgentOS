@@ -14,6 +14,10 @@ vi.mock('@/services/graphql', () => ({
   fetchApiKeys: vi.fn(),
 }))
 
+vi.mock('@/stores/confirmStore', () => ({
+  confirm: { danger: (_title: string, _msg: string, fn: () => void) => fn() },
+}))
+
 import api from '@/services/api'
 import { fetchApiKeys } from '@/services/graphql'
 
@@ -125,6 +129,27 @@ describe('API key scopes', () => {
     const cached = queryClient.getQueryData(queryKeys.apiKeys) as Record<string, unknown>[]
     expect(cached.map((k) => k.id)).toEqual(['9'])
     expect(cached[0]).not.toHaveProperty('full_key')
+  })
+
+  it('revoking marks the key revoked before the refetch lands', async () => {
+    // Refetch after revoke hangs: only the cache update can move
+    // the row out of Active under the success toast (#462).
+    ;(fetchApiKeys as any)
+      .mockResolvedValueOnce([
+        {
+          id: '1', name: 'Grace key', key_prefix: 'agos_1111', is_active: true,
+          scopes: 'read', last_used_at: null, expires_at: null,
+          created_at: '2026-12-06T00:00:00Z',
+        },
+      ])
+      .mockImplementationOnce(() => new Promise(() => {}))
+    ;(api.delete as any).mockResolvedValue({ data: {} })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Grace key')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
+    await waitFor(() => expect(screen.getByText('Revoked keys')).toBeInTheDocument())
+    const cached = queryClient.getQueryData(queryKeys.apiKeys) as { is_active: boolean }[]
+    expect(cached[0].is_active).toBe(false)
   })
 
   it('lists each key with its scopes', async () => {

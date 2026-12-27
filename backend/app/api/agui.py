@@ -150,6 +150,7 @@ async def agui_run(
                 session_id=thread_id,
                 user_id=str(key_row.get("user_id")),
                 trigger_source="ag-ui",
+                stream_deltas=True,
             ):
                 if event.get("type") == "model_delta" and event.get("content"):
                     sent_text = True
