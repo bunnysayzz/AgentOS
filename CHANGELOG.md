@@ -2,6 +2,16 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.65 - 2026-12-27
+
+- Lagging batch 13 (#472): duplicate agent and duplicate workflow in
+  one click (copy lands draft; workflow copy gets a manual trigger
+  and no schedule, so it never double-fires). Runs list exports CSV
+  for cost and quality review. Outcome verdicts carry an optional
+  note, the why behind accepted or rejected, cleared with the mark.
+  Keyboard shortcuts help on ? and in the command palette. Agents
+  and Workflows lists get a search filter.
+
 ## v0.4.64 - 2026-12-27
 
 - Deep UI evening batch (#466-#470): guest demo chat streams token

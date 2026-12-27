@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-  BotIcon, GlobeIcon, PlusIcon, Trash2Icon,
+  BotIcon, CopyIcon, GlobeIcon, PlusIcon, Trash2Icon,
 } from '@/components/Icons'
 import { useIsGuest } from '@/utils/guest'
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
@@ -122,6 +122,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
   const [connectKey, setConnectKey] = useState('')
   const [connectError, setConnectError] = useState('')
   const [searchParams, setSearchParams] = useSearchParams()
+  const [search, setSearch] = useState('')
 
   // Deep links: /agents?open=<id> (old Gallery clone link) now routes to
   // the real detail route; /agents?new=1 opens the create form (dashboard CTA).
@@ -253,6 +254,18 @@ function AgentsContent({ wsId }: { wsId: string }) {
       toast.error('Could not update gallery', apiErrorMessage(err, 'Failed to update the gallery.')),
   })
 
+  // ── Duplicate an agent (#472): copy lands draft and unpublished ──
+  const { mutate: duplicateAgent } = useMutation({
+    mutationFn: (agentId: string) =>
+      api.post(`/workspaces/${wsId}/agents/${agentId}/duplicate`).then((r) => r.data),
+    onSuccess: (data) => {
+      qc.invalidateQueries({ queryKey: keys.agents(wsId) })
+      toast.success('Agent duplicated', `"${data?.name ?? 'Copy'}" is a draft. Review it, then set it active.`)
+      if (data?.id) navigate(`/agents/${data.id}`)
+    },
+    onError: (err: unknown) => toast.error('Could not duplicate agent', apiErrorMessage(err)),
+  })
+
   // ── Delete an agent ──
   // Same confirm-then-delete as the Tools page, Admin only. The list
   // had no delete control at all, same as the detail page. The delete
@@ -382,6 +395,9 @@ function AgentsContent({ wsId }: { wsId: string }) {
   })
 
   const list: Agent[] = Array.isArray(agents) ? agents : []
+  const visible = search.trim()
+    ? list.filter((a) => `${a.name} ${a.description ?? ''} ${a.model_name}`.toLowerCase().includes(search.trim().toLowerCase()))
+    : list
 
 
   // ── Agent List View ──
@@ -400,6 +416,15 @@ function AgentsContent({ wsId }: { wsId: string }) {
         actions={isGuest ? (<Link to="/login?next=/agents&reason=Creating+agents+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating agents needs an account"><PlusIcon size={16} />New Agent</Link>) : (<button onClick={openCreate} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Agent</button>)}
       />
       {isError && list.length > 0 && <StaleBadge onRetry={refetch} />}
+      {list.length > 3 && (
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search agents by name, description or model"
+          aria-label="Search agents"
+          className="input w-full max-w-md"
+        />
+      )}
       {isLoading ? (
         <div className="grid gap-3">{[1, 2, 3].map((i) => <SkeletonCard key={i} />)}</div>
       ) : isError && list.length === 0 ? (
@@ -412,8 +437,11 @@ function AgentsContent({ wsId }: { wsId: string }) {
           action={isGuest ? (<Link to="/login?next=/agents&reason=Creating+agents+needs+an+account" className="btn-primary">Create Agent</Link>) : (<button onClick={openCreate} className="btn-primary">Create Agent</button>)}
         />
       ) : (
+        visible.length === 0 ? (
+        <p className="text-sm text-surface-500">No agents match "{search}".</p>
+      ) : (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {list.map((agent) => (
+          {visible.map((agent) => (
             <div
               key={agent.id}
               onClick={() => navigate(`/agents/${agent.id}`)}
@@ -438,6 +466,14 @@ function AgentsContent({ wsId }: { wsId: string }) {
                         <Trash2Icon size={15} />
                       </button>
                     )}
+                    <button
+                      onClick={(e) => { e.stopPropagation(); duplicateAgent(agent.id) }}
+                      className="p-2 rounded-lg text-surface-500 hover:text-primary-400 hover:bg-surface-800 border border-transparent transition-all"
+                      title="Duplicate agent (draft copy)"
+                      aria-label={`Duplicate ${agent.name}`}
+                    >
+                      <CopyIcon size={15} />
+                    </button>
                     <button
                       onClick={(e) => { e.stopPropagation(); togglePublish({ id: agent.id, publish: !agent.published }) }}
                       className={cn(
@@ -482,7 +518,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
             </div>
           ))}
         </div>
-      )}
+      ))}
       <AgentSkills wsId={wsId} isGuest={isGuest} />
       <AgentCompare agents={list} />
       {showCreate && !isGuest && (

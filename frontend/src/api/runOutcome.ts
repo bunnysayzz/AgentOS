@@ -10,7 +10,8 @@ export async function postRunOutcome(
   workspaceId: string,
   runId: string,
   outcome: RunOutcome | null,
+  note?: string | null,
 ): Promise<PublicRun> {
-  const r = await api.post(`/workspaces/${workspaceId}/runs/${runId}/outcome`, { outcome })
+  const r = await api.post(`/workspaces/${workspaceId}/runs/${runId}/outcome`, { outcome, note: note ?? null })
   return r.data as PublicRun
 }

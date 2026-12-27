@@ -189,6 +189,45 @@ async def delete_agent(
     }
 
 
+@router.post("/{agent_id}/duplicate", response_model=AgentResponse, status_code=status.HTTP_201_CREATED)
+async def duplicate_agent(
+    agent: dict = Depends(get_agent_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
+):
+    """One-click copy for prompt/model variants (#472).
+
+    Copies prompt, model, config and tool bindings. The copy lands
+    draft and unpublished, so it never runs or shows in the gallery
+    until the owner reviews and activates it.
+    """
+    import copy as _copy
+
+    name = f"{agent.get('name') or 'Agent'} (copy)"[:256]
+    agent_in = AgentCreate(
+        name=name,
+        description=agent.get("description"),
+        system_prompt=agent.get("system_prompt"),
+        prompt_id=agent.get("prompt_id"),
+        prompt_version=agent.get("prompt_version"),
+        model_provider=agent.get("model_provider") or "openai",
+        **({"model_name": agent["model_name"]} if agent.get("model_name") else {}),
+        temperature=agent.get("temperature") if agent.get("temperature") is not None else 0.7,
+        max_tokens=agent.get("max_tokens") or 4096,
+        config=_copy.deepcopy(agent.get("config")),
+        tool_ids=list(agent.get("tool_ids") or []),
+        save_output_as_artifact=bool(agent.get("save_output_as_artifact")),
+    )
+    try:
+        created = await agent_service.create_agent(db, workspace.id, agent_in)
+    except agent_service.AgentError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    created["warnings"] = await agent_service.agent_provider_warnings(
+        db, created["model_provider"], str(workspace.id)
+    )
+    return AgentResponse.model_validate(created)
+
+
 # ─── Gallery publishing ───────────────────────────────
 
 

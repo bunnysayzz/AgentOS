@@ -115,6 +115,38 @@ async def delete_workflow(
 
 
 
+@router.post("/{workflow_id}/duplicate", response_model=WorkflowResponse, status_code=status.HTTP_201_CREATED)
+async def duplicate_workflow(
+    workflow: dict = Depends(get_workflow_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
+):
+    """One-click copy for canvas variants (#472).
+
+    Copies the DAG only. Trigger, schedule and webhook config are
+    deliberately not copied: a duplicate that also fires on the same
+    schedule or webhook would double-run real work. The copy lands
+    draft with a manual trigger for the owner to arm.
+    """
+    import copy as _copy
+
+    wf_in = WorkflowCreate(
+        name=f"{workflow.get('name') or 'Workflow'} (copy)"[:256],
+        description=workflow.get("description"),
+        dag_definition=_copy.deepcopy(workflow.get("dag_definition")),
+        trigger_type="manual",
+        trigger_config=None,
+        schedule_cron=None,
+        schedule_timezone=workflow.get("schedule_timezone") or "UTC",
+        timeout_seconds=workflow.get("timeout_seconds"),
+    )
+    try:
+        wf = await workflow_service.create_workflow(db, workspace.id, wf_in)
+        return WorkflowResponse.model_validate(wf)
+    except workflow_service.WorkflowError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message)
+
+
 # ─── Draft / publish review ─────────────────────────
 # Canvas edits save here as a draft, never straight to live:
 # review the diff, publish when ready, discard to walk away.

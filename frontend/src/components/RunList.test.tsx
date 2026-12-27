@@ -98,10 +98,13 @@ describe('RunList outcome, partial landing and context meter', () => {
     expect(meter.textContent).toContain('provider reported 410 prompt tokens')
 
     fireEvent.click(screen.getByRole('button', { name: 'Accept' }))
-    await waitFor(() => expect(onOutcome).toHaveBeenCalledWith('run-12345678', 'accepted'))
+    await waitFor(() => expect(onOutcome).toHaveBeenCalledWith('run-12345678', 'accepted', undefined))
     await waitFor(() => expect(screen.getByText(/Marked accepted/)).toBeTruthy())
+    fireEvent.change(screen.getByLabelText('Outcome note'), { target: { value: 'Cited every source' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save note' }))
+    await waitFor(() => expect(onOutcome).toHaveBeenLastCalledWith('run-12345678', 'accepted', 'Cited every source'))
     fireEvent.click(screen.getByRole('button', { name: 'Accept' }))
-    await waitFor(() => expect(onOutcome).toHaveBeenLastCalledWith('run-12345678', null))
+    await waitFor(() => expect(onOutcome).toHaveBeenLastCalledWith('run-12345678', null, undefined))
   })
 
   it('shows no outcome buttons on a running run', () => {

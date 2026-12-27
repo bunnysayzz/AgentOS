@@ -469,6 +469,9 @@ async def stream_run(
 
 class RunOutcome(BaseModel):
     outcome: str | None = Field(None, pattern="^(accepted|rejected)$")
+    # Why: the human feedback signal behind the verdict (#472).
+    # Clearing the verdict clears the note with it.
+    note: str | None = Field(None, max_length=500)
 
 
 @router.post("/{run_id}/outcome")
@@ -496,6 +499,7 @@ async def set_run_outcome(
             detail="Only a completed run can be marked accepted or rejected",
         )
     run["outcome"] = body.outcome
+    run["outcome_note"] = (body.note or "").strip() or None if body.outcome else None
     run["outcome_at"] = now_iso() if body.outcome else None
     run["outcome_by"] = (
         str(current_user.get("id") or "") if body.outcome else None
@@ -529,6 +533,7 @@ async def set_workspace_run_outcome(
             detail="Only a completed run can be marked accepted or rejected",
         )
     run["outcome"] = body.outcome
+    run["outcome_note"] = (body.note or "").strip() or None if body.outcome else None
     run["outcome_at"] = now_iso() if body.outcome else None
     run["outcome_by"] = (
         str(current_user.get("id") or "") if body.outcome else None

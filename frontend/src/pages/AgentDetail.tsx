@@ -787,9 +787,9 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
                 toast.success('Fork started', `New run ${String(r.data.run_id || '').slice(0, 8)} continues from step ${fromStep}. The original run is untouched.`)
               } catch (err) { toast.error('Fork failed', apiErrorDetail(err)) }
             }}
-            onOutcome={async (runId, outcome) => {
+            onOutcome={async (runId, outcome, note) => {
               try {
-                const updated = await postRunOutcome(wsId, runId, outcome)
+                const updated = await postRunOutcome(wsId, runId, outcome, note)
                 toast.success(outcome ? `Run marked ${outcome}` : 'Outcome cleared')
                 return updated
               } catch (err) {
