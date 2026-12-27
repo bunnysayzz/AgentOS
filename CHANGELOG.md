@@ -2,6 +2,14 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.63 - 2026-12-27
+
+- Run inspector stop sync (#462): pressing Stop in a streaming
+  Playground chat now reports the run as cancelled to the inspector
+  instead of leaving it on Running while the bubble said Stopped.
+  A run that finished a beat before the click keeps its real
+  completed status.
+
 ## v0.4.62 - 2026-12-27
 
 - Agent chat token streaming (#462): agent runs now stream provider
