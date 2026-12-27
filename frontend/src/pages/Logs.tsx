@@ -8,6 +8,7 @@ import { exportLogs, fetchLogStats, fetchLogTail, type LogEvent } from '@/api/lo
 import { cn } from '@/utils/cn'
 import { keys } from '@/api/keys'
 import { useIsGuest } from '@/utils/guest'
+import { ensureSentence } from '@/utils/apiError'
 
 const LEVELS = ['', 'debug', 'info', 'warning', 'error', 'critical']
 const COMPONENTS = ['', 'app', 'runs', 'audit', 'logs', 'providers', 'tools', 'approvals', 'budget']
@@ -121,7 +122,7 @@ export default function Logs() {
       {statsError && (
         <div className="card p-3 text-sm text-red-300 flex flex-wrap items-center gap-3" role="alert">
           <span className="break-words">
-            Could not load log counters{statsQueryError instanceof Error && statsQueryError.message ? `: ${statsQueryError.message}` : ''}.
+            Could not load log counters{statsQueryError instanceof Error && statsQueryError.message ? `: ${ensureSentence(statsQueryError.message)}` : '.'}
             The counters below are unknown, not zero.
           </span>
           <button type="button" className="btn-secondary text-xs" onClick={() => void refetchStats()}>Retry</button>
@@ -213,7 +214,7 @@ export default function Logs() {
             <ScrollTextIcon size={28} className="mx-auto text-red-400" />
             <h3 className="text-base font-medium">Could not load log events</h3>
             <p className="text-sm text-surface-500 break-words">
-              {tailError} The counters above can still be right, this tail request is what failed.
+              {ensureSentence(tailError)} The counters above can still be right, this tail request is what failed.
             </p>
             <button type="button" className="btn-primary text-xs" onClick={retryTail}>
               Retry
@@ -231,7 +232,7 @@ export default function Logs() {
           <>
           {tailError && (
             <div className="card p-3 text-sm text-red-300 flex flex-wrap items-center gap-3" role="alert">
-              <span className="break-words">Live tail is failing: {tailError} Showing the last rows that loaded.</span>
+              <span className="break-words">Live tail is failing: {ensureSentence(tailError)} Showing the last rows that loaded.</span>
               <button type="button" className="btn-secondary text-xs" onClick={retryTail}>Retry</button>
             </div>
           )}

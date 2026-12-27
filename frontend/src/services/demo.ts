@@ -1,4 +1,5 @@
 import api from '@/services/api'
+import { openDemoChatStream } from '@/api/streaming'
 
 export interface DemoAgent {
   id: string
@@ -38,28 +39,117 @@ export interface DemoChatMessage {
 
 /** Public, capped guest chat with one published demo agent.
  * Remaining counts come back in response headers when the server sends
- * them (5/min, 20/hr per visitor by default). */
-export async function demoChat(
-  agentId: string,
-  messages: DemoChatMessage[],
-  apiKey?: string,
-  signal?: AbortSignal,
-): Promise<{
+ * them (5/min, 20/hr per visitor by default).
+ *
+ * Streams over SSE (#466): provider chunks reach onDelta as they
+ * arrive instead of one blob after a long Thinking..., and the
+ * terminal event carries run id + usage for completed, failed and
+ * paused runs alike, so the chat receipt never disagrees with the
+ * dashboard spend. A failed or paused run resolves with status and
+ * error set (partial content kept); only a request that never
+ * started (cap, no key, offline) rejects, axios-shaped so callers
+ * keep one error path. */
+export interface DemoChatResult {
   choices: { message: { content: string } }[]
   run_id?: string | null
   usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }
   cost_usd?: number
   remainingMinute?: number
   remainingHour?: number
-}> {
-  const headers = apiKey ? { 'X-Demo-Api-Key': apiKey } : undefined
-  const resp = await api.post('/demo/chat', { agent_id: agentId, messages }, { headers, signal })
-  const remainingMinute = Number(resp.headers?.['x-demo-chat-remaining-minute'])
-  const remainingHour = Number(resp.headers?.['x-demo-chat-remaining-hour'])
-  return {
-    ...resp.data,
+  status?: string
+  error?: string
+}
+
+export async function demoChat(
+  agentId: string,
+  messages: DemoChatMessage[],
+  apiKey?: string,
+  signal?: AbortSignal,
+  onDelta?: (content: string) => void,
+  onRunId?: (runId: string) => void,
+): Promise<DemoChatResult> {
+  const resp = await openDemoChatStream(
+    { agent_id: agentId, messages, stream: true },
+    apiKey,
+    signal,
+  )
+  const remainingMinute = Number(resp.headers?.get('x-demo-chat-remaining-minute'))
+  const remainingHour = Number(resp.headers?.get('x-demo-chat-remaining-hour'))
+  const remaining = {
     ...(Number.isFinite(remainingMinute) ? { remainingMinute } : {}),
     ...(Number.isFinite(remainingHour) ? { remainingHour } : {}),
+  }
+  if (!resp.ok || !resp.body) {
+    let detail: string | undefined
+    try {
+      detail = (await resp.json())?.detail
+    } catch { /* non-JSON error body: status alone still reads */ }
+    const err: Error & { response?: { status: number; data: { detail?: string } } } =
+      new Error(detail || `Demo chat failed (HTTP ${resp.status})`)
+    err.response = { status: resp.status, data: { detail } }
+    throw err
+  }
+  const reader = resp.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let content = ''
+  interface StreamEvent {
+    type?: string
+    run_id?: string
+    content?: string
+    output?: string
+    status?: string
+    error?: string
+    usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; cost_usd?: number }
+  }
+  let terminal: StreamEvent | null = null
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    const frames = buffer.split('\n\n')
+    buffer = frames.pop() ?? ''
+    for (const frame of frames) {
+      const line = frame.split('\n').find((l) => l.startsWith('data:'))
+      if (!line) continue
+      let payload: StreamEvent
+      try {
+        payload = JSON.parse(line.slice(5).trim())
+      } catch {
+        continue
+      }
+      if (payload.run_id) onRunId?.(payload.run_id)
+      if (payload.type === 'model_delta' && payload.content) {
+        content += payload.content
+        onDelta?.(payload.content)
+      } else if (
+        payload.type === 'run_completed' ||
+        payload.type === 'run_failed' ||
+        payload.type === 'run_paused'
+      ) {
+        terminal = payload
+      }
+    }
+  }
+  if (!terminal) {
+    const err: Error & { response?: { status: number; data: { detail?: string } } } =
+      new Error('Demo chat stream ended before the run finished. Try again.')
+    err.response = { status: 502, data: { detail: err.message } }
+    throw err
+  }
+  const usage = terminal.usage || {}
+  return {
+    choices: [{ message: { content: terminal.output || content } }],
+    run_id: terminal.run_id ?? null,
+    usage: {
+      prompt_tokens: usage.prompt_tokens,
+      completion_tokens: usage.completion_tokens,
+      total_tokens: usage.total_tokens,
+    },
+    cost_usd: usage.cost_usd,
+    status: terminal.status || (terminal.type === 'run_completed' ? 'completed' : 'failed'),
+    error: terminal.error,
+    ...remaining,
   }
 }
 

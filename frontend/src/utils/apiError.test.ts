@@ -3,6 +3,7 @@ import {
   QUOTA_MESSAGE,
   describeFailure,
   isQuotaError,
+  ensureSentence,
   isSafeDisplayMessage,
 } from './apiError'
 
@@ -142,5 +143,16 @@ describe('422 validation detail (#439)', () => {
       msg: 'is required',
     }))
     expect(formatValidationDetail(detail)).toContain('and 2 more')
+  })
+})
+
+describe('ensureSentence (#470)', () => {
+  it('adds the missing full stop, keeps existing punctuation', () => {
+    expect(ensureSentence('Daily quota exhausted (HTTP 429)')).toBe(
+      'Daily quota exhausted (HTTP 429).',
+    )
+    expect(ensureSentence('Already done.')).toBe('Already done.')
+    expect(ensureSentence('Really?')).toBe('Really?')
+    expect(ensureSentence('  spaced  ')).toBe('spaced.')
   })
 })

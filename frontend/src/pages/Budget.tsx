@@ -393,7 +393,9 @@ function BudgetContent({ wsId }: { wsId: string }) {
       {breakdownIsError && !costBreakdown && (
         <ListErrorCard
           title="Could not load the cost breakdown"
-          description="The per-agent and per-user split could not be loaded. The totals above are unaffected."
+          description={budget
+            ? 'The per-agent and per-user split could not be loaded. The totals above are unaffected.'
+            : 'The per-agent and per-user split could not be loaded, and the totals above failed too, so nothing here is shown as zero.'}
           onRetry={() => void refetchBreakdown()}
         />
       )}

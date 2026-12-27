@@ -164,7 +164,10 @@ export default function Panel({
         variant === 'modal' && 'items-center justify-center p-4 max-sm:items-end max-sm:p-0',
         variant === 'alert' && 'items-center justify-center p-4',
       )}
-      style={{ zIndex: 50 + overlay.depth * 10 }}
+      // 60 base: above the floating theme toggle (z-50, later in the
+      // DOM), which covered the chat Stop button at equal z (#466);
+      // below the command palette (90) and toasts (100).
+      style={{ zIndex: 60 + overlay.depth * 10 }}
       onClick={() => overlay.requestClose('backdrop')}
     >
       <div

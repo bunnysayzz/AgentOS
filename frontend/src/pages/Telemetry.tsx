@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ActivityIcon, AlertTriangleIcon, BarChart3Icon, ClockIcon, DollarSignIcon, DownloadIcon, ListOrderedIcon, PhoneIcon, PlusIcon, SendIcon, ShieldCheckIcon } from '@/components/Icons'
 import api from '@/services/api'
+import { formatDurationMs } from '@/utils/duration'
 import { fetchAuditLogs, fetchTelemetryEvents, fetchTelemetryStats } from '@/services/graphql'
 import { SkeletonStatCard } from '@/components/Skeleton'
 import PageHeader from '@/components/PageHeader'
@@ -281,7 +282,7 @@ function TelemetryContent({ wsId }: { wsId: string }) {
                   <p className="text-2xl font-bold">Budget</p>
                   <p className="text-xs text-surface-500">Spend, limits &amp; alerts</p>
                 </Link>
-                <div className="card"><ClockIcon size={18} className="text-amber-400 mb-2" /><p className="text-2xl font-bold">{stats.avg_duration_ms?.toFixed(0) || '0'}ms</p><p className="text-xs text-surface-500">Avg Duration</p></div>
+                <div className="card"><ClockIcon size={18} className="text-amber-400 mb-2" /><p className="text-2xl font-bold">{formatDurationMs(stats.avg_duration_ms ?? 0)}</p><p className="text-xs text-surface-500">Avg Duration</p></div>
                 <div className="card"><ListOrderedIcon size={18} className="text-sky-400 mb-2" /><p className="text-2xl font-bold">{stats.agent_runs ?? 0}</p><p className="text-xs text-surface-500">Agent Runs (7d)</p></div>
                 <div className="card"><ActivityIcon size={18} className="text-violet-400 mb-2" /><p className="text-2xl font-bold">{(stats.llm_calls ?? 0).toLocaleString()}</p><p className="text-xs text-surface-500">LLM Calls · {(stats.total_tokens ?? 0).toLocaleString()} tokens (7d)</p></div>
               </div>
@@ -371,7 +372,7 @@ function TelemetryContent({ wsId }: { wsId: string }) {
                       </Td>
                       <Td className="hidden md:table-cell"><span className="text-surface-400">{e.event_type}</span></Td>
                       <Td><span className={sevBadge(e.severity)}>{e.severity}</span></Td>
-                      <Td className="hidden text-right text-surface-400 tabular-nums md:table-cell">{e.duration_ms != null ? `${e.duration_ms}ms` : '-'}</Td>
+                      <Td className="hidden text-right text-surface-400 tabular-nums md:table-cell">{formatDurationMs(e.duration_ms)}</Td>
                       <Td className="text-right text-surface-400 tabular-nums">{e.cost_usd != null ? `${formatCostUsd(e.cost_usd)}` : '-'}</Td>
                       <Td className="hidden text-right text-surface-500 text-xs lg:table-cell">
                         {e.created_at ? (

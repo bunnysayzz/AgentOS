@@ -22,6 +22,7 @@ import { instanceName } from '@/utils/setupFlags'
 // hits, and the lazy chunk used to flash the black "Loading…" screen
 // for a couple of seconds on every navigation here.
 import Login from '@/pages/Login'
+import { LogoIcon } from '@/components/Icons'
 
 // App-level session cap (session_timeout_hours deployment setting):
 // Firebase tokens refresh hourly underneath, but a sign-in only stays
@@ -196,6 +197,39 @@ export function AgentNewRoute() {
 }
 
 
+/** 404 outside Layout (#470): carries the logo and brand, and sets
+ * its own document title instead of leaving the marketing index
+ * title in the tab. */
+function NotFound({ brand }: { brand: string }) {
+  useEffect(() => {
+    document.title = `Page not found \u00b7 ${brand}`
+  }, [brand])
+  return (
+    <div className="relative min-h-screen flex flex-col items-center justify-center gap-5 overflow-hidden px-4">
+      <div className="stage" aria-hidden />
+      <div className="flex items-center gap-3">
+        <LogoIcon size={42} />
+        <span className="text-lg font-semibold tracking-tight">{brand}</span>
+      </div>
+      <div className="text-center space-y-3">
+        <p className="text-[13px] font-mono uppercase tracking-[0.35em] text-primary-400">Error 404</p>
+        <h1 className="text-6xl sm:text-7xl font-bold tracking-tight bg-gradient-to-b from-surface-100 to-surface-500 bg-clip-text text-transparent">
+          Page not found
+        </h1>
+        <p className="text-surface-500 text-base max-w-md mx-auto">
+          That page does not exist or was moved. Go to the dashboard, browse the gallery, or check Help.
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center justify-center gap-3">
+        <a href="/" className="btn-primary">Go to dashboard</a>
+        <a href="/gallery" className="btn-secondary">Browse gallery</a>
+        <a href="/help" className="btn-secondary">Help</a>
+        <button onClick={() => window.history.back()} className="btn-secondary">Go back</button>
+      </div>
+    </div>
+  )
+}
+
 function App() {
   const location = useLocation()
   // One title system: the shared route-title map in Skeleton.tsx.
@@ -325,29 +359,7 @@ function App() {
         </Route>
 
         {/* 404 */}
-        <Route
-          path="*"
-          element={
-            <div className="relative min-h-screen flex flex-col items-center justify-center gap-5 overflow-hidden">
-              <div className="stage" aria-hidden />
-              <div className="text-center space-y-3">
-                <p className="text-[13px] font-mono uppercase tracking-[0.35em] text-primary-400">Error 404</p>
-                <h1 className="text-6xl sm:text-7xl font-bold tracking-tight bg-gradient-to-b from-surface-100 to-surface-500 bg-clip-text text-transparent">
-                  Page not found
-                </h1>
-                <p className="text-surface-500 text-base max-w-md mx-auto">
-                  That page does not exist or was moved. Go to the dashboard, browse the gallery, or check Help.
-                </p>
-              </div>
-              <div className="flex items-center gap-3">
-                <a href="/" className="btn-primary">Go to dashboard</a>
-                <a href="/gallery" className="btn-secondary">Browse gallery</a>
-                <a href="/help" className="btn-secondary">Help</a>
-                <button onClick={() => window.history.back()} className="btn-secondary">Go back</button>
-              </div>
-            </div>
-          }
-        />
+        <Route path="*" element={<NotFound brand={brand} />} />
       </Routes>
       </Suspense>
     </ErrorBoundary>

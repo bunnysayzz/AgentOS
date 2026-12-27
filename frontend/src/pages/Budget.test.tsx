@@ -564,6 +564,21 @@ describe('Budget error states (#424)', () => {
   })
 })
 
+describe('Budget both queries failing (#469)', () => {
+  it('breakdown card does not claim totals are unaffected when totals failed too', async () => {
+    ;(fetchBudget as any).mockRejectedValue(new Error('quota'))
+    ;(api.get as any).mockImplementation((url: string) =>
+      url.includes('/budget/costs/breakdown')
+        ? Promise.reject(new Error('quota'))
+        : Promise.resolve({ data: [] }),
+    )
+    renderBudget()
+    expect(await screen.findByText('Could not load the cost breakdown')).toBeInTheDocument()
+    expect(screen.getByText(/totals above failed too/i)).toBeInTheDocument()
+    expect(screen.queryByText(/totals above are unaffected/i)).not.toBeInTheDocument()
+  })
+})
+
 describe('Budget workspace and period (#431)', () => {
   it('names the workspace and the monthly period start with the totals', async () => {
     useAuthStore.setState({

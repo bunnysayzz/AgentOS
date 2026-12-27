@@ -1,11 +1,11 @@
+import { formatDurationMs } from '@/utils/duration'
 import type { PublicRun } from '@/components/RunList'
 import { CheckCircleIcon, ReceiptIcon, XCircleIcon } from '@/components/Icons'
 import { formatCostUsd } from '../utils/cost'
 
 function durationText(ms: number | null | undefined): string {
   if (ms == null) return 'not recorded'
-  if (ms < 1000) return `${Math.round(ms)}ms`
-  return `${(ms / 1000).toFixed(1)}s`
+  return formatDurationMs(ms)
 }
 
 function valueText(value: number | null | undefined, format?: (n: number) => string): string {

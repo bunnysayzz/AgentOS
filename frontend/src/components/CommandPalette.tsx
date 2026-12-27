@@ -411,7 +411,7 @@ export default function CommandPalette() {
                 <span><kbd className="text-surface-500">esc</kbd> close</span>
               </div>
               <span className="text-[10px] text-surface-600 flex items-center gap-1">
-                <LayersIcon size={10} /> {flat.length} results
+                <LayersIcon size={10} /> {`${flat.length} result${flat.length === 1 ? '' : 's'}`}
               </span>
             </div>
           </motion.div>

@@ -870,7 +870,7 @@ export function TriggerSettings({
       )}
 
       {type === 'manual' && (
-        <button type="button" onClick={() => copy('curl', curl)} className="btn-secondary text-xs py-1 px-2" title={curl}>
+        <button type="button" onClick={() => copy('curl', curl)} className="btn-secondary text-xs py-1 px-2 max-w-full" title={curl}>
           {copied === 'curl' ? '✓ Copied' : 'Copy API curl'}
         </button>
       )}
@@ -1067,7 +1067,7 @@ export default function NodeInspector({
     // Solid background, never translucent: the old bg-surface-900/50
     // over the canvas dots read as a pale washed out panel, and its
     // text looked disabled even when it was not.
-    'w-80 max-w-[85vw] shrink-0 border-l border-surface-600 bg-surface-900 p-4 space-y-4 overflow-y-auto',
+    'w-80 max-w-[85vw] shrink-0 border-l border-surface-600 bg-surface-900 p-4 space-y-4 overflow-y-auto overflow-x-hidden',
     'max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl',
     // From lg to 1400px the panel floats as an overlay instead of
     // squeezing the canvas, and only while open: it used to sit over
