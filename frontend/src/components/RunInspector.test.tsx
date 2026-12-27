@@ -319,7 +319,7 @@ describe('RunInspector partial, outcome and context meter', () => {
     expect(screen.getByTestId('run-landing')).toHaveTextContent('Rerun with a higher cap.')
     expect(screen.getByTestId('context-budget-meter')).toHaveTextContent('Estimated 100 context tokens')
     fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
-    await waitFor(() => expect(onOutcome).toHaveBeenCalledWith('rejected'))
+    await waitFor(() => expect(onOutcome).toHaveBeenCalledWith('rejected', undefined))
     await waitFor(() => expect(screen.getByText(/Marked rejected/)).toBeInTheDocument())
   })
 })
