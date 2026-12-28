@@ -44,7 +44,7 @@ mcp>=2.3.0,<3.0
 strawberry-graphql[fastapi]>=0.347.0,<0.348.0
 
 ### Object storage (any S3-compatible bucket; local disk is the default)
-boto3>=1.45.3
+boto3>=1.45.8
 
 ### Security
 # Linear-time regex for tool-author patterns: a schema pattern can
