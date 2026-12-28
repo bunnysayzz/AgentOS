@@ -58,6 +58,7 @@ function receiptText(status: string, m: { runId?: string | null; totalTokens?: n
   if (m.totalTokens != null) text += ` · ${m.totalTokens.toLocaleString()} tokens`
   if (m.costUsd != null) text += ` · ${formatCostUsd(m.costUsd)}`
   if (m.runId) text += ` · run ${m.runId.slice(0, 8)}`
+  else if (status === 'failed') text += ' · no run created'
   return text
 }
 
@@ -249,7 +250,15 @@ export default function DemoChat({
         } else {
           setError(detail)
         }
-        if (runIdRef.current) setLastReceipt({ status: 'failed', runId: runIdRef.current })
+        // Receipt even when the request died before a run existed
+        // (#493): provider-not-configured used to show no receipt
+        // at all, unlike every other failure.
+        setLastReceipt({
+          status: 'failed',
+          runId: runIdRef.current,
+          totalTokens: runIdRef.current ? undefined : 0,
+          costUsd: runIdRef.current ? undefined : 0,
+        })
         // The typed message stays in the thread, ready to retry.
         setMessages(restoreOnFailure ?? history)
       }
@@ -543,6 +552,14 @@ export default function DemoChat({
               {lastReceipt && (
                 <span className="block mt-1 text-[11px] tabular-nums opacity-80" data-testid="demo-chat-error-receipt">
                   {receiptText(lastReceipt.status, lastReceipt)}
+                  {lastReceipt.runId && (
+                    <>
+                      {' · '}
+                      <Link to={`/graphs?execution=${encodeURIComponent(lastReceipt.runId)}`} className="underline underline-offset-2" data-testid="demo-chat-view-trace">
+                        View trace
+                      </Link>
+                    </>
+                  )}
                 </span>
               )}
               {keyMissing && (

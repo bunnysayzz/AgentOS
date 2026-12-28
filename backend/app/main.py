@@ -520,17 +520,23 @@ def _seed_agentrouter_sync() -> None:
             )
             continue
 
-        _asyncio.run(
-            provider_service.upsert_provider_config(
-                db,
-                ProviderConfigCreate(
-                    provider=provider_enum,
-                    api_key=api_key,
-                    base_url=base_url,
-                    default_model=default_model,
-                ),
+        try:
+            _asyncio.run(
+                provider_service.upsert_provider_config(
+                    db,
+                    ProviderConfigCreate(
+                        provider=provider_enum,
+                        api_key=api_key,
+                        base_url=base_url,
+                        default_model=default_model,
+                    ),
+                )
             )
-        )
+        except Exception as e:
+            # One provider failing to seed (SSRF DNS check, store
+            # hiccup) must not skip every later provider (#493).
+            print(f"Provider seed skipped for {provider_enum.value}: {e}")
+            continue
         seeded += 1
 
     if seeded:
@@ -1272,10 +1278,23 @@ def _mcp_auth_middleware(mcp_app):
 
         if method == "GET":
             if "text/html" in accept:
-                response = HTMLResponse(
-                    _mcp_html_page(_request_origin(scope, headers)),
-                    status_code=200,
-                )
+                # /mcp is also the Studio MCP page route (#491): a
+                # browser navigation (deep link, reload) must serve
+                # the SPA, not this endpoint landing page. MCP
+                # protocol clients POST (or GET without text/html),
+                # so they are unaffected. API-only deploys with no
+                # frontend build keep the landing page.
+                from starlette.responses import FileResponse
+
+                dist = _frontend_dist_dir()
+                index_html = dist / "index.html" if dist is not None else None
+                if index_html is not None and index_html.is_file():
+                    response = FileResponse(index_html)
+                else:
+                    response = HTMLResponse(
+                        _mcp_html_page(_request_origin(scope, headers)),
+                        status_code=200,
+                    )
             else:
                 response = JSONResponse(
                     {

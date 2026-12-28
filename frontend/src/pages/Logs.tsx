@@ -236,6 +236,9 @@ export default function Logs() {
               <button type="button" className="btn-secondary text-xs" onClick={retryTail}>Retry</button>
             </div>
           )}
+          <p className="text-xs text-surface-500">
+            Latest {events.length} matching events, newest first, with dates. The Events 24h counter above counts only the last 24 hours, so it can be smaller than this table.
+          </p>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
@@ -251,7 +254,7 @@ export default function Logs() {
                 {[...events].reverse().map((event) => (
                   <tr key={event.event_id} className="border-t border-surface-800">
                     <td className="px-3 py-2 whitespace-nowrap text-surface-400">
-                      {new Date(event.occurred_at).toLocaleTimeString()}
+                      {new Date(event.occurred_at).toLocaleString()}
                     </td>
                     <td className="px-3 py-2"><span className={severityClass(event.severity)}>{event.severity}</span></td>
                     <td className="px-3 py-2 whitespace-nowrap">{event.component}</td>

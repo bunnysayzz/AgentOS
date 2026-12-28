@@ -132,7 +132,7 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
         title="Workflows"
         subtitle={isError ? undefined : isLoading ? 'Loading workflows…' : `${list.length} workflow${list.length !== 1 ? 's' : ''}`}
         workspacePicker
-        actions={isGuest ? (<Link to="/login?next=/workflows&reason=Creating+workflows+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating workflows needs an account"><PlusIcon size={16} />New Workflow</Link>) : canWrite ? (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Workflow</button>) : undefined}
+        actions={isGuest ? (<Link to="/login?next=/workflows&reason=Creating+workflows+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating workflows needs an account"><PlusIcon size={16} />Sign in to create</Link>) : canWrite ? (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Workflow</button>) : undefined}
       />
       {isError && list.length > 0 && <StaleBadge onRetry={refetch} />}
       {list.length > 3 && (

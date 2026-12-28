@@ -221,7 +221,7 @@ export default function MCPGateway() {
                       ))}
                       {server.tools.length > 6 && (
                         <span className="px-2 py-0.5 rounded-md text-[11px] bg-surface-800/60 text-surface-500 border border-surface-700/30 font-mono">
-                          +{server.tools.length - 6} more
+                          {'+'} {server.tools.length - 6} more
                         </span>
                       )}
                     </div>

@@ -2,6 +2,30 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.68 - 2026-12-28
+
+- Deep-UI fixes: publishing a workflow draft activates it, with
+  inline publish errors instead of a silent button; palette nodes
+  no longer land on the trigger; transform fields accept the
+  {"qa": "ok"} object form. /mcp in a browser opens the Studio
+  page again. Prompts can be deleted to Trash from list and
+  detail, and version history shows a loading state. Team and
+  orchestrator dialogs explain the two-active-agents rule and
+  activate drafts inline. Trace, cost, dashboard and telemetry
+  token totals agree, failed calls are labelled excluded,
+  telemetry lists match the 7-day window, logs show dates, and
+  Providers reads the 30-day cost summary instead of the latest
+  50 calls. Chat failures get Retry and View trace, the composer
+  clears the theme toggle, demo chat shows a failed receipt even
+  when no run was created, and guest chat falls back to the
+  operator env key server-side when the stored provider row is
+  missing. Gallery no longer repeats demo templates, the sidebar
+  scroll hint is a small pill, invite button says Create invite
+  link, artifact rows show date and id, pdf artifacts keep their
+  type, eval New Run explains when it is blocked, tool detail can
+  delete, memory sessions show their name, and guest create
+  buttons say Sign in to create.
+
 ## v0.4.67 - 2026-12-28
 
 - Python tool form gains one-click working examples (currency rate

@@ -9,6 +9,7 @@ import RequireWorkspace from '@/components/RequireWorkspace'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
 import CreateModal from '@/components/CreateModal'
+import ActiveAgentsNotice from '@/components/ActiveAgentsNotice'
 import RunSchedules from '@/components/RunSchedules'
 import RunList, { type PublicRun } from '@/components/RunList'
 import { postRunOutcome } from '@/api/runOutcome'
@@ -557,6 +558,7 @@ function TeamsContent({ wsId }: { wsId: string }) {
             </div>
           ) : (
           <>
+          <ActiveAgentsNotice wsId={wsId} agents={agents} kind="team" />
           <div>
             <label className="block text-sm font-medium text-surface-300 mb-1.5">Name</label>
             <input

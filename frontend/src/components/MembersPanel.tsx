@@ -400,7 +400,7 @@ export default function MembersPanel({
                 <option value="admin" disabled={!isOwner}>{isOwner ? 'Admin' : 'Admin (owner only)'}</option>
               </select>
               <button type="submit" disabled={!inviteEmail.includes('@') || sendingInvite} className="btn-primary text-xs py-2 px-3">
-                {sendingInvite ? 'Sending…' : 'Send invite'}
+                {sendingInvite ? 'Creating…' : 'Create invite link'}
               </button>
             </form>
             {inviteError && (

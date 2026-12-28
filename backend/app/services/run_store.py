@@ -512,10 +512,11 @@ def ledger_usage(db: AnyDB, run_id: str) -> dict:
             continue
         prompt_tokens += int(row.get("prompt_tokens") or 0)
         completion_tokens += int(row.get("completion_tokens") or 0)
+        # A stored total of 0 with real prompt/completion parts is a
+        # missing total, not zero spend (#492): fall back to the sum.
         total_tokens += int(
             row.get("total_tokens")
-            if row.get("total_tokens") is not None
-            else (row.get("prompt_tokens") or 0) + (row.get("completion_tokens") or 0)
+            or (row.get("prompt_tokens") or 0) + (row.get("completion_tokens") or 0)
         )
         cost_usd += float(row.get("cost_usd") or 0.0)
     return {

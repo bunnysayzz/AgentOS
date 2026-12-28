@@ -413,7 +413,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
         title="Agents"
         subtitle={isError ? undefined : isLoading ? 'Loading agents…' : `${list.length} agent${list.length !== 1 ? 's' : ''}`}
         workspacePicker
-        actions={isGuest ? (<Link to="/login?next=/agents&reason=Creating+agents+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating agents needs an account"><PlusIcon size={16} />New Agent</Link>) : (<button onClick={openCreate} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Agent</button>)}
+        actions={isGuest ? (<Link to="/login?next=/agents&reason=Creating+agents+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating agents needs an account"><PlusIcon size={16} />Sign in to create</Link>) : (<button onClick={openCreate} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Agent</button>)}
       />
       {isError && list.length > 0 && <StaleBadge onRetry={refetch} />}
       {list.length > 3 && (
@@ -434,7 +434,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
           icon={<BotIcon size={24} />}
           title="No agents yet"
           description="Create your first AI agent"
-          action={isGuest ? (<Link to="/login?next=/agents&reason=Creating+agents+needs+an+account" className="btn-primary">Create Agent</Link>) : (<button onClick={openCreate} className="btn-primary">Create Agent</button>)}
+          action={isGuest ? (<Link to="/login?next=/agents&reason=Creating+agents+needs+an+account" className="btn-primary">Sign in to create</Link>) : (<button onClick={openCreate} className="btn-primary">Create Agent</button>)}
         />
       ) : (
         visible.length === 0 ? (
@@ -652,7 +652,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
               </div>
               )}
               <div>
-                <label className="block text-sm font-medium text-surface-300 mb-1.5">Prompt template <span className="text-surface-500 font-normal">(optional)</span></label>
+                <label className="block text-sm font-medium text-surface-300 mb-1.5">Prompt template{' '}<span className="text-surface-500 font-normal">(optional)</span></label>
                 <select
                   value={promptId}
                   onChange={(e) => handlePromptChange(e.target.value)}

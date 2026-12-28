@@ -633,11 +633,46 @@ async def test_connection(db: AnyDB, provider) -> tuple[bool, str]:
     return success, error or "Connection successful"
 
 
+_ENV_KEY_ATTRS = {
+    "agentrouter": "AGENTROUTER_API_KEY",
+    "openai": "OPENAI_API_KEY",
+    "anthropic": "ANTHROPIC_API_KEY",
+    "google": "GOOGLE_API_KEY",
+    "groq": "GROQ_API_KEY",
+    "mistral": "MISTRAL_API_KEY",
+    "deepseek": "DEEPSEEK_API_KEY",
+    "openrouter": "OPENROUTER_API_KEY",
+}
+
+
+def env_api_key_for_provider(provider) -> str | None:
+    """The operator env key for a provider, server-side only (#493).
+
+    The demo deployment sets AGENTROUTER_API_KEY in env, but the
+    stored provider row can be missing (seed warmup timed out or
+    failed) or undecryptable, and guest chat then 503s as
+    "not configured" while the key sits in env. Callers use this
+    as a per-request override and heal the stored row; the value
+    never reaches a response.
+    """
+    slug = provider.value if hasattr(provider, "value") else str(provider or "")
+    attr = _ENV_KEY_ATTRS.get(slug.lower())
+    if not attr:
+        return None
+    value = str(getattr(settings, attr, "") or "").strip()
+    return value or None
+
+
 def get_api_key_for_provider(provider_config: dict | None) -> str | None:
     """Get the decrypted API key for a provider config."""
-    if provider_config is None:
+    if provider_config is None or not provider_config.get("encrypted_api_key"):
         return None
-    return _decrypt_key(provider_config["encrypted_api_key"])
+    try:
+        return _decrypt_key(provider_config["encrypted_api_key"]) or None
+    except Exception:
+        # A key encrypted under a rotated ENCRYPTION_KEY is not a
+        # usable key; callers fall back to env instead of 500ing.
+        return None
 
 
 async def fetch_provider_models(

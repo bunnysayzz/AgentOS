@@ -104,13 +104,28 @@ export function paletteAddPosition(
   centre: { x: number; y: number },
   existingCount: number,
   pitch: number,
+  existing: { x: number; y: number }[] = [],
 ): { x: number; y: number } {
   const offsets = [0, -1, 1, -2, 2]
   const step = offsets[Math.max(0, existingCount - 1) % offsets.length]
-  return {
+  const pos = {
     x: centre.x - NODE_WIDTH / 2,
     y: centre.y - pitch / 2 + step * pitch,
   }
+  // Never land on an existing node (#488): on a fresh workflow the
+  // trigger sits at the viewport centre, so the first palette add
+  // landed exactly on top of it. Shift right (reading order) until
+  // the new card clears every existing one.
+  const overlaps = (p: { x: number; y: number }) =>
+    existing.some(
+      (e) => Math.abs(e.x - p.x) < NODE_WIDTH && Math.abs(e.y - p.y) < pitch,
+    )
+  let guard = 0
+  while (overlaps(pos) && guard < 20) {
+    pos.x += NODE_WIDTH + 60
+    guard += 1
+  }
+  return pos
 }
 
 /** Named run failure (#453): never the raw abort text. */
@@ -281,6 +296,7 @@ function CanvasDraftPanel({
   onClose,
   publishing,
   discarding,
+  publishError,
 }: {
   review: CanvasDraftReview
   onPublish: () => void
@@ -288,6 +304,7 @@ function CanvasDraftPanel({
   onClose: () => void
   publishing: boolean
   discarding: boolean
+  publishError?: string | null
 }) {
   return (
     <div
@@ -328,16 +345,33 @@ function CanvasDraftPanel({
           ))}
         </div>
       )}
-      <div className="flex flex-wrap gap-2">
+      {publishError && (
+        <p className="text-sm text-red-300" role="alert" data-testid="canvas-publish-error">
+          Could not publish: {publishError} Your draft is still saved. Fix the problem and publish again.
+        </p>
+      )}
+      {review.changes.length === 0 && (
+        <p className="text-sm text-surface-400">
+          Publish is disabled because the draft matches the live workflow. Edit a node first, then review again.
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={onPublish}
           disabled={publishing || review.changes.length === 0}
+          aria-busy={publishing}
           className="btn-primary h-9 px-3 text-[13px] disabled:opacity-50"
           data-testid="canvas-draft-publish"
         >
-          {publishing ? 'Publishing…' : 'Publish draft'}
+          {publishing ? (
+            <span className="inline-flex items-center gap-2">
+              <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" aria-hidden="true" />
+              Publishing…
+            </span>
+          ) : 'Publish draft'}
         </button>
+        {publishing && <span className="text-xs text-surface-400" aria-live="polite">Publishing the draft, please wait.</span>}
         <button
           type="button"
           onClick={onDiscard}
@@ -670,9 +704,12 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
     [saveDraftFields],
   )
 
+  const [publishError, setPublishError] = useState<string | null>(null)
   const publishDraft = useMutation({
     mutationFn: () => api.post(`${draftPath}/publish`).then((r) => r.data),
+    onMutate: () => setPublishError(null),
     onSuccess: () => {
+      setPublishError(null)
       setReviewOpen(false)
       setDraftFields({})
       pendingDraftFieldsRef.current = {}
@@ -681,7 +718,12 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
       qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
       toast.success('Draft published', 'The live workflow now uses the canvas you reviewed.')
     },
-    onError: (err: unknown) => toast.error('Could not publish draft', apiErrorMessage(err)),
+    onError: (err: unknown) => {
+      // Inline in the panel, not only a toast (#488): a missed toast
+      // read as "Publish does nothing".
+      setPublishError(apiErrorMessage(err))
+      toast.error('Could not publish draft', apiErrorMessage(err))
+    },
   })
 
   const discardDraft = useMutation({
@@ -945,7 +987,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           })
         : { x: 80, y: 80 }
       const pitch = rowPitchForNodeType(type)
-      const position = paletteAddPosition(centre, state.nodes.length, pitch)
+      const position = paletteAddPosition(centre, state.nodes.length, pitch, state.nodes.map((n) => n.position))
       addNode(type, position)
       afterLayoutSettles(() => {
         const zoom = reactFlow.getZoom() || 1
@@ -1381,6 +1423,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           onClose={() => setReviewOpen(false)}
           publishing={publishDraft.isPending}
           discarding={discardDraft.isPending}
+          publishError={publishError}
         />
       )}
 

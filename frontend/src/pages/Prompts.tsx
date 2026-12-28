@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeftIcon, ChevronRightIcon, CodeIcon, EyeIcon, FileTextIcon, HistoryIcon, MessageSquareIcon, PlusIcon, RotateCcwIcon, SearchIcon } from '@/components/Icons'
+import { ArrowLeftIcon, ChevronRightIcon, CodeIcon, EyeIcon, FileTextIcon, HistoryIcon, MessageSquareIcon, PlusIcon, RotateCcwIcon, SearchIcon, Trash2Icon } from '@/components/Icons'
+import { confirm } from '@/stores/confirmStore'
+import { toast } from '@/stores/toastStore'
+import { apiErrorMessage } from '@/types/api'
+import { deletedWithUndo } from '@/utils/trash'
 import api from '@/services/api'
 import { fetchPrompts, isGraphQLUnauthenticatedError } from '@/services/graphql'
 import { raceTransports } from '@/utils/raceTransports'
@@ -98,7 +102,7 @@ function PromptsContent({ wsId }: { wsId: string }) {
     staleTime: 30_000,
   })
 
-  const { data: versions, isError: versionsError } = useQuery({
+  const { data: versions, isError: versionsError, isLoading: versionsLoading } = useQuery({
     queryKey: keys.promptVersions(detailId),
     queryFn: () => api.get(`/prompts/${detailId}/versions`).then((r) => r.data),
     enabled: !!detailId,
@@ -162,6 +166,37 @@ function PromptsContent({ wsId }: { wsId: string }) {
     onSuccess: () => { qc.invalidateQueries({ queryKey: keys.promptVersions(detailId) }); qc.invalidateQueries({ queryKey: keys.prompts(wsId) }) },
   })
 
+  // Delete to Trash (#490): the endpoint existed, the page never
+  // called it, so a prompt could not be cleaned up anywhere.
+  const { mutate: deletePrompt, isPending: deletingPrompt } = useMutation({
+    mutationFn: (prompt: Prompt) => api.delete(`/prompts/${prompt.id}`).then((r) => r.data),
+    onSuccess: (_data, prompt) => {
+      qc.setQueryData<Prompt[]>(keys.prompts(wsId), (old) =>
+        Array.isArray(old) ? old.filter((x) => x.id !== prompt.id) : old,
+      )
+      qc.invalidateQueries({ queryKey: keys.prompts(wsId) })
+      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
+      if (detailId === prompt.id) setDetailId(null)
+      deletedWithUndo({
+        workspaceId: wsId, type: 'prompt', id: prompt.id,
+        title: 'Prompt moved to trash',
+        message: `"${prompt.name}" can be restored from Trash.`,
+        onRestored: () => {
+          qc.invalidateQueries({ queryKey: keys.prompts(wsId) })
+          qc.invalidateQueries({ queryKey: keys.trash(wsId) })
+        },
+      })
+    },
+    onError: (err: unknown) => toast.error('Could not delete prompt', apiErrorMessage(err)),
+  })
+  const confirmDeletePrompt = (prompt: Prompt) =>
+    confirm.danger(
+      'Delete prompt?',
+      `Delete "${prompt.name}"? It moves to Trash and can be restored there.`,
+      async () => deletePrompt(prompt),
+      'Delete prompt',
+    )
+
   const [renderVars, setRenderVars] = useState('{\n  "role": "expert"\n}')
   const [renderResult, setRenderResult] = useState<string | null>(null)
   const [renderError, setRenderError] = useState<string | null>(null)
@@ -212,7 +247,20 @@ function PromptsContent({ wsId }: { wsId: string }) {
         <button onClick={() => setDetailId(null)} className="inline-flex items-center gap-1.5 text-sm text-surface-400 hover:text-surface-200"><ArrowLeftIcon size={14} />Back</button>
         <div className="flex items-start justify-between">
           <div><h1 className="text-2xl font-bold">{p.name}</h1><p className="text-surface-400 text-sm mt-1">{p.description || p.slug}</p></div>
-          <span className="chip">v{p.current_version}</span>
+          <div className="flex items-center gap-2">
+            <span className="chip">v{p.current_version}</span>
+            {!isGuest && canWrite && (
+              <button
+                type="button"
+                onClick={() => confirmDeletePrompt(p)}
+                disabled={deletingPrompt}
+                className="btn-secondary flex items-center gap-2 text-sm text-red-400 hover:text-red-300"
+                data-testid="prompt-delete"
+              >
+                <Trash2Icon size={14} /> {deletingPrompt ? 'Deleting…' : 'Delete'}
+              </button>
+            )}
+          </div>
         </div>
         <div className="glass-panel p-5">
           <div className="flex items-center justify-between mb-3">
@@ -246,8 +294,14 @@ function PromptsContent({ wsId }: { wsId: string }) {
           </div>
           {versionsError ? (
             <p className="text-sm text-red-400">Could not load version history. Try going back and opening it again.</p>
+          ) : versionsLoading ? (
+            <p className="text-sm text-surface-400" aria-busy="true">Loading version history…</p>
           ) : vers.length === 0 ? (
-            <p className="text-sm text-surface-400">No versions yet.</p>
+            <p className="text-sm text-surface-400">
+              {p.current_version > 0
+                ? `Version history did not return v${p.current_version}. Go back and open this prompt again.`
+                : 'No versions yet.'}
+            </p>
           ) : null}
           <div className="space-y-2">
             {vers.map((v) => (
@@ -351,7 +405,7 @@ function PromptsContent({ wsId }: { wsId: string }) {
         title="Prompt Registry"
         subtitle={isError ? undefined : isLoading ? 'Loading prompts…' : `${list.length} prompt${list.length !== 1 ? 's' : ''}`}
         workspacePicker
-        actions={isGuest ? (<Link to="/login?next=/prompts&reason=Creating+prompts+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating prompts needs an account"><PlusIcon size={16} />New Prompt</Link>) : canWrite ? (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Prompt</button>) : undefined}
+        actions={isGuest ? (<Link to="/login?next=/prompts&reason=Creating+prompts+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating prompts needs an account"><PlusIcon size={16} />Sign in to create</Link>) : canWrite ? (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Prompt</button>) : undefined}
       />
       {isError && list.length > 0 && <StaleBadge onRetry={refetch} />}
       <div className="relative max-w-sm">
@@ -367,7 +421,7 @@ function PromptsContent({ wsId }: { wsId: string }) {
           icon={<MessageSquareIcon size={24} />}
           title={list.length === 0 ? 'No prompts yet' : 'No matching prompts'}
           description={list.length === 0 ? 'Create your first prompt template' : 'Nothing matches that search. Try a different word.'}
-          action={isGuest ? (<Link to="/login?next=/prompts&reason=Creating+prompts+needs+an+account" className="btn-primary">Create Prompt</Link>) : canWrite ? (<button onClick={() => setShowCreate(true)} className="btn-primary">Create Prompt</button>) : undefined}
+          action={isGuest ? (<Link to="/login?next=/prompts&reason=Creating+prompts+needs+an+account" className="btn-primary">Sign in to create</Link>) : canWrite ? (<button onClick={() => setShowCreate(true)} className="btn-primary">Create Prompt</button>) : undefined}
         />
       ) : (
         <div className="grid gap-3">{filteredList.map((p) => (
@@ -376,7 +430,22 @@ function PromptsContent({ wsId }: { wsId: string }) {
               <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-500/20 to-amber-600/20 border border-amber-500/10 flex items-center justify-center"><ItemIcon kind="prompt" name={p.name} category={p.slug} description={p.description} size={18} className="text-amber-400" /></div>
               <div className="min-w-0"><p className="font-medium truncate group-hover:text-amber-400 transition-colors">{p.name}</p><p className="text-xs text-surface-500">/{p.slug} · v{p.current_version}</p></div>
             </div>
-            <ChevronRightIcon size={16} className="text-surface-500 opacity-0 group-hover:opacity-100 transition-opacity" />
+            <div className="flex items-center gap-1 flex-shrink-0">
+              {!isGuest && canWrite && (
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); confirmDeletePrompt(p) }}
+                  disabled={deletingPrompt}
+                  className="p-1.5 rounded-lg text-surface-500 hover:text-red-400 hover:bg-red-500/10 transition-all"
+                  title="Delete prompt"
+                  aria-label={`Delete prompt ${p.name}`}
+                  data-testid={`prompt-delete-${p.id}`}
+                >
+                  <Trash2Icon size={14} />
+                </button>
+              )}
+              <ChevronRightIcon size={16} className="text-surface-500 opacity-0 group-hover:opacity-100 transition-opacity" />
+            </div>
           </div>
         ))}</div>
       )}

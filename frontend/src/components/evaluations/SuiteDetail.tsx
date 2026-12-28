@@ -31,6 +31,14 @@ export default function SuiteDetail({
   // A suite linked to an agent preselects it: one click runs the
   // suite against the agent it was written for.
   const linkedAgent = agents.find((a) => a.id === suite?.agent_id)
+  const caseCount = suite?.test_cases?.length ?? 0
+  const runBlockedReason = !suite
+    ? null
+    : caseCount === 0
+      ? 'Add at least one test case above before running this suite.'
+      : !runAgentId && !linkedAgent
+        ? 'Pick an agent below before starting a run.'
+        : null
   useEffect(() => {
     setRunAgentId(suite?.agent_id ?? '')
   }, [suite?.id, suite?.agent_id])
@@ -138,7 +146,8 @@ export default function SuiteDetail({
                     () => {},
                   )
                 }}
-                disabled={creatingRun}
+                disabled={creatingRun || !!runBlockedReason}
+                title={runBlockedReason || undefined}
                 className="btn-secondary text-xs py-1.5 px-3 flex items-center gap-1"
               >
                 {creatingRun ? <div className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <PlayIcon size={12} />}
@@ -146,6 +155,9 @@ export default function SuiteDetail({
               </button>
             </div>
 
+            {runBlockedReason && (
+              <p className="text-xs text-amber-300 mb-2" data-testid="eval-new-run-reason">{runBlockedReason}</p>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
               <select value={runAgentId} onChange={(e) => setRunAgentId(e.target.value)} className="select-field text-sm" aria-label="Agent for new run">
                 <option value="">{linkedAgent ? `Agent: ${linkedAgent.name} (linked)` : 'Agent: none'}</option>

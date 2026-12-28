@@ -417,8 +417,15 @@ async def get_execution_trace(db: AnyDB, execution_id: str) -> dict | None:
     # run row did not have. The rows stay listed below with their
     # is_error flag, only the totals skip them.
     ledger_tokens = sum(
-        c.get("total_tokens") or 0 for c in llm_calls if not c.get("is_error")
+        mcp_service.call_total_tokens(c) for c in llm_calls if not c.get("is_error")
     )
+    # Failed attempts stay listed; their tokens are excluded from
+    # spend, and the payload says so instead of a bare "Totals
+    # agree" next to a 94-token row and a 0-token header (#492).
+    excluded_error_tokens = sum(
+        mcp_service.call_total_tokens(c) for c in llm_calls if c.get("is_error")
+    )
+    excluded_error_calls = sum(1 for c in llm_calls if c.get("is_error"))
     ledger_cost = round(
         float(sum(c.get("cost_usd") or 0 for c in llm_calls if not c.get("is_error"))), 8
     )
@@ -455,7 +462,7 @@ async def get_execution_trace(db: AnyDB, execution_id: str) -> dict | None:
                 "agent_id": c.get("agent_id"),
                 "prompt_tokens": c.get("prompt_tokens", 0),
                 "completion_tokens": c.get("completion_tokens", 0),
-                "total_tokens": c.get("total_tokens", 0),
+                "total_tokens": mcp_service.call_total_tokens(c),
                 "cost_usd": c.get("cost_usd", 0),
                 "cost_known": c.get("cost_known", True),
                 "cost_source": c.get("cost_source", "table"),
@@ -480,6 +487,8 @@ async def get_execution_trace(db: AnyDB, execution_id: str) -> dict | None:
             # in, so a drift between them is visible, not averaged away.
             "tokens": ledger_tokens,
             "cost_usd": ledger_cost,
+            "excluded_error_tokens": excluded_error_tokens,
+            "excluded_error_calls": excluded_error_calls,
             # The badge is a real comparison, on cost and on tokens:
             # a missing source used to count as agreement (a zero on
             # any side passed), so a run with no graph nodes showed

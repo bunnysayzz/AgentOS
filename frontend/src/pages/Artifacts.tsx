@@ -189,7 +189,7 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
         title="Artifacts"
         subtitle={`${list.length} artifact${list.length !== 1 ? 's' : ''}`}
         workspacePicker
-        actions={isGuest ? (<Link to="/login?next=/artifacts&reason=Creating+artifacts+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating artifacts needs an account"><PlusIcon size={16} />New Artifact</Link>) : canWrite ? (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Artifact</button>) : undefined}
+        actions={isGuest ? (<Link to="/login?next=/artifacts&reason=Creating+artifacts+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating artifacts needs an account"><PlusIcon size={16} />Sign in to create</Link>) : canWrite ? (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Artifact</button>) : undefined}
       />
 
       <div className="flex flex-wrap gap-2 items-center">
@@ -218,7 +218,7 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
           <div key={a.id} onClick={() => setDetailId(a.id)} className="card flex items-center justify-between group cursor-pointer">
             <div className="flex items-center gap-4">
               <div className="w-10 h-10 rounded-xl bg-surface-800 border border-surface-700/50 flex items-center justify-center">{contentTypeIcon(a.content_type)}</div>
-              <div><p className="font-medium group-hover:text-primary-400 transition-colors">{a.name}</p><p className="text-xs text-surface-500">{a.content_type} · v{a.version} · {a.size_bytes > 1024 ? `${(a.size_bytes / 1024).toFixed(1)} KB` : `${a.size_bytes} B`}</p></div>
+              <div><p className="font-medium group-hover:text-primary-400 transition-colors">{a.name}</p><p className="text-xs text-surface-500">{a.content_type} · v{a.version} · {a.size_bytes > 1024 ? `${(a.size_bytes / 1024).toFixed(1)} KB` : `${a.size_bytes} B`} · {new Date(a.created_at).toLocaleDateString()} · id {a.id.slice(0, 8)}</p></div>
             </div>
             <div className="flex items-center gap-1 flex-shrink-0">
               <button

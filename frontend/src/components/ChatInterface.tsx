@@ -895,7 +895,9 @@ export default function ChatInterface({
       invalidateSpend()
 
       if (streamError) {
-        setMessages((prev) => prev.map((m) => m.id === assistantId ? { ...m, content: m.content || `Error: ${streamError}`, is_error: !m.content } : m))
+        // Provider failure (#493): same Retry/trace affordances as a
+        // stopped message, not just a receipt and Copy.
+        setMessages((prev) => prev.map((m) => m.id === assistantId ? { ...m, content: m.content || `Error: ${streamError}`, is_error: true, retryContent: content } : m))
         toast.error('Chat error', streamError)
       }
       pendingRef.current = null
@@ -908,7 +910,7 @@ export default function ChatInterface({
       pendingRef.current = null
       setPendingId(null)
     },
-    onError: (err: unknown) => {
+    onError: (err: unknown, content: string) => {
       invalidateSpend()
       const pid = pendingRef.current
       pendingRef.current = null
@@ -919,9 +921,9 @@ export default function ChatInterface({
       // far as the inspector is concerned: report it, without a run id.
       if (isRunChat) onRunEvent?.({ type: 'run_failed', error: errorMsg })
       if (pid) {
-        setMessages((prev) => prev.map((m) => m.id === pid ? { ...m, content: m.content || `Error: ${errorMsg}`, is_error: !m.content } : m))
+        setMessages((prev) => prev.map((m) => m.id === pid ? { ...m, content: m.content || `Error: ${errorMsg}`, is_error: true, retryContent: content } : m))
       } else {
-        setMessages((prev) => [...prev, { id: `err-${Date.now()}`, role: 'assistant', content: `Error: ${errorMsg}`, is_error: true }])
+        setMessages((prev) => [...prev, { id: `err-${Date.now()}`, role: 'assistant', content: `Error: ${errorMsg}`, is_error: true, retryContent: content }])
       }
       toast.error('Chat error', errorMsg)
     },
@@ -1160,9 +1162,9 @@ export default function ChatInterface({
               {/* Stopped reply (#451): partial text stays, labelled,
                   with a Retry that resends the last user message.
                   Copy above still works on the partial text. */}
-              {msg.stopped && pendingId !== msg.id && (
+              {(msg.stopped || msg.is_error) && pendingId !== msg.id && (
                 <div className="mt-2 flex items-center gap-2">
-                  <span className="text-[11px] font-medium text-surface-500" data-testid="chat-stopped-label">Stopped</span>
+                  <span className="text-[11px] font-medium text-surface-500" data-testid="chat-stopped-label">{msg.stopped ? 'Stopped' : 'Failed'}</span>
                   {msg.retryContent && (
                     <button
                       type="button"
@@ -1173,6 +1175,15 @@ export default function ChatInterface({
                     >
                       Retry
                     </button>
+                  )}
+                  {msg.runId && (
+                    <a
+                      href={`/graphs?execution=${encodeURIComponent(msg.runId)}`}
+                      className="btn-secondary text-xs py-1 px-2.5"
+                      data-testid="chat-view-trace"
+                    >
+                      View trace
+                    </a>
                   )}
                 </div>
               )}
@@ -1201,7 +1212,7 @@ export default function ChatInterface({
                 </div>
               )}
               {/* Copy button for finished bot messages */}
-              {msg.role === 'assistant' && !msg.is_error && msg.content && msg.id !== 'welcome' && pendingId !== msg.id && (
+              {msg.role === 'assistant' && msg.content && msg.id !== 'welcome' && pendingId !== msg.id && (
                 <button
                   onClick={() => handleCopy(msg.id, msg.content)}
                   className="absolute top-2 right-2 opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 icon-btn"
@@ -1231,7 +1242,7 @@ export default function ChatInterface({
       </div>
 
       {/* Input Area */}
-      <div className="border-t border-surface-700/20 bg-surface-800/15 p-3 sm:p-4">
+      <div className="border-t border-surface-700/20 bg-surface-800/15 p-3 sm:p-4 pr-20 sm:pr-20">
         {/* Guests never chat through the MCP gateway (it needs a signed-in
             account now): point them at the demo agents instead of leaving
             a dead "Configure a provider first" input. */}

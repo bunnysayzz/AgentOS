@@ -93,16 +93,32 @@ async def create_artifact(
             f"Artifact exceeds the {limit // (1024 * 1024)} MB size limit set in Admin Settings.",
             status_code=400,
         )
+    # A .pdf named artifact stored as text/plain (#494) breaks
+    # preview/download typing. The extension wins over a generic
+    # or plain-text declaration; an explicit specific type stays.
+    content_type = artifact_in.content_type
+    ext = artifact_in.name.rsplit(".", 1)[-1].lower() if "." in artifact_in.name else ""
+    inferred = {
+        "pdf": "application/pdf", "json": "application/json",
+        "md": "text/markdown", "csv": "text/csv", "html": "text/html",
+        "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
+        "gif": "image/gif", "svg": "image/svg+xml", "zip": "application/zip",
+        "txt": "text/plain", "yaml": "text/yaml", "yml": "text/yaml",
+    }.get(ext)
+    if inferred and content_type in (
+        None, "", "text/plain", "application/octet-stream",
+    ) and inferred != "text/plain":
+        content_type = inferred
     checksum = _compute_checksum(data) if data else None
     storage_backend = None
     storage_path = _build_storage_path(str(workspace_id), artifact_in.name, 1)
     if data:
         storage_backend, storage = object_storage.get_object_storage(db)
-        storage.upload_file(storage_path, data, artifact_in.content_type)
+        storage.upload_file(storage_path, data, content_type)
     artifact = stamp({
         "workspace_id": str(workspace_id),
         "name": artifact_in.name,
-        "content_type": artifact_in.content_type,
+        "content_type": content_type,
         "storage_path": storage_path,
         "size_bytes": len(data) if data else 0,
         "checksum": checksum,

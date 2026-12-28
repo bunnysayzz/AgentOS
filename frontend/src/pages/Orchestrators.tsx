@@ -13,6 +13,7 @@ import RequireWorkspace from '@/components/RequireWorkspace'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
 import CreateModal from '@/components/CreateModal'
+import ActiveAgentsNotice from '@/components/ActiveAgentsNotice'
 import RunList, { type PublicRun } from '@/components/RunList'
 import { postRunOutcome } from '@/api/runOutcome'
 import RunSchedules from '@/components/RunSchedules'
@@ -598,6 +599,7 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
             </>
           }
         >
+          <ActiveAgentsNotice wsId={wsId} agents={agents} kind="orchestrator" />
           <div>
             <label className="block text-sm font-medium text-surface-300 mb-1.5">Name</label>
             <input
