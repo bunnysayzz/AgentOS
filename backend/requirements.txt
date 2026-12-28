@@ -49,7 +49,7 @@ boto3>=1.45.3
 ### Security
 # Linear-time regex for tool-author patterns: a schema pattern can
 # never backtrack the runtime, whatever the model sends.
-google-re2>=1.1
+google-re2>=1.1.20261208
 cryptography>=43.0.0
 orjson>=3.10.0
 # Two-factor auth (TOTP): pyotp for RFC 6238 codes, segno for the
