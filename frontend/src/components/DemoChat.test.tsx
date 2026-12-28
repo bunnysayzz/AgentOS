@@ -360,7 +360,7 @@ describe('DemoChat', () => {
     expect(await screen.findByText(/provider did not answer/i)).toBeInTheDocument()
     expect(screen.getByText('half a reply')).toBeInTheDocument()
     expect(screen.getByTestId('demo-chat-error-receipt').textContent).toBe(
-      'failed Receipt · 1,976 tokens · $0.00039 · run 12345678',
+      'failed Receipt · 1,976 tokens · $0.00039 · run 12345678 · View trace',
     )
   })
 })

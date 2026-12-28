@@ -1,9 +1,10 @@
 import { memo } from 'react'
 import { Handle, Position, useStore, type NodeProps } from '@xyflow/react'
 import {
-  BotIcon, ClockIcon, CodeIcon, CopyIcon, DatabaseIcon, GitBranchIcon, GlobeIcon,
-  LayersIcon, LinkIcon, MessageSquareIcon, RefreshCwIcon, RouteIcon, SendIcon,
-  ShieldCheckIcon, ShieldIcon, TrashIcon, UsersIcon, WorkflowIcon, ZapIcon,
+  ActivityIcon, ArchiveIcon, BotIcon, ClockIcon, CodeIcon, CopyIcon, DatabaseIcon, FileTextIcon,
+  GitBranchIcon, GlobeIcon, LayersIcon, LinkIcon, MessageSquareIcon, RefreshCwIcon,
+  RouteIcon, SendIcon, ShieldCheckIcon, ShieldIcon, TrashIcon, UsersIcon,
+  WorkflowIcon, WrenchIcon, ZapIcon,
 } from '@/components/Icons'
 import { GROUP_BORDER, TRIGGER_NODE_ID, type CanvasNodeData } from '@/types/canvas'
 import { normalizeSwitchCases } from '@/utils/switchCases'
@@ -27,6 +28,15 @@ function GroupIcon({ group, nodeType }: { group: string | null; nodeType: string
     approval: <ShieldCheckIcon size={size} />,
     message: <MessageSquareIcon size={size} />,
     trigger: <ZapIcon size={size} />,
+    prompt: <FileTextIcon size={size} />,
+    tool: <WrenchIcon size={size} />,
+    transform: <ActivityIcon size={size} />,
+    orchestrator: <RouteIcon size={size} />,
+    sub_workflow: <WorkflowIcon size={size} />,
+    wait: <ClockIcon size={size} />,
+    deliver: <SendIcon size={size} />,
+    artifact: <ArchiveIcon size={size} />,
+    guardrail: <ShieldCheckIcon size={size} />,
   }
   if (byType[nodeType]) return <>{byType[nodeType]}</>
   switch (group) {
@@ -439,10 +449,13 @@ function configuredSummary(d: CanvasNodeData): string {
     case 'merge':
       return `mode: ${String(cfg.mode || 'append')}${cfg.wait_for_all === false ? ', first branch wins' : ''}`
     case 'transform': {
-      const fields = (cfg.fields as { key?: string }[] | undefined) || []
-      return fields.length > 0
-        ? `sets ${fields.map((f) => String(f?.key || '')).filter(Boolean).join(', ')}`
-        : 'no fields'
+      const raw = cfg.fields
+      const keys = Array.isArray(raw)
+        ? raw.map((f) => String((f as { key?: string })?.key || '')).filter(Boolean)
+        : raw && typeof raw === 'object'
+          ? Object.keys(raw as Record<string, unknown>)
+          : []
+      return keys.length > 0 ? `sets ${keys.join(', ')}` : 'no fields'
     }
     case 'wait':
       return cfg.seconds ? `wait ${String(cfg.seconds)}s` : cfg.until ? `wait until ${String(cfg.until)}` : 'no wait set'

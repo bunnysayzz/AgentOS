@@ -24,9 +24,11 @@ const MODELS = {
     { id: '2', model_name: 'claude-3-5-sonnet', provider: 'anthropic', input_price_per_1k: 0.03, output_price_per_1k: 0.04, is_active: true },
   ],
 }
-const CALLS = [
-  { id: 'c1', cost_usd: 0.5, prompt_tokens: 100, completion_tokens: 50 },
-]
+// Cost summary shape (#492): the card reads /mcp/costs, not the
+// latest-50 calls list.
+const CALLS = {
+  summary: { total_calls: 1, total_tokens: 150, total_cost_usd: 0.5 },
+}
 
 describe('ModelCatalog counts', () => {
   beforeEach(() => {

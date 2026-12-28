@@ -31,6 +31,16 @@ export default function SuiteDetail({
   // A suite linked to an agent preselects it: one click runs the
   // suite against the agent it was written for.
   const linkedAgent = agents.find((a) => a.id === suite?.agent_id)
+  const caseCount = suite?.test_cases?.length ?? 0
+  // Only a case-less suite cannot run. An unpicked agent is fine:
+  // the run falls back to the suite/default agent server-side, so
+  // that is a hint, not a block.
+  const runBlockedReason = suite && caseCount === 0
+    ? 'Add at least one test case above before running this suite.'
+    : null
+  const runHint = suite && caseCount > 0 && !runAgentId && !linkedAgent
+    ? 'No agent picked: the run uses the default agent. Pick one below to run against a specific agent.'
+    : null
   useEffect(() => {
     setRunAgentId(suite?.agent_id ?? '')
   }, [suite?.id, suite?.agent_id])
@@ -138,7 +148,8 @@ export default function SuiteDetail({
                     () => {},
                   )
                 }}
-                disabled={creatingRun}
+                disabled={creatingRun || !!runBlockedReason}
+                title={runBlockedReason || undefined}
                 className="btn-secondary text-xs py-1.5 px-3 flex items-center gap-1"
               >
                 {creatingRun ? <div className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <PlayIcon size={12} />}
@@ -146,6 +157,12 @@ export default function SuiteDetail({
               </button>
             </div>
 
+            {runBlockedReason && (
+              <p className="text-xs text-amber-300 mb-2" data-testid="eval-new-run-reason">{runBlockedReason}</p>
+            )}
+            {runHint && (
+              <p className="text-xs text-surface-500 mb-2" data-testid="eval-new-run-hint">{runHint}</p>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
               <select value={runAgentId} onChange={(e) => setRunAgentId(e.target.value)} className="select-field text-sm" aria-label="Agent for new run">
                 <option value="">{linkedAgent ? `Agent: ${linkedAgent.name} (linked)` : 'Agent: none'}</option>

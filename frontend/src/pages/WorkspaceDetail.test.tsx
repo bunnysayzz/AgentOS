@@ -411,7 +411,7 @@ describe('WorkspaceDetail - team invites', () => {
     expect(screen.getByText(/Pending invites \(1\)/)).toBeInTheDocument()
 
     await user.type(screen.getByLabelText('Invite email'), 'new@example.com')
-    await user.click(screen.getByRole('button', { name: /send invite/i }))
+    await user.click(screen.getByRole('button', { name: /create invite link/i }))
 
     await waitFor(() => {
       expect(api.post).toHaveBeenCalledWith('/workspaces/ws-1/team/invites', { email: 'new@example.com', role: 'member' })
@@ -424,7 +424,7 @@ describe('WorkspaceDetail - team invites', () => {
     renderDetail()
 
     await user.type(await screen.findByLabelText('Invite email'), 'new@example.com')
-    await user.click(screen.getByRole('button', { name: /send invite/i }))
+    await user.click(screen.getByRole('button', { name: /create invite link/i }))
 
     expect(await screen.findByText('Invite link, copy it now. It is only shown once.')).toBeInTheDocument()
     expect(screen.getByText(/\/invite\/tok-abc/)).toBeInTheDocument()

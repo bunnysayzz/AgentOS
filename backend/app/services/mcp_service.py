@@ -2834,6 +2834,20 @@ def _cost_rows_for(db: AnyDB, workspace_ids: list[str] | None, days: int) -> lis
     return rows
 
 
+def call_total_tokens(row: dict) -> int:
+    """One ledger row's tokens (#492).
+
+    Some rows carry total_tokens 0 with real prompt/completion
+    parts (a provider that reported usage in parts only). Summing
+    the stored total alone read those calls as 0 tokens in the
+    trace header and cost cards while the call rows showed 94.
+    """
+    return int(
+        row.get("total_tokens")
+        or (row.get("prompt_tokens") or 0) + (row.get("completion_tokens") or 0)
+    )
+
+
 async def get_cost_summary(
     db: AnyDB, workspace_id: str | None = None, days: int = 30,
     workspace_ids: list[str] | None = None,
@@ -2854,7 +2868,7 @@ async def get_cost_summary(
     total_calls = len(rows)
     total_prompt = sum(r.get("prompt_tokens") or 0 for r in rows)
     total_completion = sum(r.get("completion_tokens") or 0 for r in rows)
-    total_tokens = sum(r.get("total_tokens") or 0 for r in rows)
+    total_tokens = sum(call_total_tokens(r) for r in rows)
     total_cost = float(sum(r.get("cost_usd") or 0 for r in rows))
 
     return {
@@ -2882,7 +2896,7 @@ async def get_cost_by_provider(
         prov = r.get("provider") or "unknown"
         entry = agg.setdefault(prov, {"calls": 0, "tokens": 0, "cost_usd": 0.0})
         entry["calls"] += 1
-        entry["tokens"] += r.get("total_tokens") or 0
+        entry["tokens"] += call_total_tokens(r)
         entry["cost_usd"] += r.get("cost_usd") or 0
     result = [
         {"provider": k, "calls": v["calls"], "tokens": v["tokens"], "cost_usd": round(v["cost_usd"], 8)}
@@ -2906,7 +2920,7 @@ async def get_cost_by_model(
         key = (r.get("model_name") or "unknown", r.get("provider") or "unknown")
         entry = agg.setdefault(key, {"calls": 0, "tokens": 0, "cost_usd": 0.0})
         entry["calls"] += 1
-        entry["tokens"] += r.get("total_tokens") or 0
+        entry["tokens"] += call_total_tokens(r)
         entry["cost_usd"] += r.get("cost_usd") or 0
     result = [
         {"model": k[0], "provider": k[1], "calls": v["calls"], "tokens": v["tokens"], "cost_usd": round(v["cost_usd"], 8)}

@@ -392,6 +392,13 @@ function ToolsContent({ wsId }: { wsId: string }) {
                 >
                   {tool.is_active === false ? 'Enable' : 'Disable'}
                 </button>
+                <button
+                  onClick={() => confirm.danger('Delete Tool?', `Delete "${tool.name}"? Workspace tools move to Trash and can be restored there. Agent bindings are removed either way.`, async () => { removeTool(tool.id); setDetailId(null) })}
+                  className="btn-secondary text-sm text-red-400 hover:text-red-300 flex items-center gap-1.5"
+                  data-testid="tool-delete-detail"
+                >
+                  <Trash2Icon size={14} /> Delete
+                </button>
               </>
             )}
           </div>
@@ -493,7 +500,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
         title="Tools"
         subtitle={isError ? undefined : isLoading ? 'Loading tools…' : `${shownCount} tool${shownCount !== 1 ? 's' : ''}`}
         workspacePicker
-        actions={isGuest ? (<Link to="/login?next=/tools&reason=Creating+tools+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating tools needs an account"><PlusIcon size={16} />New Tool</Link>) : canAdmin ? (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Tool</button>) : undefined}
+        actions={isGuest ? (<Link to="/login?next=/tools&reason=Creating+tools+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating tools needs an account"><PlusIcon size={16} />Sign in to create</Link>) : canAdmin ? (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Tool</button>) : undefined}
       />
 
       {/* Tabs + Search */}

@@ -1952,6 +1952,11 @@ async def _run_workflow_transform(
     """
     config = node.get("config") or {}
     fields = config.get("fields") or []
+    if isinstance(fields, dict):
+        # The inspector JSON box invites {"qa": "ok"} (#488); the
+        # stored shape is a key/value list. Accept the object form
+        # instead of silently setting nothing.
+        fields = [{"key": k, "value": v} for k, v in fields.items()]
     base: dict = {}
     raw_input = config.get("input") or config.get("params")
     if raw_input:

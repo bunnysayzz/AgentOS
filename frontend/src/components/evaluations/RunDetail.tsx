@@ -121,7 +121,7 @@ export default function RunDetail({
             <div className="p-3 rounded-xl bg-surface-800/50 border border-surface-700/30 col-span-2 sm:col-span-1">
               <p className="text-[11px] text-surface-500">Sample size</p>
               <p className="text-sm font-medium text-surface-100 mt-1">
-                n = {(run.summary.per_case?.length ?? run.summary.total)} cases x k={run.summary.repeat_k ?? 1} trials
+                n = {(run.summary.per_case?.length ?? run.summary.total)} {(run.summary.per_case?.length ?? run.summary.total) === 1 ? 'case' : 'cases'} x k={run.summary.repeat_k ?? 1} {(run.summary.repeat_k ?? 1) === 1 ? 'trial' : 'trials'}
                 {(run.summary.per_case?.length ?? 0) > 0 && (
                   <> ({run.summary.per_case!.reduce((sum, c) => sum + c.trials, 0)} trials total)</>
                 )}

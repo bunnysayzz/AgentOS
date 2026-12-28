@@ -702,7 +702,10 @@ def _is_demo_agent(db: AnyDB, agent: dict) -> bool:
     if not workspace_id:
         return False
     ws = db.get(WORKSPACES, str(workspace_id))
-    return bool(ws and ws.get("is_demo"))
+    # demo_seed marks a signed-in user's seeded copy (#494): its
+    # flagship agents were published by the seed, so five copies
+    # showed the same three templates five times in the gallery.
+    return bool(ws and (ws.get("is_demo") or ws.get("demo_seed")))
 
 
 def _enrich_gallery_agent(db: AnyDB, agent: dict) -> dict:
@@ -749,6 +752,23 @@ async def list_published_agents(
         if view is not None:
             views.append(view)
     views.sort(key=lambda r: r.get("published_at") or "", reverse=True)
+    # Identical templates published from several seeded copies are
+    # one gallery entry, newest wins (#494). Distinct agents that
+    # merely share a name but differ in prompt stay listed.
+    seen_templates: set[tuple] = set()
+    deduped = []
+    for view in views:
+        key = (
+            str(view.get("name") or "").strip().lower(),
+            str(view.get("system_prompt") or ""),
+            str(view.get("model_provider") or ""),
+            str(view.get("model_name") or ""),
+        )
+        if key in seen_templates:
+            continue
+        seen_templates.add(key)
+        deduped.append(view)
+    views = deduped
     total = len(views)
     start = (page - 1) * page_size
     return views[start : start + page_size], total

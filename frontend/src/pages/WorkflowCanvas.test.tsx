@@ -687,6 +687,19 @@ describe('workflow run and placement (#453)', () => {
     expect(ys[2] - ys[1]).toBeGreaterThanOrEqual(pitch)
   })
 
+  it('palette add never lands on the centred trigger (#488)', () => {
+    const centre = { x: 500, y: 400 }
+    const pitch = AGENT_ROW_PITCH
+    const trigger = { x: centre.x - 120, y: centre.y - pitch / 2 }
+    const pos = paletteAddPosition(centre, 1, pitch, [trigger])
+    expect(Math.abs(pos.x - trigger.x)).toBeGreaterThanOrEqual(240)
+  })
+
+  it('transform fields placeholder shows the key/value shape (#488)', () => {
+    expect(jsonFieldPlaceholder('transform', 'fields', 'array')).toContain('"key"')
+    expect(jsonFieldPlaceholder('form', 'fields', 'array')).toContain('"name"')
+  })
+
   it('abort errors get a named message, never the raw abort text', () => {
     const abort = new Error('signal is aborted without reason')
     abort.name = 'AbortError'

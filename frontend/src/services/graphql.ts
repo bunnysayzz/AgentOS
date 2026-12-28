@@ -1080,7 +1080,7 @@ export async function fetchTelemetryStats(
 ): Promise<TelemetryStatsRow> {
   const data = await requestGraphQL<TelemetryStatsQuery>(
     TELEMETRY_STATS_QUERY,
-    { ...variables, days: DASHBOARD_WINDOW_DAYS },
+    { ...variables, days: variables.days ?? 7 },
   )
   const s = data.telemetryStats
   return {

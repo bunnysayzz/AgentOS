@@ -665,9 +665,11 @@ export default function Sidebar() {
           <div
             aria-hidden="true"
             data-testid="sidebar-scroll-hint"
-            className="pointer-events-none absolute inset-x-0 bottom-0 flex h-10 items-end justify-center bg-gradient-to-t from-surface-950/90 to-transparent pb-0.5 text-surface-400"
+            className="pointer-events-none absolute inset-x-0 bottom-1 flex justify-center text-surface-400"
           >
-            <ChevronDownIcon size={14} className="animate-bounce" />
+            <span className="flex items-center gap-1 rounded-full border border-surface-700/60 bg-surface-900 px-2 py-0.5 text-[10px] shadow">
+              <ChevronDownIcon size={12} className="animate-bounce" /> More below
+            </span>
           </div>
         )}
         </div>

@@ -210,15 +210,27 @@ function TelemetryContent({ wsId }: { wsId: string }) {
     enabled: !!wsId,
   })
 
-  const eventList: Event[] = Array.isArray(events) ? events : []
-  const auditList: AuditLog[] = Array.isArray(auditLogs) ? auditLogs : []
+  // The page says last 7 days (#492): the lists must actually be
+  // that window, not every event ever. A per-run deep link keeps
+  // its run's events regardless of age.
+  const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000
+  const inWindow = (iso: string) => {
+    const t = Date.parse(iso)
+    return Number.isNaN(t) || t >= sevenDaysAgo
+  }
+  const eventList: Event[] = (Array.isArray(events) ? events : []).filter(
+    (e) => runFilter || inWindow(e.created_at),
+  )
+  const auditList: AuditLog[] = (Array.isArray(auditLogs) ? auditLogs : []).filter(
+    (a) => inWindow(a.created_at),
+  )
 
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Telemetry & Observability"
-        subtitle="Events, audit logs and platform stats, last 7 days. Dashboard usage uses 30 days."
+        subtitle="Events, audit logs and platform stats, last 7 days."
       />
 
       <TabBar

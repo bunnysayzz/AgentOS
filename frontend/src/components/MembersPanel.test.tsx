@@ -80,7 +80,7 @@ describe('MembersPanel', () => {
     expect(await screen.findByText('ada@example.com')).toBeInTheDocument()
 
     await user.type(screen.getByLabelText('Invite email'), 'ada@example.com')
-    await user.click(screen.getByRole('button', { name: /send invite/i }))
+    await user.click(screen.getByRole('button', { name: /create invite link/i }))
     expect(await screen.findByText(/\/invite\/tok-123/)).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /revoke/i }))

@@ -23,6 +23,10 @@ from app.services import (
 )
 
 
+def _call_tokens(row: dict) -> int:
+    return mcp_service.call_total_tokens(row)
+
+
 async def _run_concurrent(*coros: Coroutine):
     """Run async service calls that block on sync Firestore I/O in parallel.
 
@@ -127,7 +131,7 @@ async def _compute_dashboard_stats(
         demo_calls = [r for r in demo_rows if not r.get("is_error")]
         demo_failed_calls = len(demo_rows) - len(demo_calls)
         demo_call_count = len(demo_calls)
-        demo_tokens = sum(r.get("total_tokens") or 0 for r in demo_calls)
+        demo_tokens = sum(_call_tokens(r) for r in demo_calls)
         demo_cost = float(sum(r.get("cost_usd") or 0 for r in demo_calls))
         # The three remaining reads are independent: overlap them instead
         # of paying a Firestore round trip each in sequence.
@@ -199,7 +203,7 @@ async def _compute_dashboard_stats(
     failed_call_count = sum(1 for r in calls if r.get("is_error"))
     calls = [r for r in calls if not r.get("is_error")]
     call_count = len(calls)
-    total_tokens = sum(r.get("total_tokens") or 0 for r in calls)
+    total_tokens = sum(_call_tokens(r) for r in calls)
     total_cost = float(sum(r.get("cost_usd") or 0 for r in calls))
 
     # ─── Workspace-scoped stats (first/selected workspace) ───────────────
@@ -440,7 +444,7 @@ async def _workspace_stats(
         ),
         "call_count": len(calls),
         "failed_call_count": failed_call_count,
-        "total_tokens": sum(r.get("total_tokens") or 0 for r in calls),
+        "total_tokens": sum(_call_tokens(r) for r in calls),
         "total_cost_usd": round(float(sum(r.get("cost_usd") or 0 for r in calls)), 8),
         "run_count": run_count,
         "recent_runs": [

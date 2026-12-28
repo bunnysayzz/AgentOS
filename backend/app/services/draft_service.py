@@ -386,6 +386,13 @@ async def publish(db: AnyDB, kind: str, row: dict, *, user_id: str | None, overr
             )
         updated = row
 
+    if kind == "workflow" and str(updated.get("status") or "") == "draft":
+        # Publishing is what makes a workflow live (#488): create
+        # writes status draft and there is no separate activate
+        # control, so a published draft stayed draft forever and
+        # triggers/manual runs refused it. Paused/archived rows keep
+        # their status; only a draft goes active on publish.
+        updated["status"] = "active"
     updated["draft"] = None
     if gate is not None:
         updated["last_eval_gate"] = gate

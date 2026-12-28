@@ -116,6 +116,7 @@ export default function DraftReview({
   // Gate state from a 409 publish response, when the review payload
   // did not already say blocked (evals finished after page load).
   const [blockedGate, setBlockedGate] = useState<EvalGate | null>(null)
+  const [publishError, setPublishError] = useState<string | null>(null)
 
   // Seed the editor from the draft when one exists, else from live.
   // Re-seed only when the server state identity changes, so typing
@@ -152,7 +153,9 @@ export default function DraftReview({
         ? api.post(`${draftPath}/publish`, { override_reason: overrideReason.trim() })
         : api.post(`${draftPath}/publish`)
       ).then((r) => r.data),
+    onMutate: () => setPublishError(null),
     onSuccess: () => {
+      setPublishError(null)
       setBlockedGate(null)
       setOverrideReason('')
       invalidate()
@@ -167,6 +170,7 @@ export default function DraftReview({
         toast.error('Publish blocked by eval gate', blocked.message)
         return
       }
+      setPublishError(apiErrorMessage(err))
       toast.error('Could not publish', apiErrorMessage(err))
     },
   })
@@ -288,7 +292,15 @@ export default function DraftReview({
           )}
         </div>
       )}
-      <div className="flex flex-wrap gap-2">
+      {publishError && (
+        <p className="text-sm text-red-300" role="alert" data-testid="draft-publish-error">
+          Could not publish: {publishError} Your draft is still saved.
+        </p>
+      )}
+      {!data.has_draft && (
+        <p className="text-sm text-surface-500">Save a draft first. Publish stays disabled until there is a draft to publish.</p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           className="btn-secondary"
@@ -305,8 +317,14 @@ export default function DraftReview({
           onClick={() => publish.mutate()}
           data-testid="draft-publish"
         >
-          {publish.isPending ? 'Publishing…' : 'Publish draft'}
+          {publish.isPending ? (
+            <span className="inline-flex items-center gap-2">
+              <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" aria-hidden="true" />
+              Publishing…
+            </span>
+          ) : 'Publish draft'}
         </button>
+        {publish.isPending && <span className="text-xs text-surface-400" aria-live="polite">Publishing, please wait.</span>}
         {data.has_draft && (
           <button
             type="button"

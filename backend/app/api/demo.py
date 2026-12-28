@@ -24,7 +24,11 @@ from app.core.rate_limit import client_ip
 from app.core.rows import UserRow
 from app.schemas.mcp import ChatCompletionResponse, ChatMessage
 from app.services import agent_service, demo_service, mcp_service
-from app.services.provider_service import get_api_key_for_provider, get_provider_config
+from app.services.provider_service import (
+    env_api_key_for_provider,
+    get_api_key_for_provider,
+    get_provider_config,
+)
 
 router = APIRouter(prefix="/demo", tags=["Demo"])
 
@@ -245,6 +249,32 @@ async def demo_chat(
     except ValueError:
         provider = LLMProvider.OPENAI
     config = await get_provider_config(db, provider)
+    if not byok_key and (not config or not config.get("is_active") or not get_api_key_for_provider(config)):
+        # Env fallback (#493): the operator key is in env but the
+        # stored row is missing/unusable. Use it for this request
+        # (server-side only, caps above still apply) and heal the
+        # stored row so dashboard/health agree afterwards.
+        env_key = env_api_key_for_provider(provider)
+        if env_key:
+            byok_key = env_key
+            try:
+                from app.core.config import settings as _settings
+                from app.schemas.mcp import ProviderConfigCreate
+                from app.services import provider_service as _ps
+
+                await _ps.upsert_provider_config(
+                    db,
+                    ProviderConfigCreate(
+                        provider=provider,
+                        api_key=env_key,
+                        base_url=(
+                            _settings.AGENTROUTER_BASE_URL or None
+                        ) if provider == LLMProvider.AGENTROUTER else None,
+                        default_model=str(agent.get("model_name") or "") or None,
+                    ),
+                )
+            except Exception:
+                pass  # the request still runs on the env key
     if not byok_key and (not config or not config.get("is_active") or not get_api_key_for_provider(config)):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

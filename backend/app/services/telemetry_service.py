@@ -14,6 +14,12 @@ from app.core.collections import (
 from app.core.db import AnyDB, stamp
 from app.schemas.telemetry import TelemetryEventCreate
 
+def _call_tokens(row: dict) -> int:
+    from app.services import mcp_service
+
+    return mcp_service.call_total_tokens(row)
+
+
 # ─── Retention pruning ────────────────────────────────────────
 
 def prune_retention(db, telemetry_days: int | None = None, audit_days: int | None = None, now: datetime | None = None) -> dict:
@@ -417,7 +423,7 @@ async def get_workspace_stats(db: AnyDB, workspace_id: str, days: int = 7) -> di
         "events_by_type": event_counts,
         "audit_by_action": audit_counts,
         "llm_calls": len(llm_rows),
-        "total_tokens": sum(r.get("total_tokens") or 0 for r in llm_rows),
+        "total_tokens": sum(_call_tokens(r) for r in llm_rows),
         "llm_cost_usd": llm_cost,
         "agent_runs": run_total,
     }

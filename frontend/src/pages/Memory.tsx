@@ -323,7 +323,14 @@ function MemoryContent({ wsId }: { wsId: string }) {
               >
                 <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="text-sm text-surface-200 truncate">{s.preview || 'Untitled session'}</p>
+                  <p className="text-sm text-surface-200 truncate">
+                    {/^[a-z0-9]+(-[a-z0-9]+)*$/.test(s.session_id) && !s.session_id.startsWith('manual-')
+                      ? s.session_id.replace(/-/g, ' ')
+                      : s.preview || 'Untitled session'}
+                  </p>
+                  {s.preview && (
+                    <p className="text-xs text-surface-500 truncate mt-0.5">{s.preview}</p>
+                  )}
                   <p className="text-[11px] text-surface-500 mt-1">
                     {agentLabel(s)} · {s.entry_count} {s.entry_count === 1 ? 'entry' : 'entries'}
                     {s.first_created_at && ` · started ${new Date(s.first_created_at).toLocaleString()}`}

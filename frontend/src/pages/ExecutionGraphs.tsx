@@ -175,6 +175,12 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
             </span>
             <span className="text-surface-300">{trace.totals.tokens} {trace.totals.tokens === 1 ? 'token' : 'tokens'} · {formatCostUsd(trace.totals.cost_usd)}</span>
             <span className="text-surface-500">ledger {formatCostUsd(trace.totals.ledger_cost_usd)} · graph {formatCostUsd(trace.totals.graph_cost_usd)} · runs {formatCostUsd(trace.totals.run_cost_usd)}</span>
+            {(trace.totals.excluded_error_calls ?? 0) > 0 && (
+              <span className="text-surface-500">
+                {trace.totals.excluded_error_calls} failed call{(trace.totals.excluded_error_calls ?? 0) === 1 ? '' : 's'}
+                {' '}({trace.totals.excluded_error_tokens ?? 0} tokens) excluded from spend totals.
+              </span>
+            )}
           </div>
           <div className="mt-3 grid sm:grid-cols-3 gap-2 text-sm">
             <div className="rounded-lg border border-surface-700/30 p-3">
@@ -183,6 +189,7 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
               {trace.llm_calls.map((c) => (
                 <p key={c.id} className="text-xs text-surface-400 truncate">
                   {c.model_name} · {c.total_tokens} tokens · {formatCostUsd(c.cost_usd)}
+                  {c.is_error ? ' · failed, not counted in totals' : ''}
                   {c.cost_known === false ? ' · cost unknown' : ''}
                 </p>
               ))}

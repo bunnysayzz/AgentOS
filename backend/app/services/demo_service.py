@@ -170,7 +170,9 @@ async def seed_public_demo_workspace(
                 db.set(WORKSPACES, existing["id"], dict(existing))
             await _backfill_demo_presets(db, existing)
             return existing
-    ws = await seed_demo_workspace(db, DEMO_OWNER, force_new=force_new)
+    ws = await seed_demo_workspace(
+        db, DEMO_OWNER, force_new=force_new, publish_agents=True
+    )
     # Re-read the row before flagging it: the seed writes the budget (and
     # other settings) straight to the store after the in-memory ws dict
     # was built, so writing ws back as-is would wipe the budget the seed
@@ -1009,7 +1011,7 @@ async def _rename_duplicate_demo_copies(
 
 
 async def seed_demo_workspace(
-    db: AnyDB, user: dict, force_new: bool = False
+    db: AnyDB, user: dict, force_new: bool = False, publish_agents: bool = False
 ) -> dict:
     """Create (or return) a populated demo workspace for ``user``.
 
@@ -1197,8 +1199,12 @@ async def seed_demo_workspace(
     for agent in (support_agent, research_agent, brief_writer, code_reviewer):
         agent["status"] = AgentStatus.ACTIVE.value
         db.set(AGENTS, agent["id"], agent)
-    for agent in (support_agent, research_agent, brief_writer):
-        await agent_service.set_published(db, agent, True)
+    # Only the public demo publishes to the gallery (#494): a
+    # signed-in user's seeded copy publishing the same three
+    # templates is how the live gallery reached 15 identical cards.
+    if publish_agents:
+        for agent in (support_agent, research_agent, brief_writer):
+            await agent_service.set_published(db, agent, True)
 
     # ─── 4. Workflow ─────────────────────────────────────────────────
     # The demo DAG used to end in a Slack Notify webhook node with no real

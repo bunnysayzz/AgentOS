@@ -39,6 +39,7 @@ export function jsonFieldPlaceholder(
   }
   if (fieldKey === 'scenarios') return '["billing", "support"]'
   if (fieldKey === 'tools_requiring_approval' || fieldKey === 'tool_ids') return '["tool-id"]'
+  if (nodeType === 'transform' && fieldKey === 'fields') return '[{"key": "qa", "value": "ok"}]'
   if (fieldKey === 'fields') return '[{"name": "email", "type": "email"}]'
   return '[]'
 }
@@ -1150,6 +1151,11 @@ export default function NodeInspector({
     // here used to crash the card render, so normalize it on the way
     // in; the stored config is always the array form.
     if (key === 'cases') value = normalizeSwitchCases(value)
+    // Transform fields (#488): {"qa": "ok"} is the natural JSON a
+    // person types; store the key/value list the engine runs.
+    if (node.data.nodeType === 'transform' && key === 'fields' && value && typeof value === 'object' && !Array.isArray(value)) {
+      value = Object.entries(value as Record<string, unknown>).map(([k, v]) => ({ key: k, value: v }))
+    }
     const next = { ...config }
     if (value === undefined) delete next[key]
     else next[key] = value

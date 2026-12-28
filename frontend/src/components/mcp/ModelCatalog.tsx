@@ -12,7 +12,6 @@ import { fmtUsd, providerColor, providerLabel } from '@/components/mcp/mcpUi'
 import { keys } from '@/api/keys'
 
 interface Model { id: string; model_name: string; provider: string; input_price_per_1k: number; output_price_per_1k: number; is_active: boolean }
-interface Call { id: string; cost_usd: number; prompt_tokens: number; completion_tokens: number }
 
 /** The model catalog: every model the gateway can route to, with the
  * seed button that loads the defaults. Lives on the Providers page now
@@ -24,9 +23,12 @@ export default function ModelCatalog() {
     queryKey: keys.mcpModels(),
     queryFn: () => api.get('/mcp/models').then((r) => r.data),
   })
+  // Cost summary, not the recent-calls list (#492): /mcp/calls
+  // defaults to the latest 50, and labelling that "all time" made
+  // Providers read 50 calls while Budget read 52 for the month.
   const callsQuery = useQuery({
-    queryKey: keys.mcpCalls,
-    queryFn: () => api.get('/mcp/calls').then((r) => r.data),
+    queryKey: keys.mcpCosts,
+    queryFn: () => api.get('/mcp/costs', { params: { days: 30 } }).then((r) => r.data),
   })
 
   const { mutate: seedModels, isPending: seeding } = useMutation({
@@ -39,9 +41,10 @@ export default function ModelCatalog() {
   })
 
   const modelList: Model[] = modelsQuery.data?.models || (Array.isArray(modelsQuery.data) ? modelsQuery.data : [])
-  const callList: Call[] = Array.isArray(callsQuery.data) ? callsQuery.data : []
-  const totalTokens = callList.reduce((s, c) => s + (c.prompt_tokens || 0) + (c.completion_tokens || 0), 0)
-  const totalCost = callList.reduce((s, c) => s + (c.cost_usd || 0), 0)
+  const summary = callsQuery.data?.summary ?? {}
+  const totalCalls = typeof summary.total_calls === 'number' ? summary.total_calls : 0
+  const totalTokens = typeof summary.total_tokens === 'number' ? summary.total_tokens : 0
+  const totalCost = typeof summary.total_cost_usd === 'number' ? summary.total_cost_usd : 0
   const activeModels = modelList.filter((m) => m.is_active).length
   // While either query is still loading the counts are unknown, not
   // zero: "0 Total Models / 0 Active" on first paint reads as an empty
@@ -53,7 +56,7 @@ export default function ModelCatalog() {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         <StatCard icon={CpuIcon} label="Total Models" value={countsLoading ? '…' : modelList.length} sub="in the catalog" color="from-primary-500 to-primary-600" />
         <StatCard icon={CheckCircleIcon} label="Active" value={countsLoading ? '…' : activeModels} sub="ready to route" color="from-emerald-500 to-emerald-600" />
-        <StatCard icon={ActivityIcon} label="Total Calls" value={countsLoading ? '…' : callList.length} sub="all time" color="from-amber-500 to-amber-600" />
+        <StatCard icon={ActivityIcon} label="Total Calls" value={countsLoading ? '…' : totalCalls} sub="last 30 days, failed calls excluded" color="from-amber-500 to-amber-600" />
         <StatCard icon={DollarSignIcon} label="Total Cost" value={countsLoading ? '…' : fmtUsd(totalCost)} sub={countsLoading ? 'loading…' : `${totalTokens.toLocaleString()} tokens`} color="from-rose-500 to-rose-600" />
       </div>
 
