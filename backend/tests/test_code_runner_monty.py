@@ -210,6 +210,9 @@ async def test_http_allowlisted_through_ssrf_guard(runner, monkeypatch):
     # redirects off, audit carries status and no secrets.
     assert seen["allow_private"] is False
     assert seen["client_kwargs"]["follow_redirects"] is False
+    # Pinned egress must not go through an env proxy: the proxy would
+    # re-resolve the hostname and undo the pin.
+    assert seen["client_kwargs"]["trust_env"] is False
     assert seen["request"][1] == "https://203.0.113.10/v1/latest"
     assert r.host_calls[0]["status"] == 200
 

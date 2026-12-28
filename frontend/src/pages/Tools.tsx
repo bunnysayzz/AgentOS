@@ -342,7 +342,9 @@ function ToolsContent({ wsId }: { wsId: string }) {
   const filtered = allTools.filter((t) =>
     !search || t.name.toLowerCase().includes(search.toLowerCase()) ||
     t.slug.toLowerCase().includes(search.toLowerCase()) ||
-    t.tool_type.toLowerCase().includes(search.toLowerCase())
+    t.tool_type.toLowerCase().includes(search.toLowerCase()) ||
+    (t.description || '').toLowerCase().includes(search.toLowerCase()) ||
+    (t.tags || []).some((tag) => tag.toLowerCase().includes(search.toLowerCase()))
   )
   const filteredMcp = mcpTools.filter((t) =>
     !search || t.name.toLowerCase().includes(search.toLowerCase()) ||
