@@ -172,8 +172,12 @@ class CodeRunnerService:
             except ssrf_guard.SSRFBlockedError as exc:
                 entry["blocked"] = str(exc)
                 raise ValueError(str(exc)) from exc
+            # trust_env=False: the connection is pinned to the checked
+            # IP, so an env proxy must not re-resolve the hostname
+            # itself (that would undo the pin, and a proxied host
+            # fails with a bare "Invalid port" from the proxy URL).
             async with httpx.AsyncClient(
-                timeout=10.0, follow_redirects=False
+                timeout=10.0, follow_redirects=False, trust_env=False
             ) as client:
                 resp = await client.request(
                     method,

@@ -55,6 +55,101 @@ interface McpServer {
 const FIELD_TYPES = ['string', 'integer', 'number', 'boolean', 'object', 'array']
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
 
+/**
+ * One-click Python examples. Writing code plus matching the network
+ * allowlist host plus building the schema plus typing test JSON is
+ * four chances to mistype; an example fills all four at once, then
+ * Test run proves it. The two API examples call real no-key APIs
+ * through the host http_request allowlist.
+ */
+interface PythonExample {
+  label: string
+  name: string
+  description: string
+  code: string
+  network: string
+  allowlist: string
+  fields: SchemaField[]
+  testArgs: string
+}
+
+const PYTHON_EXAMPLES: PythonExample[] = [
+  {
+    label: 'Currency rate (real API)',
+    name: 'Currency Rate (Python)',
+    description: 'Live currency rate from Frankfurter through http_request. No API key. Use when the user asks what one currency is worth in another.',
+    code: [
+      'import json',
+      '',
+      'async def run(params):',
+      "    base = params.get('base') or 'USD'",
+      "    symbols = params.get('symbols') or 'INR'",
+      '    resp = await http_request(',
+      "        f'https://api.frankfurter.dev/v1/latest?base={base}&symbols={symbols}')",
+      "    if resp['status'] != 200:",
+      '        return resp',
+      "    return {'status': 200, 'data': json.loads(resp['text'])}",
+      '',
+    ].join('\n'),
+    network: 'allowlist',
+    allowlist: 'api.frankfurter.dev',
+    fields: [
+      { name: 'base', type: 'string', required: false, description: 'Base currency code, e.g. USD' },
+      { name: 'symbols', type: 'string', required: false, description: 'Currency code to convert to, e.g. INR' },
+    ],
+    testArgs: '{"base": "USD", "symbols": "INR"}',
+  },
+  {
+    label: 'Weather (real API)',
+    name: 'Weather (Python)',
+    description: 'Current weather from Open-Meteo through http_request. No API key. Use when the user asks about weather at a latitude and longitude.',
+    code: [
+      'import json',
+      '',
+      'async def run(params):',
+      "    lat = params.get('latitude') or 12.97",
+      "    lon = params.get('longitude') or 77.59",
+      '    resp = await http_request(',
+      "        f'https://api.open-meteo.com/v1/forecast?latitude={lat}'",
+      "        f'&longitude={lon}&current=temperature_2m,wind_speed_10m')",
+      "    if resp['status'] != 200:",
+      '        return resp',
+      "    return {'status': 200, 'data': json.loads(resp['text'])}",
+      '',
+    ].join('\n'),
+    network: 'allowlist',
+    allowlist: 'api.open-meteo.com',
+    fields: [
+      { name: 'latitude', type: 'number', required: false, description: 'Latitude, e.g. 12.97 for Bangalore' },
+      { name: 'longitude', type: 'number', required: false, description: 'Longitude, e.g. 77.59 for Bangalore' },
+    ],
+    testArgs: '{"latitude": 12.97, "longitude": 77.59}',
+  },
+  {
+    label: 'Orders summary (no network)',
+    name: 'Orders Summary (Python)',
+    description: 'Summarize orders by city in the Monty sandbox. No API key, no network. Use when the user gives orders and wants per-city totals.',
+    code: [
+      'def run(params):',
+      '    totals = {}',
+      "    for order in params.get('orders') or []:",
+      "        city = order['city']",
+      "        totals[city] = totals.get(city, 0) + order['amount']",
+      '    top = max(totals, key=lambda c: totals[c]) if totals else None',
+      "    return {'totals': totals, 'top_city': top,",
+      "            'grand_total': sum(totals.values()),",
+      "            'order_count': len(params.get('orders') or [])}",
+      '',
+    ].join('\n'),
+    network: 'off',
+    allowlist: '',
+    fields: [
+      { name: 'orders', type: 'array', required: true, description: 'Orders to summarize, each {city, amount}' },
+    ],
+    testArgs: '{"orders": [{"city": "Bangalore", "amount": 1200}, {"city": "Delhi", "amount": 800}, {"city": "Bangalore", "amount": 600}]}',
+  },
+]
+
 function slugify(name: string): string {
   return name
     .toLowerCase()
@@ -211,6 +306,30 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
 
   // ── Schema builder ──
   const [fields, setFields] = useState<SchemaField[]>(() => schemaToFields(initial?.schema_definition))
+  const applyPythonExample = (example: PythonExample) => {
+    setCode(example.code)
+    setNetwork(example.network)
+    setAllowlist(example.allowlist)
+    setFields(example.fields)
+    setTestArgs(example.testArgs)
+    setTestResult('')
+    if (!name.trim()) setName(example.name)
+    if (!description.trim()) setDescription(example.description)
+  }
+
+  // The allowlist host must match the host in the code exactly, and
+  // typing it twice is where it goes wrong. Pull the https hosts out
+  // of the code instead.
+  const fillAllowlistFromCode = () => {
+    const hosts = [...code.matchAll(/https:\/\/([a-z0-9.-]+)/gi)]
+      .map((m) => m[1].toLowerCase())
+    const unique = [...new Set(hosts)]
+    if (unique.length > 0) {
+      setNetwork('allowlist')
+      setAllowlist(unique.join(', '))
+    }
+  }
+
   const [rawJson, setRawJson] = useState(false)
   const [rawSchema, setRawSchema] = useState('')
   const [error, setError] = useState('')
@@ -621,6 +740,16 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
         {kind === 'python' && (
           <div className="space-y-3">
             <div>
+              <p className="text-xs text-surface-500 mb-1.5">Start from a working example. It fills the code, network allowlist, input fields and test data, then Test run proves it.</p>
+              <div className="flex flex-wrap gap-2">
+                {PYTHON_EXAMPLES.map((example) => (
+                  <button key={example.label} type="button" onClick={() => applyPythonExample(example)} className="btn-secondary text-sm">
+                    {example.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
               <label className="block text-sm font-medium text-surface-300 mb-1.5" htmlFor="python-code">Python code</label>
               <textarea
                 id="python-code"
@@ -653,7 +782,12 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
                 </select>
               </label>
               {network === 'allowlist' && (
-                <input type="text" value={allowlist} onChange={(e) => setAllowlist(e.target.value)} placeholder="api.example.com, data.example.org" aria-label="Network allowlist" className="input-field flex-1 min-w-[200px]" />
+                <>
+                  <input type="text" value={allowlist} onChange={(e) => setAllowlist(e.target.value)} placeholder="api.example.com, data.example.org" aria-label="Network allowlist" className="input-field flex-1 min-w-[200px]" />
+                  <button type="button" onClick={fillAllowlistFromCode} className="btn-secondary text-sm" title="Read the https hosts from the code above">
+                    Fill from code
+                  </button>
+                </>
               )}
             </div>
             {sandboxStatus && (

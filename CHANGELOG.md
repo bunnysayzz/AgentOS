@@ -2,6 +2,17 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.67 - 2026-12-28
+
+- Python tool form gains one-click working examples (currency rate
+  and weather through the http_request allowlist, orders summary
+  offline) that fill code, allowlist, input fields and test data
+  together, plus a Fill from code button that reads the https hosts
+  out of the code into the allowlist. Tools search now also matches
+  description and tags. Monty http_request egress no longer trusts
+  env proxies: the connection is pinned to the checked IP, so a
+  proxy must not re-resolve the hostname and undo the pin.
+
 ## v0.4.66 - 2026-12-28
 
 - Python code tools now run by default on Monty, a sandboxed Python
