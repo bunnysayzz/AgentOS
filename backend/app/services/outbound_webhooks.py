@@ -212,7 +212,10 @@ async def _post_signed(
     try:
         target = pinned_target(url)
         send_headers = {**headers, **target.headers}
-        async with httpx.AsyncClient(timeout=10) as client:
+        # trust_env=False: the connection is pinned to the checked IP,
+        # so an env proxy must not re-resolve the hostname itself
+        # (that would undo the pin).
+        async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
             resp = await client.post(
                 target.url, content=body, headers=send_headers,
                 extensions=target.extensions or None,

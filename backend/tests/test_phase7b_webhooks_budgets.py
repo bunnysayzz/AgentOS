@@ -65,7 +65,7 @@ def _fake_http_client(calls: list, fail: bool = False, status: int = 200):
             self.text = "ok"
 
     class FakeClient:
-        def __init__(self, timeout=10):
+        def __init__(self, timeout=10, **kwargs):
             pass
 
         async def __aenter__(self):
@@ -95,6 +95,52 @@ async def _create_sub(client: AsyncClient, ws_id: str, auth_headers: dict, event
     )
     assert resp.status_code == 201, resp.text
     return resp.json()
+
+
+async def test_post_signed_disables_env_proxy(monkeypatch):
+    """Pinned webhook egress must not go through an env proxy: the proxy
+    would re-resolve the hostname and undo the SSRF pin (#495)."""
+    from app.services import ssrf_guard
+
+    seen = {}
+
+    def fake_pinned(url):
+        seen["url"] = url
+        return ssrf_guard.PinnedTarget(
+            url="https://203.0.113.10/events",
+            headers={"Host": "hooks.example.com"},
+            extensions={"sni_hostname": "hooks.example.com"},
+        )
+
+    class FakeResponse:
+        status_code = 200
+        text = "ok"
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            seen["client_kwargs"] = kwargs
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def post(self, url, content=None, headers=None, extensions=None):
+            seen["request"] = (url, headers, extensions)
+            return FakeResponse()
+
+    monkeypatch.setattr(outbound_webhooks, "pinned_target", fake_pinned)
+    monkeypatch.setattr(outbound_webhooks.httpx, "AsyncClient", FakeClient)
+
+    status_code, _, error = await outbound_webhooks._post_signed(
+        HOOK_URL, "run.completed", {"event": "run.completed"}, secret=None
+    )
+
+    assert error is None
+    assert status_code == 200
+    assert seen["client_kwargs"]["trust_env"] is False
+    assert seen["request"][0] == "https://203.0.113.10/events"
 
 
 class TestSubscriptionDelivery:
