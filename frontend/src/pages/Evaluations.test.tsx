@@ -208,7 +208,7 @@ describe('Evaluations', () => {
     expect(block).toHaveTextContent('pass^3 (passed every trial)')
     expect(block).toHaveTextContent('pass^1 (single trial)')
     expect(block).toHaveTextContent('50%')
-    expect(block).toHaveTextContent('n = 1 cases x k=3 trials (3 trials total)')
+    expect(block).toHaveTextContent('n = 1 case x k=3 trials (3 trials total)')
     expect(block).toHaveTextContent('2/3 trials passed')
     expect(await screen.findByText('trial #1')).toBeInTheDocument()
   })
