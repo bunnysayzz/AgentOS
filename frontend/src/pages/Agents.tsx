@@ -621,7 +621,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
                   </div>
                 </div>
               ) : (
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
                 <div>
                   <label className="block text-sm font-medium text-surface-300 mb-1.5">Provider</label>
                   <select
@@ -643,6 +643,8 @@ function AgentsContent({ wsId }: { wsId: string }) {
                     value={form.model_name}
                     onChange={(e) => setForm({ ...form, model_name: e.target.value })}
                     className="select-field"
+                    title={form.model_name}
+                    aria-label="Model"
                   >
                     {modelOptions.map((m) => (
                       <option key={m} value={m}>{m}</option>

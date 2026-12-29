@@ -357,7 +357,16 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
               { key: 'name', label: 'Name' },
               { key: 'description', label: 'Description', type: 'textarea' },
             ]}
-            onPublished={() => qc.invalidateQueries({ queryKey: keys.workflows(wsId) })}
+            onPublished={(published) => {
+              if (published?.id) {
+                qc.setQueryData<WF[]>(keys.workflows(wsId), (old) =>
+                  Array.isArray(old)
+                    ? old.map((w) => (w.id === published.id ? { ...w, ...(published as Partial<WF>), status: String(published.status ?? w.status) } : w))
+                    : old,
+                )
+              }
+              qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
+            }}
           />
           )}
           {execList.length > 0 && (

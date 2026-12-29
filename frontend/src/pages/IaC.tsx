@@ -224,7 +224,7 @@ function IaCContent({ wsId }: { wsId: string }) {
     ? [
         { label: 'Agents', count: exportJson.summary.agents },
         { label: 'Workflows', count: exportJson.summary.workflows },
-        { label: 'Prompts', count: exportJson.summary.prompts },
+        { label: 'Prompts (this workspace)', count: exportJson.summary.prompts },
         { label: 'Tools', count: exportJson.summary.tools },
       ]
     : []
@@ -274,6 +274,9 @@ function IaCContent({ wsId }: { wsId: string }) {
 
         {exportJson ? (
           <>
+            <p className="text-xs text-surface-500">
+              Prompt count is this workspace's own prompts: public prompts you can use appear in the Prompts list but are not exported as yours, so the two counts can differ.
+            </p>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               {summaryItems.map((item) => (
                 <div key={item.label} className="p-3 rounded-xl bg-surface-800/50 border border-surface-700/30">

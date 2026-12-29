@@ -13,6 +13,7 @@ import { useIsGuest } from '@/utils/guest'
 import { confirm } from '@/stores/confirmStore'
 import { toast } from '@/stores/toastStore'
 import { keys } from '@/api/keys'
+import { plural } from '@/utils/plural'
 
 interface Chunk {
   index: number
@@ -457,8 +458,8 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
           {embeddingStatus && (
             <p className="text-sm text-surface-300" data-testid="knowledge-embedding-status">
               {embeddingStatus.configured
-                ? `On: ${embeddingStatus.provider} / ${embeddingStatus.model} · ${embeddingStatus.embedded_chunks} of ${embeddingStatus.total_chunks} chunks embedded`
-                : `Off (optional): keyword search still works · ${embeddingStatus.total_chunks} chunks stored`}
+                ? `On: ${embeddingStatus.provider} / ${embeddingStatus.model} · ${embeddingStatus.embedded_chunks} of ${plural(embeddingStatus.total_chunks, 'chunk')} embedded`
+                : `Off (optional): keyword search still works · ${plural(embeddingStatus.total_chunks, 'chunk')} stored`}
             </p>
           )}
           {embeddingStatus?.warning && (

@@ -68,6 +68,32 @@ def _build_storage_path(workspace_id: str, name: str, version: int) -> str:
     return f"workspaces/{workspace_id}/artifacts/{uuid.uuid4()}/v{version}"
 
 
+
+_EXTENSION_CONTENT_TYPES = {
+    "pdf": "application/pdf", "json": "application/json",
+    "md": "text/markdown", "csv": "text/csv", "html": "text/html",
+    "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
+    "gif": "image/gif", "svg": "image/svg+xml", "zip": "application/zip",
+    "txt": "text/plain", "yaml": "text/yaml", "yml": "text/yaml",
+}
+
+
+def infer_content_type(name: str | None, declared: str | None) -> str | None:
+    """Declared type, healed by the file extension (#494).
+
+    A .pdf stored as text/plain breaks preview/download typing.
+    The extension wins over a generic or plain-text declaration;
+    an explicit specific type stays.
+    """
+    ext = (name or "").rsplit(".", 1)[-1].lower() if "." in (name or "") else ""
+    inferred = _EXTENSION_CONTENT_TYPES.get(ext)
+    if inferred and declared in (
+        None, "", "text/plain", "application/octet-stream",
+    ) and inferred != "text/plain":
+        return inferred
+    return declared
+
+
 # ─── CRUD ────────────────────────────────────────────
 
 
@@ -96,19 +122,7 @@ async def create_artifact(
     # A .pdf named artifact stored as text/plain (#494) breaks
     # preview/download typing. The extension wins over a generic
     # or plain-text declaration; an explicit specific type stays.
-    content_type = artifact_in.content_type
-    ext = artifact_in.name.rsplit(".", 1)[-1].lower() if "." in artifact_in.name else ""
-    inferred = {
-        "pdf": "application/pdf", "json": "application/json",
-        "md": "text/markdown", "csv": "text/csv", "html": "text/html",
-        "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
-        "gif": "image/gif", "svg": "image/svg+xml", "zip": "application/zip",
-        "txt": "text/plain", "yaml": "text/yaml", "yml": "text/yaml",
-    }.get(ext)
-    if inferred and content_type in (
-        None, "", "text/plain", "application/octet-stream",
-    ) and inferred != "text/plain":
-        content_type = inferred
+    content_type = infer_content_type(artifact_in.name, artifact_in.content_type)
     checksum = _compute_checksum(data) if data else None
     storage_backend = None
     storage_path = _build_storage_path(str(workspace_id), artifact_in.name, 1)
@@ -169,6 +183,9 @@ async def update_artifact(
 
     for field, value in update_data.items():
         artifact[field] = value
+    artifact["content_type"] = infer_content_type(
+        artifact.get("name"), artifact.get("content_type")
+    )
 
     if artifact_in.metadata is not None:
         artifact["artifact_metadata"] = artifact_in.metadata

@@ -9,7 +9,7 @@ import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useAuthStore } from '@/stores/authStore'
 
 vi.mock('@/services/api', () => ({
-  default: { get: vi.fn(), post: vi.fn(), delete: vi.fn(), put: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn(), delete: vi.fn(), put: vi.fn(), patch: vi.fn() },
 }))
 
 vi.mock('@/services/graphql', () => ({
@@ -243,32 +243,39 @@ describe('Orchestrators', () => {
     expect(screen.getByText('Schedules')).toBeInTheDocument()
   })
 
-  it('Edit in canvas opens the same-named workflow without creating one', async () => {
+  it('Edit opens the orchestrator editor prefilled and saves with PATCH (#500)', async () => {
     const user = userEvent.setup()
-    ;(fetchWorkflows as any).mockResolvedValue([
-      { id: 'wf-1', name: 'Fusion Flow', description: 'research then write', status: 'active', trigger_type: 'manual', created_at: '2026-12-06T00:00:00Z' },
-    ])
+    ;(api.patch as any).mockResolvedValue({
+      data: { ...orchestratorList[0], name: 'Fusion Flow v2' },
+    })
+    ;(fetchOrchestrators as any)
+      .mockResolvedValueOnce(orchestratorList)
+      .mockResolvedValue([{ ...orchestratorList[0], name: 'Fusion Flow v2' }])
     renderOrchestratorsWithRoutes(['/orchestrators'])
     await user.click(await screen.findByText('Fusion Flow', {}, { timeout: 10000 }))
-    await user.click(await screen.findByRole('button', { name: /Edit in canvas/ }))
-    expect(await screen.findByText('canvas for wf-1')).toBeInTheDocument()
-    expect(api.post).not.toHaveBeenCalledWith('/workspaces/ws1/workflows/', expect.anything())
-  })
-
-  it('Edit in canvas creates the same-named workflow when the orchestrator has no flow yet', async () => {
-    const user = userEvent.setup()
-    ;(api.post as any).mockResolvedValue({ data: { id: 'wf-new', name: 'Fusion Flow', status: 'active', created_at: '2026-12-06T00:00:00Z' } })
-    renderOrchestratorsWithRoutes(['/orchestrators'])
-    await user.click(await screen.findByText('Fusion Flow', {}, { timeout: 10000 }))
-    await user.click(await screen.findByRole('button', { name: /Edit in canvas/ }))
+    await user.click(await screen.findByRole('button', { name: /^Edit$/ }))
+    // Prefilled with the supervisor/member structure, not an empty canvas.
+    expect(await screen.findByText('Edit orchestrator')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('Fusion Flow')).toBeInTheDocument()
+    const nameInput = screen.getByDisplayValue('Fusion Flow')
+    await user.clear(nameInput)
+    await user.type(nameInput, 'Fusion Flow v2')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
     await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith('/workspaces/ws1/workflows/', {
-        name: 'Fusion Flow',
+      expect(api.patch).toHaveBeenCalledWith('/workspaces/ws1/orchestrators/orch-1', {
+        name: 'Fusion Flow v2',
         description: 'research then write',
-        trigger_type: 'manual',
+        strategy: 'sequential',
+        supervisor_agent_id: null,
+        members: [
+          { agent_id: 'agent-res', role: 'researcher' },
+          { agent_id: 'agent-wri', role: 'writer' },
+        ],
       }),
     )
-    expect(await screen.findByText('canvas for wf-new')).toBeInTheDocument()
+    // No empty same-named workflow is created any more.
+    expect(api.post).not.toHaveBeenCalledWith('/workspaces/ws1/workflows/', expect.anything())
+    expect(await screen.findByText('Fusion Flow v2')).toBeInTheDocument()
   })
 
   it('shows deleted members by stored name and keeps the strategy', async () => {

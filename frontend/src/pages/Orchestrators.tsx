@@ -1,14 +1,13 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { BotIcon, EditIcon, PlayIcon, PlusIcon, Trash2Icon } from '@/components/Icons'
 import api from '@/services/api'
-import { fetchOrchestrators, fetchWorkflows, type ListOrchestrator } from '@/services/graphql'
+import { fetchOrchestrators, type ListOrchestrator } from '@/services/graphql'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
 import { useIsGuest } from '@/utils/guest'
 import { confirm } from '@/stores/confirmStore'
-import type { WF } from '@/pages/WorkflowDetail'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
@@ -105,6 +104,7 @@ const DEFAULT_FORM = {
   strategy: 'supervisor',
   supervisor_agent_id: '',
   member_ids: [] as string[],
+  member_roles: {} as Record<string, string>,
 }
 
 export default function Orchestrators() {
@@ -118,12 +118,11 @@ export default function Orchestrators() {
 
 function OrchestratorsContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
-  const navigate = useNavigate()
-  const { workspaceId: paramWsId } = useParams<{ workspaceId?: string }>()
   const [searchParams, setSearchParams] = useSearchParams()
   const isGuest = useIsGuest()
   const { canWrite, isLoading: roleLoading } = useWorkspaceRole(wsId)
   const [showCreate, setShowCreate] = useState(false)
+  const [editing, setEditing] = useState<Orchestrator | null>(null)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [form, setForm] = useState(DEFAULT_FORM)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -141,22 +140,13 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
     queryFn: () => api.get(`/workspaces/${wsId}/agents/`).then((r) => r.data),
     enabled: !!wsId,
   })
-  // The canvas button below needs the workspace workflows to find
-  // the same-named flow: same cache key as the Workflows page, so
-  // this is usually a cache hit, not a second fetch.
-  const { data: workflowsData } = useQuery({
-    queryKey: keys.workflows(wsId),
-    queryFn: () => fetchWorkflows({ workspaceId: wsId }),
-    enabled: !!wsId,
-  })
 
   // The GraphQL fetcher returns a plain array (the old REST envelope
   // { orchestrators: [...] } is gone with the migration).
   const orchestrators: Orchestrator[] = orchestratorsData ?? []
   const agents: Agent[] = Array.isArray(agentsData) ? agentsData : (agentsData?.agents ?? [])
   const selected = orchestrators.find((o) => o.id === selectedId) ?? null
-  const agentName = (id: string) => agents.find((a) => a.id === id)?.name ?? id
-  const workflowDetailPath = (id: string) => paramWsId ? `/workspaces/${paramWsId}/workflows/${id}` : `/workflows/${id}`
+  const agentName = (id: string) => agents.find((a) => a.id === id)?.name ?? (agentsData ? 'Deleted agent' : 'Agent')
 
   // Deep link from an agent page (?selected=<id>): select that
   // orchestrator once the list loads, then drop the param so the URL
@@ -171,41 +161,6 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
     setSearchParams(next, { replace: true })
   }, [orchestrators, selectedParam, selectedId, searchParams, setSearchParams])
 
-  // The workflow with the same name as the selected orchestrator, if
-  // one exists: the canvas button opens it, guests included. Only
-  // used for the guest disabled state; the mutation re-checks at
-  // click time, so a list that loads late still works.
-  const canvasWorkflow = selected
-    ? (workflowsData ?? []).find((w) => w.name.trim().toLowerCase() === selected.name.trim().toLowerCase())
-    : undefined
-
-  // The canvas edits workflows, not orchestrators: the entry point
-  // opens the same-named workflow's canvas, creating that workflow
-  // first when the orchestrator has no flow yet (empty, so the canvas
-  // template picker offers the starting points). Guests can only open
-  // an existing flow, they cannot create one.
-  const { mutate: openInCanvas, isPending: openingCanvas } = useMutation({
-    mutationFn: async (orch: Orchestrator) => {
-      const match = (workflowsData ?? []).find(
-        (w) => w.name.trim().toLowerCase() === orch.name.trim().toLowerCase(),
-      )
-      if (match) return match.id
-      if (isGuest) throw new Error('Sign in to create a canvas workflow for this orchestrator.')
-      const created = await api.post<WF>(`/workspaces/${wsId}/workflows/`, {
-        name: orch.name,
-        description: orch.description || `Canvas flow for the ${orch.name} orchestrator.`,
-        trigger_type: 'manual',
-      }).then((r) => r.data)
-      qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
-      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
-      return created.id
-    },
-    onSuccess: (workflowId) => {
-      navigate(workflowDetailPath(workflowId))
-    },
-    onError: (err: unknown) => toast.error('Could not open the canvas', apiErrorMessage(err)),
-  })
-
   const { mutate: create, isPending: creating } = useMutation({
     mutationFn: () =>
       api.post(`/workspaces/${wsId}/orchestrators`, {
@@ -215,9 +170,7 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
         supervisor_agent_id: form.supervisor_agent_id || undefined,
         members: form.member_ids.map((id) => ({
           agent_id: id,
-          // No per-member role field: every member is a member, and
-          // the supervisor goes by its agent name.
-          role: 'member',
+          role: form.member_roles[id]?.trim() || 'member',
         })),
       }).then((r) => r.data),
     onSuccess: (data: Orchestrator) => {
@@ -258,6 +211,76 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
       toast.success('Orchestrator created', `"${data.name}" is ready.`)
     },
     onError: (err: unknown) => toast.error('Could not create orchestrator', apiErrorMessage(err)),
+  })
+
+  // Edit reuses the create modal prefilled (#500). The old "Edit in
+  // canvas" created an empty same-named workflow and opened its
+  // canvas, which showed no supervisor/members and a DAG error.
+  const openEdit = (orch: Orchestrator) => {
+    const members = [...orch.members].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+    setForm({
+      name: orch.name,
+      description: orch.description ?? '',
+      strategy: orch.strategy || 'supervisor',
+      supervisor_agent_id: orch.supervisor_deleted ? '' : (orch.supervisor_agent_id ?? ''),
+      member_ids: members.filter((m) => !m.deleted).map((m) => m.agent_id),
+      member_roles: Object.fromEntries(members.map((m) => [m.agent_id, m.role || 'member'])),
+    })
+    setShowAdvanced(orch.strategy !== 'supervisor')
+    setEditing(orch)
+  }
+
+  const closeForm = () => {
+    setShowCreate(false)
+    setEditing(null)
+    setForm(DEFAULT_FORM)
+  }
+
+  const { mutate: update, isPending: updating } = useMutation({
+    mutationFn: () =>
+      api.patch(`/workspaces/${wsId}/orchestrators/${editing?.id}`, {
+        name: form.name,
+        description: form.description || null,
+        strategy: form.strategy,
+        supervisor_agent_id: form.supervisor_agent_id || null,
+        members: form.member_ids.map((id) => ({
+          agent_id: id,
+          role: form.member_roles[id]?.trim() || 'member',
+        })),
+      }).then((r) => r.data),
+    onSuccess: (data: Orchestrator) => {
+      if (data?.id) {
+        qc.setQueryData<ListOrchestrator[]>(keys.orchestrators(wsId), (old) =>
+          (Array.isArray(old) ? old : []).map((o) =>
+            o.id === data.id
+              ? {
+                  ...o,
+                  name: data.name,
+                  description: data.description,
+                  supervisor_agent_id: data.supervisor_agent_id ?? null,
+                  supervisor_agent_name: data.supervisor_agent_name ?? undefined,
+                  supervisor_deleted: data.supervisor_deleted ?? false,
+                  members: (data.members ?? []).map((m) => ({
+                    agent_id: m.agent_id,
+                    agent_name: m.agent_name,
+                    role: m.role,
+                    description: m.description,
+                    tool_name: m.tool_name,
+                    order: m.order,
+                    deleted: m.deleted ?? false,
+                  })),
+                  strategy: data.strategy,
+                }
+              : o,
+          ),
+        )
+      }
+      qc.invalidateQueries({ queryKey: keys.orchestrators(wsId) })
+      closeForm()
+      setSelectedId(data.id)
+      toast.success('Orchestrator updated', `"${data.name}" is saved.`)
+    },
+    onError: (err: unknown) => toast.error('Could not update orchestrator', apiErrorMessage(err)),
   })
 
   const { mutate: runOrchestrator, isPending: running } = useMutation({
@@ -448,7 +471,7 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
                 )}
                 <p className="text-sm text-[var(--hatch-widget-muted)]">
                   Members: {orchestrator.members.map((m) => {
-                    const name = agents.find((a) => a.id === m.agent_id)?.name ?? m.agent_name ?? m.agent_id
+                    const name = agents.find((a) => a.id === m.agent_id)?.name ?? m.agent_name ?? 'Deleted agent'
                     return m.deleted ? `${name} (deleted)` : name
                   }).join(', ')}
                 </p>
@@ -485,15 +508,15 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
                 >
                   <PlayIcon size={14} /> Open in Playground
                 </Link>
-                <button
-                  type="button"
-                  className="btn-secondary flex items-center gap-2 text-sm"
-                  disabled={openingCanvas || (isGuest && !canvasWorkflow)}
-                  title={isGuest && !canvasWorkflow ? 'Sign in to create a canvas workflow for this orchestrator' : undefined}
-                  onClick={() => openInCanvas(selected)}
-                >
-                  <EditIcon size={14} /> {openingCanvas ? 'Opening…' : 'Edit in canvas'}
-                </button>
+                {canWrite && (
+                  <button
+                    type="button"
+                    className="btn-secondary flex items-center gap-2 text-sm"
+                    onClick={() => openEdit(selected)}
+                  >
+                    <EditIcon size={14} /> Edit
+                  </button>
+                )}
                 {canWrite && (
                   <button
                     type="button"
@@ -586,16 +609,22 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
         </div>
       )}
 
-      {showCreate && (
+      {(showCreate || editing) && (
         <CreateModal
-          title="New orchestrator"
-          onClose={() => setShowCreate(false)}
+          title={editing ? 'Edit orchestrator' : 'New orchestrator'}
+          onClose={closeForm}
           footer={
             <>
-              <button onClick={() => setShowCreate(false)} className="btn-secondary">Cancel</button>
-              <button onClick={() => create()} disabled={!canCreate || creating} className="btn-primary flex items-center justify-center gap-2">
-                {creating ? 'Creating...' : <><PlusIcon size={16} />Create orchestrator</>}
-              </button>
+              <button onClick={closeForm} className="btn-secondary">Cancel</button>
+              {editing ? (
+                <button onClick={() => update()} disabled={!canCreate || updating} className="btn-primary flex items-center justify-center gap-2">
+                  {updating ? 'Saving...' : 'Save changes'}
+                </button>
+              ) : (
+                <button onClick={() => create()} disabled={!canCreate || creating} className="btn-primary flex items-center justify-center gap-2">
+                  {creating ? 'Creating...' : <><PlusIcon size={16} />Create orchestrator</>}
+                </button>
+              )}
             </>
           }
         >

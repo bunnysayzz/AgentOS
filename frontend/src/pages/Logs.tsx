@@ -1,3 +1,4 @@
+import { formatDateTime } from '@/utils/datetime'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { DownloadIcon, PauseIcon, PlayIcon, ScrollTextIcon } from '@/components/Icons'
@@ -254,7 +255,7 @@ export default function Logs() {
                 {[...events].reverse().map((event) => (
                   <tr key={event.event_id} className="border-t border-surface-800">
                     <td className="px-3 py-2 whitespace-nowrap text-surface-400">
-                      {new Date(event.occurred_at).toLocaleString()}
+                      {formatDateTime(event.occurred_at)}
                     </td>
                     <td className="px-3 py-2"><span className={severityClass(event.severity)}>{event.severity}</span></td>
                     <td className="px-3 py-2 whitespace-nowrap">{event.component}</td>

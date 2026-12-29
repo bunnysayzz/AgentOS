@@ -62,6 +62,14 @@ function receiptText(status: string, m: { runId?: string | null; totalTokens?: n
   return text
 }
 
+/** True only when the server says no usable demo key is configured.
+ * A provider outage (502/429/timeout) is not a missing key (#501):
+ * it must not lock the composer or demand the guest's own key. */
+export function isDemoKeyMissingError(message: string): boolean {
+  const low = (message || '').toLowerCase()
+  return low.includes('not configured with a usable provider key') || low.includes('no usable provider key') || low.includes('no provider key')
+}
+
 function prefersReducedMotion() {
   return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
 }
@@ -191,7 +199,7 @@ export default function DemoChat({
         // leaving the spend visible only on the dashboard. Any
         // partial reply stays as a failed bubble.
         const status = data.status === 'awaiting_approval' || data.status === 'paused' ? 'paused' : 'failed'
-        if (status === 'failed') setKeyMissing(true)
+        if (status === 'failed' && isDemoKeyMissingError(data.error || '')) setKeyMissing(true)
         setError(data.error || 'Demo chat failed. Try again.')
         setLastReceipt({ status, ...receipt })
         const partialText = data.choices?.[0]?.message?.content || partialRef.current
@@ -232,7 +240,7 @@ export default function DemoChat({
       } else {
         const status = apiErrorStatus(err)
         const detail = apiErrorDetail(err) || 'Demo chat failed. Try again.'
-        if (status === 503) setKeyMissing(true)
+        if (status === 503 && isDemoKeyMissingError(detail)) setKeyMissing(true)
         if (status === 429) {
           // Friendly cap message, not the raw server error. The cap is a
           // deployment setting, so no numbers are hardcoded here: the
@@ -327,7 +335,10 @@ export default function DemoChat({
     else sessionStorage.removeItem(BYOK_STORAGE_KEY)
   }
 
-  const composerDisabled = keyMissing && !ownKey.trim()
+  // The composer stays typeable and retryable after any failure
+  // (#501): a provider outage used to disable it with "add a key"
+  // even though the demo key existed and Retry was the right move.
+  const composerDisabled = false
 
   return (
     <Panel
@@ -570,14 +581,23 @@ export default function DemoChat({
                   and add your own provider key to chat instead.
                 </span>
               )}
-              {(lastIsUser || lastIsAssistant) && !sending && (
-                <span className="block mt-2">
+              <span className="mt-2 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => copyMessage(-1, error)}
+                  className="btn-secondary text-xs"
+                  aria-label="Copy error"
+                >
+                  {copiedIndex === -1 ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+                  {copiedIndex === -1 ? 'Copied' : 'Copy'}
+                </button>
+                {(lastIsUser || lastIsAssistant) && !sending && (
                   <button type="button" onClick={retry} className="btn-secondary text-xs">
                     <RefreshCwIcon size={12} />
                     Retry
                   </button>
-                </span>
-              )}
+                )}
+              </span>
             </div>
           )}
         </div>

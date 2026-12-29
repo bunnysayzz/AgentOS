@@ -111,7 +111,7 @@ export default function TabBar<T extends string>({ tabs, active, onChange, class
             tabIndex={isActive ? 0 : -1}
             onClick={() => onChange(t.id)}
             className={cn(
-              'relative inline-flex h-9 min-w-max flex-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13px] font-medium leading-none transition-colors duration-150',
+              'relative isolate inline-flex h-9 min-w-max flex-none items-center justify-center gap-1.5 overflow-hidden whitespace-nowrap rounded-lg px-3 text-[13px] font-medium leading-none transition-colors duration-150',
               // Dark text on the yellow pill (#458): white on
               // primary-500/600 is under 2.5:1 in both themes.
               isActive ? 'text-[#111111]' : 'text-surface-400 hover:text-surface-200',
@@ -120,8 +120,8 @@ export default function TabBar<T extends string>({ tabs, active, onChange, class
             {isActive && (
               <motion.span
                 layoutId={pillId}
-                className="absolute inset-0 rounded-lg bg-gradient-to-b from-primary-500/90 to-primary-600/80 shadow-sm shadow-primary-500/25"
-                transition={reducedMotion ? { duration: 0 } : { type: 'spring', stiffness: 700, damping: 45 }}
+                className="pointer-events-none absolute inset-0 rounded-lg bg-gradient-to-b from-primary-500/90 to-primary-600/80 shadow-sm shadow-primary-500/25"
+                transition={reducedMotion ? { duration: 0 } : { type: 'spring', stiffness: 700, damping: 56 }}
               />
             )}
             {/* Icon and label are siblings in one inline flex row.

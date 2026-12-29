@@ -415,7 +415,14 @@ def get_fallback_chain(
     for provider in FALLBACK_PRIORITY:
         if provider in configured_providers and provider != primary:
             chain.append(provider)
-    
+
+    # A configured custom provider is not in the metadata priority
+    # list, but it is still a real fallback (#498): append it last
+    # instead of never trying it.
+    for provider in configured_providers:
+        if provider != primary and provider not in chain:
+            chain.append(provider)
+
     return chain
 
 
@@ -456,4 +463,25 @@ def is_dead_key_error(error_message: str) -> bool:
         or "rejected the api key" in low
         or "invalid api key" in low
         or "incorrect api key" in low
+    )
+
+
+def is_provider_outage_error(error_message: str) -> bool:
+    """True when the provider itself failed (5xx / unreachable / timeout).
+
+    An outage says nothing about the other configured providers, so
+    the gateway must continue the fallback chain instead of failing
+    the call on the primary alone (#498: AgentRouter answered 502
+    on live and demo while the chain stopped at the first provider,
+    because only rate-limit and dead-key errors fell through).
+    A 400 request error is not an outage: the next provider would
+    reject the same request, so it stays final.
+    """
+    low = (error_message or "").lower()
+    if "is having server issues (http 5" in low:
+        return True
+    if "couldn't reach " in low or "timed out" in low:
+        return True
+    return any(
+        f"(http {code})" in low for code in (500, 502, 503, 504)
     )

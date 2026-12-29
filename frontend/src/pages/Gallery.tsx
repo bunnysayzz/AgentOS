@@ -99,7 +99,7 @@ export default function Gallery() {
       navigate(`/workspaces/${data.id}`)
     },
     onError: (err: unknown) =>
-      toast.error('Could not load the usecase demo', apiErrorMessage(err)),
+      toast.error('Could not load the use case demo', apiErrorMessage(err)),
   })
 
   const list: GalleryAgent[] = Array.isArray(agents) ? agents : []
@@ -215,7 +215,7 @@ export default function Gallery() {
           title="No agents published yet"
           description={
             isAuthenticated
-              ? 'The guest demo is not listed here for signed-in users. Load your own usecase copy in one click: Support Hero, Research Analyst, Brief Writer and Code Reviewer with real tools, the ticket workflow with approval and Slack Notify, a linked eval suite, an A/B test and a budget cap.'
+              ? 'The guest demo is not listed here for signed-in users. Load your own use case copy in one click: Support Hero, Research Analyst, Brief Writer and Code Reviewer with real tools, the ticket workflow with approval and Slack Notify, a linked eval suite, an A/B test and a budget cap.'
               : 'The gallery grows from the community. Publish an active agent from the Agents page and it will appear here.'
           }
           action={
@@ -229,7 +229,7 @@ export default function Gallery() {
                   data-testid="gallery-load-usecase"
                 >
                   <RocketIcon size={15} />
-                  {seedingUsecase ? 'Loading usecase…' : 'Load usecase demo'}
+                  {seedingUsecase ? 'Loading use case…' : 'Load use case demo'}
                 </button>
                 <Link to="/agents" className="btn-secondary inline-flex items-center gap-2">
                   Publish your first agent
@@ -249,7 +249,7 @@ export default function Gallery() {
             <EmptyState
               icon={<SearchIcon size={24} />}
               title="No agents match that search"
-              description="Try a different search or tag. The usecase demo agents live in your own workspace copy, not in this gallery."
+              description="Try a different search or tag. The use case demo agents live in your own workspace copy, not in this gallery."
               action={
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <button
@@ -267,7 +267,7 @@ export default function Gallery() {
                       className="btn-secondary inline-flex items-center gap-2"
                       data-testid="gallery-load-usecase-nomatch"
                     >
-                      {seedingUsecase ? 'Loading usecase…' : 'Load usecase demo'}
+                      {seedingUsecase ? 'Loading use case…' : 'Load use case demo'}
                     </button>
                   )}
                 </div>

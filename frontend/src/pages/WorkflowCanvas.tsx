@@ -39,6 +39,7 @@ import { boundRefName, useRefOptions } from '@/components/canvas/refOptions'
 import { NODE_WIDTH, rowPitchForNodeType, sameDag, type DagDefinition } from '@/types/canvas'
 import type { WF } from './WorkflowDetail'
 import { keys } from '@/api/keys'
+import { upsertInListCache } from '@/api/cachePatch'
 import { useIsGuest } from '@/utils/guest'
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
 import { formatCostUsd } from '../utils/cost'
@@ -708,12 +709,31 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   const publishDraft = useMutation({
     mutationFn: () => api.post(`${draftPath}/publish`).then((r) => r.data),
     onMutate: () => setPublishError(null),
-    onSuccess: () => {
+    onSuccess: (data: Partial<WF>) => {
       setPublishError(null)
       setReviewOpen(false)
       setDraftFields({})
       pendingDraftFieldsRef.current = {}
       markSaved()
+      // Patch from the publish response at once (#499): the banner
+      // and header read cached draft/list data, and invalidation
+      // alone left the page reading draft/unpublished until a
+      // refetch landed (or a reload, when it failed).
+      qc.setQueryData<CanvasDraftReview>(draftQueryKey, (old) =>
+        old
+          ? { ...old, has_draft: false, draft: null, changes: [], live_version: data?.version ?? old.live_version }
+          : old,
+      )
+      if (data?.id) {
+        upsertInListCache<WF>(qc, keys.workflows(wsId), {
+          ...workflow,
+          ...data,
+          id: data.id,
+          name: data.name ?? workflow.name,
+          status: data.status ?? 'active',
+          created_at: data.created_at ?? workflow.created_at,
+        })
+      }
       qc.invalidateQueries({ queryKey: draftQueryKey })
       qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
       toast.success('Draft published', 'The live workflow now uses the canvas you reviewed.')
@@ -732,6 +752,9 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
       setReviewOpen(false)
       setDraftFields({})
       pendingDraftFieldsRef.current = {}
+      qc.setQueryData<CanvasDraftReview>(draftQueryKey, (old) =>
+        old ? { ...old, has_draft: false, draft: null, changes: [] } : old,
+      )
       if (registry) {
         loadDag(
           (workflow.dag_definition as DagDefinition) || { nodes: [], edges: [] },

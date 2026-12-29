@@ -16,6 +16,7 @@ from app.services.provider_metadata import (
     get_fallback_chain,
     get_provider_metadata,
     is_dead_key_error,
+    is_provider_outage_error,
     is_rate_limit_error,
 )
 from app.services.provider_service import (
@@ -2147,7 +2148,7 @@ async def route(
                     )
                     continue  # same provider_idx: retry this provider
             rate_limit_retries = 0
-            if is_fallback or ((is_rate_limit_error(error_str) or is_dead_key_error(error_str)) and len(providers_to_try) > 1):
+            if is_fallback or ((is_rate_limit_error(error_str) or is_dead_key_error(error_str) or is_provider_outage_error(error_str)) and len(providers_to_try) > 1):
                 provider_idx += 1
                 continue
             break
@@ -2158,6 +2159,11 @@ async def route(
     # actually stopped the call). The status is 429 with the
     # provider's Retry-After when one was sent.
     final_error = last_error or "No configured providers"
+    if len(providers_to_try) > 1 and last_error:
+        # Honest named state (#498): say the fallback chain ran and
+        # which providers it tried, not just the last 502.
+        tried = ", ".join(_provider_label(p.value) for p in providers_to_try)
+        final_error = f"{last_error} (tried {tried})"
     final_status = 503
     final_retry_after: float | None = None
     if rate_limit_error is not None:
@@ -2763,7 +2769,7 @@ async def stream_chat_completion(
                     )
                     continue  # same provider_idx: retry this provider
             rate_limit_retries = 0
-            if is_fallback or ((is_rate_limit_error(error_str) or is_dead_key_error(error_str)) and len(providers_to_try) > 1):
+            if is_fallback or ((is_rate_limit_error(error_str) or is_dead_key_error(error_str) or is_provider_outage_error(error_str)) and len(providers_to_try) > 1):
                 provider_idx += 1
                 continue
             break

@@ -2,6 +2,27 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.69 - 2026-12-29
+
+- Deep-UI Dec 29 fixes: a provider outage (502/timeout/unreachable)
+  now falls through to the next configured provider instead of
+  stopping at the first, custom providers join the fallback chain,
+  and the final error names the providers tried. Demo chat stays
+  typeable and retryable after a provider failure, with Copy on
+  the failed message; only a truly missing demo key shows the
+  own-key state. Workflow publish, trash purge/restore and memory
+  edit/delete/supersede patch the cache at once, so the page no
+  longer reads draft/stale until a reload. Orchestrator Edit opens
+  the real editor prefilled with supervisor and members (roles and
+  order kept) instead of an empty same-named workflow canvas.
+  Sidebar More-below hint no longer overlays nav labels, tab pill
+  no longer overshoots neighbours, counts agree (1 chunk/case/
+  entry), Gallery says use case, model select shows the full name,
+  dashboard failed calls are labelled excluded, IaC prompt count
+  says workspace-owned, duplicate artifact names are flagged and
+  .pdf artifacts keep application/pdf, telemetry/logs/provider
+  dates render day-first with the timezone named.
+
 ## v0.4.68 - 2026-12-28
 
 - Deep-UI fixes: publishing a workflow draft activates it, with

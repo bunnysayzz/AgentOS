@@ -44,6 +44,15 @@ def _safe_filename(name: str | None) -> str:
 def _to_response(artifact: dict) -> ArtifactResponse:
     """ArtifactResponse with the stored-bytes flag filled in: True only
     when real bytes were stored in an object backend (size + backend)."""
+    # Heal the display type for rows stored before the extension
+    # rule (#494): a .pdf row reading text/plain is wrong on screen
+    # and on download, without rewriting the stored row here.
+    artifact = {
+        **artifact,
+        "content_type": artifact_service.infer_content_type(
+            artifact.get("name"), artifact.get("content_type")
+        ),
+    }
     resp = ArtifactResponse.model_validate(artifact)
     resp.storage_backend = artifact.get("storage_backend")
     resp.has_stored_bytes = bool(artifact.get("storage_backend")) and (artifact.get("size_bytes") or 0) > 0
@@ -150,7 +159,9 @@ async def upload_artifact_bytes(
     except object_storage.StorageConfigError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     if file.content_type:
-        artifact["content_type"] = _safe_content_type(file.content_type)
+        artifact["content_type"] = artifact_service.infer_content_type(
+            artifact.get("name"), _safe_content_type(file.content_type)
+        )
         db.set(artifact_service.ARTIFACTS, artifact["id"], artifact)
     return _to_response(artifact)
 
@@ -179,7 +190,7 @@ async def download_artifact_bytes(
         )
     return StreamingResponse(
         iter([data]),
-        media_type=_safe_content_type(artifact.get("content_type")),
+        media_type=_safe_content_type(artifact_service.infer_content_type(artifact.get("name"), artifact.get("content_type"))),
         headers={
             "Content-Disposition": (
                 f'attachment; filename="{_safe_filename(artifact.get("name"))}"'

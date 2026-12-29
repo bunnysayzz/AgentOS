@@ -490,7 +490,7 @@ describe('Dashboard - authenticated', () => {
 
     expect(await screen.findByText('Overview')).toBeInTheDocument()
     expect(screen.getByText('LLM Calls')).toBeInTheDocument()
-    expect(screen.getByText('in the last 7 days · in this workspace · 2 failed calls')).toBeInTheDocument()
+    expect(screen.getByText('in the last 7 days · in this workspace · 2 failed calls excluded from this count')).toBeInTheDocument()
     // The failed run still reads 0 tokens, but the failed attempts
     // are labelled next to it instead of vanishing.
     expect(screen.getByText('failed')).toBeInTheDocument()

@@ -665,7 +665,7 @@ export default function Sidebar() {
           <div
             aria-hidden="true"
             data-testid="sidebar-scroll-hint"
-            className="pointer-events-none absolute inset-x-0 bottom-1 flex justify-center text-surface-400"
+            className="pointer-events-none flex flex-none justify-center py-1 text-surface-400"
           >
             <span className="flex items-center gap-1 rounded-full border border-surface-700/60 bg-surface-900 px-2 py-0.5 text-[10px] shadow">
               <ChevronDownIcon size={12} className="animate-bounce" /> More below

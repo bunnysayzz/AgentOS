@@ -1,3 +1,4 @@
+import { plural } from '@/utils/plural'
 import { ListOrderedIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from '@/components/Icons'
 import EmptyState from '@/components/EmptyState'
 import { cn } from '@/utils/cn'
@@ -60,7 +61,7 @@ export default function SuiteList({ suites, selectedSuiteId, onSelect, onRefresh
               <div className="flex items-center justify-between gap-2">
                 <p className="text-sm font-medium text-surface-200 min-w-0 truncate">{suite.name}</p>
                 <span className="flex items-center gap-1.5 shrink-0">
-                  <span className="chip text-[10px]">{suite.test_cases?.length || 0} cases</span>
+                  <span className="chip text-[10px]">{plural(suite.test_cases?.length || 0, 'case')}</span>
                   {onDeleteSuite && (
                     <button
                       type="button"

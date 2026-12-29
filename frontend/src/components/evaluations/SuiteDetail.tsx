@@ -1,3 +1,4 @@
+import { plural } from '@/utils/plural'
 import { useEffect, useState } from 'react'
 import { EyeIcon, PlayIcon, PlusIcon } from '@/components/Icons'
 import { cn } from '@/utils/cn'
@@ -222,7 +223,7 @@ export default function SuiteDetail({
                       {(run.summary?.repeat_k ?? run.repeat_k ?? 1) > 1 && (
                         <span>k={run.summary?.repeat_k ?? run.repeat_k}{run.summary?.pass_hat_k != null ? ` · pass^k ${Math.round(run.summary.pass_hat_k * 100)}%` : ''}</span>
                       )}
-                      <span>{run.results?.length || 0} results</span>
+                      <span>{plural(run.results?.length || 0, 'result')}</span>
                     </div>
                   </div>
                 ))
