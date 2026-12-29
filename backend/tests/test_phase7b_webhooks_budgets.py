@@ -65,7 +65,7 @@ def _fake_http_client(calls: list, fail: bool = False, status: int = 200):
             self.text = "ok"
 
     class FakeClient:
-        def __init__(self, timeout=10):
+        def __init__(self, timeout=10, **kwargs):
             pass
 
         async def __aenter__(self):

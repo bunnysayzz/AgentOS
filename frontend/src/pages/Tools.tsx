@@ -30,6 +30,8 @@ interface Tool {
   parameters?: Record<string, unknown> | null
   auth_type?: string
   has_auth_config?: boolean
+  config_status?: string
+  config_hint?: string | null
   is_active?: boolean
   retry_config?: Record<string, unknown> | null
   tags?: string[] | null
@@ -69,6 +71,26 @@ function testFieldsFromSchema(schema: Record<string, unknown> | null | undefined
     required: required.has(name),
     description: typeof prop.description === 'string' ? prop.description : '',
   }))
+}
+
+// Readable one-line summary of a test run (#495): the raw JSON stays
+// available collapsed below it, not as the only answer.
+export function summarizeTestResult(data: unknown): string {
+  const d = (data ?? {}) as Record<string, unknown>
+  const result = (d.result ?? {}) as Record<string, unknown>
+  const parts = ['Test run succeeded']
+  if (typeof d.duration_ms === 'number') parts.push(`in ${d.duration_ms} ms`)
+  if (typeof d.attempts === 'number' && d.attempts > 1) parts.push(`after ${d.attempts} attempts`)
+  const payload = result.data ?? result.output ?? result.text ?? result.message
+  if (typeof payload === 'string' && payload) {
+    parts.push(payload.length > 120 ? `${payload.slice(0, 117)}...` : payload)
+  } else if (payload !== undefined && payload !== null) {
+    const text = JSON.stringify(payload)
+    if (text) parts.push(text.length > 120 ? `${text.slice(0, 117)}...` : text)
+  } else if (typeof result.status_code === 'number') {
+    parts.push(`HTTP ${result.status_code}`)
+  }
+  return parts.join(' · ')
 }
 
 const TOOL_TABS: TabItem<'workspace' | 'public'>[] = [
@@ -121,6 +143,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
   const [tab, setTab] = useState<'workspace' | 'public'>('workspace')
   const [detailId, setDetailId] = useState<string | null>(null)
   const [search, setSearch] = useState('')
+  const [typeFilter, setTypeFilter] = useState('all')
   const [showDisabled, setShowDisabled] = useState(false)
   const [editing, setEditing] = useState<ToolRow | null>(null)
 
@@ -245,7 +268,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
           return list.some((t) => t.id === row.id) ? list : [...list, row]
         })
       }
-      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); qc.invalidateQueries({ queryKey: keys.connectors(wsId) }); qc.invalidateQueries({ queryKey: keys.agents(wsId) })
+      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.publicToolsList() }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); qc.invalidateQueries({ queryKey: keys.connectors(wsId) }); qc.invalidateQueries({ queryKey: keys.agents(wsId) })
       setShowCreate(false)
       if (created?.id) setDetailId(created.id)
       toast.success('Tool created', 'It is ready to test below, then bind it to an agent.')
@@ -266,7 +289,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
             : old,
         )
       }
-      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); qc.invalidateQueries({ queryKey: keys.connectors(wsId) }); qc.invalidateQueries({ queryKey: keys.agents(wsId) })
+      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.publicToolsList() }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); qc.invalidateQueries({ queryKey: keys.connectors(wsId) }); qc.invalidateQueries({ queryKey: keys.agents(wsId) })
       setEditing(null)
       toast.success('Tool updated', 'Agents bound to it pick up the new version on their next run.')
     },
@@ -290,7 +313,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
       toast.error('Could not change tool', apiErrorMessage(e, 'Unknown error'))
     },
     onSettled: () => {
-      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); qc.invalidateQueries({ queryKey: keys.connectors(wsId) }); qc.invalidateQueries({ queryKey: keys.agents(wsId) })
+      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.publicToolsList() }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); qc.invalidateQueries({ queryKey: keys.connectors(wsId) }); qc.invalidateQueries({ queryKey: keys.agents(wsId) })
     },
     onSuccess: (_data, vars) => {
       toast.success(vars.active ? 'Tool enabled' : 'Tool disabled', vars.active ? 'Agents can use it again.' : 'Agents can no longer use it. Turn on "Show disabled" to bring it back.')
@@ -313,7 +336,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
       if (context?.previous) qc.setQueryData(keys.tools(wsId, showDisabled), context.previous)
     },
     onSettled: () => {
-      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); qc.invalidateQueries({ queryKey: keys.connectors(wsId) }); qc.invalidateQueries({ queryKey: keys.agents(wsId) })
+      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.publicToolsList() }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); qc.invalidateQueries({ queryKey: keys.connectors(wsId) }); qc.invalidateQueries({ queryKey: keys.agents(wsId) })
     },
     onSuccess: (_data, toolId) => {
       if (tab === 'workspace') {
@@ -332,6 +355,28 @@ function ToolsContent({ wsId }: { wsId: string }) {
     },
   })
 
+  const { mutate: duplicateTool, isPending: duplicating } = useMutation({
+    mutationFn: (toolId: string) =>
+      api.post(`/workspaces/${wsId}/tools/${toolId}/duplicate`).then((r) => r.data),
+    onSuccess: (created) => {
+      if (created?.id) {
+        // Both cache entries: the copy lands disabled, so the
+        // detail opens under show-disabled while the click came
+        // from whichever entry was on screen.
+        for (const variant of [false, true]) {
+          qc.setQueryData<Tool[]>(keys.tools(wsId, variant), (old) => {
+            const list = Array.isArray(old) ? old : []
+            return list.some((t) => t.id === created.id) ? list : [...list, created as Tool]
+          })
+        }
+      }
+      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() })
+      toast.success('Tool duplicated', `"${created?.name ?? 'Copy'}" landed disabled in this workspace. Secrets were not copied, wire it up and enable it when ready.`)
+      if (created?.id) { setTab('workspace'); setShowDisabled(true); setDetailId(String(created.id)) }
+    },
+    onError: (e: unknown) => toast.error('Could not duplicate tool', apiErrorMessage(e, 'Unknown error')),
+  })
+
   const rawTools: Tool[] = tab === 'workspace'
     ? (Array.isArray(workspaceTools) ? workspaceTools : [])
     : (Array.isArray(publicTools) ? publicTools : [])
@@ -339,17 +384,23 @@ function ToolsContent({ wsId }: { wsId: string }) {
   // re-enable them (#452); the list hides them unless toggled on.
   const allTools: Tool[] = showDisabled ? rawTools : rawTools.filter((t) => t.is_active !== false)
 
+  const toolTypes = Array.from(new Set([
+    ...allTools.map((t) => t.tool_type),
+    ...(tab === 'workspace' ? mcpTools.map(() => 'mcp') : []),
+  ])).sort()
   const filtered = allTools.filter((t) =>
-    !search || t.name.toLowerCase().includes(search.toLowerCase()) ||
+    (typeFilter === 'all' || t.tool_type === typeFilter) &&
+    (!search || t.name.toLowerCase().includes(search.toLowerCase()) ||
     t.slug.toLowerCase().includes(search.toLowerCase()) ||
     t.tool_type.toLowerCase().includes(search.toLowerCase()) ||
     (t.description || '').toLowerCase().includes(search.toLowerCase()) ||
-    (t.tags || []).some((tag) => tag.toLowerCase().includes(search.toLowerCase()))
+    (t.tags || []).some((tag) => tag.toLowerCase().includes(search.toLowerCase())))
   )
   const filteredMcp = mcpTools.filter((t) =>
-    !search || t.name.toLowerCase().includes(search.toLowerCase()) ||
+    (typeFilter === 'all' || typeFilter === 'mcp') &&
+    (!search || t.name.toLowerCase().includes(search.toLowerCase()) ||
     t.slug.toLowerCase().includes(search.toLowerCase()) ||
-    t.server_name.toLowerCase().includes(search.toLowerCase())
+    t.server_name.toLowerCase().includes(search.toLowerCase()))
   )
   const isLoading = tab === 'workspace' ? wsLoading : pubLoading
   const isError = tab === 'workspace' ? wsError : pubError
@@ -378,10 +429,15 @@ function ToolsContent({ wsId }: { wsId: string }) {
               <h1 className="text-2xl font-bold">{tool.name}</h1>
               <p className="text-surface-400 text-sm mt-1">/{tool.slug}</p>
               {tool.is_active === false && <p className="text-xs text-amber-400 mt-1">Disabled. Agents cannot use this tool.</p>}
+              {tool.config_status === 'not_configured' && <p className="text-xs text-amber-400 mt-1">Not configured{tool.config_hint ? `: ${tool.config_hint}` : ''}</p>}
             </div>
           </div>
           <div className="flex items-center gap-2">
             <span className="chip">{tool.tool_type}</span>
+            {tool.config_status === 'not_configured' && <span className="chip text-amber-400" title={tool.config_hint ?? undefined}>Not configured</span>}
+            {canAdmin && !isGuest && !isMcpTool && tool.tool_type !== 'connector' && (
+              <button onClick={() => duplicateTool(tool.id)} disabled={duplicating} className="btn-secondary text-sm">Duplicate</button>
+            )}
             {isMcpTool && <span className="chip">MCP server: {tool.source}</span>}
             {tab === 'workspace' && canAdmin && !isMcpTool && (
               <>
@@ -478,7 +534,13 @@ function ToolsContent({ wsId }: { wsId: string }) {
               {testing && <span className="text-xs text-surface-500">Running…</span>}
             </div>
             {testResult && (testResult.ok ? (
-              <pre className="text-xs font-mono bg-surface-800/50 p-3 rounded-lg overflow-auto max-h-60 mt-3">{JSON.stringify(testResult.data, null, 2)}</pre>
+              <div className="mt-3">
+                <p role="status" className="text-sm bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 p-3 rounded-lg break-words">{summarizeTestResult(testResult.data)}</p>
+                <details className="mt-2">
+                  <summary className="text-xs text-surface-400 cursor-pointer">Raw result JSON</summary>
+                  <pre className="text-xs font-mono bg-surface-800/50 p-3 rounded-lg overflow-auto max-h-60 mt-2">{JSON.stringify(testResult.data, null, 2)}</pre>
+                </details>
+              </div>
             ) : (
               <div role="alert" className="text-sm bg-red-500/10 border border-red-500/30 text-red-300 p-3 rounded-lg mt-3 break-words">
                 {testResult.error}
@@ -520,6 +582,15 @@ function ToolsContent({ wsId }: { wsId: string }) {
             className="input-field pl-9 py-2 text-sm"
           />
         </div>
+        <select
+          aria-label="Filter by type"
+          value={typeFilter}
+          onChange={(e) => setTypeFilter(e.target.value)}
+          className="input-field py-2 text-sm w-auto"
+        >
+          <option value="all">All types</option>
+          {toolTypes.map((t) => <option key={t} value={t}>{t}</option>)}
+        </select>
         {(
           <label className="flex items-center gap-1.5 text-xs text-surface-400 cursor-pointer">
             <input type="checkbox" checked={showDisabled} onChange={(e) => setShowDisabled(e.target.checked)} />
@@ -552,7 +623,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
                 <div className="min-w-0">
                   <p className="font-medium truncate group-hover:text-primary-400 transition-colors">{tool.name}{tool.is_active === false && <span className="text-xs text-amber-400 ml-2">disabled</span>}</p>
                   <p className="text-xs text-surface-500 truncate" title={tool.description}>{tool.slug} · {tool.tool_type}{tool.description ? ` · ${truncateAtWord(tool.description, 60)}` : ''}</p>
-                  <span className="mt-1 flex gap-1.5"><DesignBadge design={tool.design} />{tool.design && <span className="chip text-[10px]">{tool.design.metadata.access} · {tool.design.metadata.approval === 'required' ? 'approval' : 'no approval'} · retries {tool.design.metadata.retry.max_retries}</span>}</span>
+                  <span className="mt-1 flex gap-1.5">{tool.config_status === 'not_configured' && <span className="chip text-[10px] text-amber-400" title={tool.config_hint ?? undefined}>Not configured</span>}<DesignBadge design={tool.design} />{tool.design && <span className="chip text-[10px]">{tool.design.metadata.access} · {tool.design.metadata.approval === 'required' ? 'approval' : 'no approval'} · retries {tool.design.metadata.retry.max_retries}</span>}</span>
                 </div>
               </div>
               <div className="flex items-center gap-1 flex-shrink-0">
@@ -573,6 +644,16 @@ function ToolsContent({ wsId }: { wsId: string }) {
                   {tool.is_active === false ? 'Enable' : 'Disable'}
                 </button>
                 </>
+                )}
+                {canAdmin && !isGuest && tool.tool_type !== 'connector' && (
+                <button
+                  onClick={(e) => { e.stopPropagation(); duplicateTool(tool.id) }}
+                  disabled={duplicating}
+                  className="p-1.5 rounded-lg text-surface-500 hover:text-surface-200 hover:bg-surface-700/50 transition-all"
+                  title="Duplicate tool into this workspace"
+                >
+                  Duplicate
+                </button>
                 )}
                 {canAdmin && (
                 <button

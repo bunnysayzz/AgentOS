@@ -502,7 +502,7 @@ class TestWorkflowTrace:
                 return {"echo": "ok"}
 
         class FakeClient:
-            def __init__(self, timeout=60):
+            def __init__(self, timeout=60, **kwargs):
                 pass
 
             async def __aenter__(self):
@@ -654,7 +654,7 @@ class TestGuardrailsInTrace:
                 return {"booked": True}
 
         class FakeClient:
-            def __init__(self, timeout=60):
+            def __init__(self, timeout=60, **kwargs):
                 pass
 
             async def __aenter__(self):
@@ -955,7 +955,7 @@ class _FakeEchoClient:
         def json(self):
             return {"echo": "ok"}
 
-    def __init__(self, timeout=60):
+    def __init__(self, timeout=60, **kwargs):
         pass
 
     async def __aenter__(self):

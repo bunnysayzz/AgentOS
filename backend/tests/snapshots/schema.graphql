@@ -2450,6 +2450,8 @@ type Tool {
   isActive: Boolean!
   version: Int!
   circuitBreaker: JSON
+  configStatus: String!
+  configHint: String
   design: JSON
   createdAt: DateTime!
   updatedAt: DateTime

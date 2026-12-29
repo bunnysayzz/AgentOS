@@ -3,7 +3,7 @@
 A fake embedder maps concepts to axes (money-back, shipping,
 password) so a paraphrased query shares no keywords with the chunk
 it should cite. No network, no real provider keys: the wire-format
-test stubs httpx.post and the SSRF check.
+test stubs the httpx client and the SSRF pin.
 """
 
 import httpx
@@ -303,17 +303,30 @@ async def test_set_config_requires_configured_provider_key(db_session):
 async def test_provider_embedder_wire_format(monkeypatch):
     from app.services import ssrf_guard
 
-    monkeypatch.setattr(ssrf_guard, "check_url_allowed", lambda url, **kw: url)
+    monkeypatch.setattr(
+        ssrf_guard, "pinned_target",
+        lambda url, **kw: ssrf_guard.PinnedTarget(url=url),
+    )
     seen = {}
 
-    def fake_post(url, json=None, headers=None, timeout=None):
-        seen.update(url=url, json=json, headers=headers)
-        return httpx.Response(200, json={"data": [
-            {"index": 1, "embedding": [0.0, 1.0]},
-            {"index": 0, "embedding": [1.0, 0.0]},
-        ]})
+    class FakeClient:
+        def __init__(self, **kwargs):
+            seen["client_kwargs"] = kwargs
 
-    monkeypatch.setattr(httpx, "post", fake_post)
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, json=None, headers=None, extensions=None):
+            seen.update(url=url, json=json, headers=headers)
+            return httpx.Response(200, json={"data": [
+                {"index": 1, "embedding": [0.0, 1.0]},
+                {"index": 0, "embedding": [1.0, 0.0]},
+            ]})
+
+    monkeypatch.setattr(httpx, "Client", FakeClient)
     embedder = ProviderEmbedder(
         provider="openai", model="text-embedding-3-small",
         base_url="https://api.openai.com/v1/", api_key="sk-secret",
@@ -330,11 +343,25 @@ async def test_provider_embedder_wire_format(monkeypatch):
 async def test_provider_embedder_error_never_leaks_key(monkeypatch):
     from app.services import ssrf_guard
 
-    monkeypatch.setattr(ssrf_guard, "check_url_allowed", lambda url, **kw: url)
     monkeypatch.setattr(
-        httpx, "post",
-        lambda *a, **kw: httpx.Response(500, json={"error": "boom"}),
+        ssrf_guard, "pinned_target",
+        lambda url, **kw: ssrf_guard.PinnedTarget(url=url),
     )
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, *a, **kw):
+            return httpx.Response(500, json={"error": "boom"})
+
+    monkeypatch.setattr(httpx, "Client", FakeClient)
     embedder = ProviderEmbedder(
         provider="openai", model="m",
         base_url="https://api.openai.com/v1", api_key="sk-secret",

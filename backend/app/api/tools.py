@@ -480,6 +480,38 @@ async def create_tool(
         raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
+@router.post(
+    "/workspaces/{workspace_id}/tools/{tool_id}/duplicate",
+    response_model=ToolResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def duplicate_tool_endpoint(
+    tool_id: UUID,
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
+):
+    """One-click copy of a tool into this workspace (#495).
+
+    Admin+ like create, guests never reach here. The source must
+    belong to this workspace or be public; another workspace's tool
+    is a 404, as if it did not exist. The copy lands disabled and
+    workspace-scoped with secret values stripped, so it cannot run
+    or post anywhere until the owner wires it up and enables it.
+    """
+    tool = await tool_service.get_tool_by_id(db, tool_id)
+    if tool is None or (
+        not tool.get("is_public")
+        and str(tool.get("workspace_id") or "") != str(workspace.id)
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tool not found")
+    try:
+        created = await tool_service.duplicate_tool(db, tool, str(workspace.id))
+    except tool_service.ToolError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    return ToolResponse.model_validate(created)
+
+
 # ─── Global Tools (Public + Admin) ──────────────────
 
 

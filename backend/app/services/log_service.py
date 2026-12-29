@@ -899,7 +899,7 @@ def _send_http(sink, method, url, headers, body):
     config = sink.get("config") or {}
     target = pinned_target(url, allow_private=bool(config.get("allow_private_endpoint")) or None)
     merged = {**headers, **target.headers}
-    with httpx.Client(timeout=10.0, follow_redirects=False) as client:
+    with httpx.Client(timeout=10.0, follow_redirects=False, trust_env=False) as client:
         response = client.request(
             method, target.url, headers=merged, content=body,
             extensions=target.extensions,

@@ -2,6 +2,25 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.70 - 2026-12-29
+
+- Batch 14 (#495): tools can be duplicated from the list and detail
+  view. The copy lands disabled in the same workspace with secret
+  values stripped (auth keys, webhook URLs), so it cannot run or
+  post anywhere until it is wired up and enabled. Connector tools
+  refuse with a named error. The tools list gains a type filter and
+  labels tools that cannot run yet as Not configured (Slack Notify
+  without a webhook, an auth type with no credential, an http tool
+  with no endpoint, web search without a Tavily or Exa secret).
+  Test runs show a readable summary line with the raw JSON
+  collapsed below it. Pinned egress audit: every client built
+  after an SSRF pin now disables env proxies (Slack notify, HTTP
+  tool, workflow webhook node, webhook debugger, custom MCP, log
+  sinks, governance card fetch, run webhook, pinned connector
+  calls, Ollama probe), and embedding calls pin at send time
+  instead of check-then-post. MCP tools list walks cursors past
+  the first 100, and the Public tab refreshes after a toggle or
+  delete.
 ## v0.4.69 - 2026-12-29
 
 - Deep-UI Dec 29 fixes: a provider outage (502/timeout/unreachable)

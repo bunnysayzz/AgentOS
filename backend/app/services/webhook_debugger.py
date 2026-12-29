@@ -137,7 +137,7 @@ def test_webhook(
         # never re-resolve. Redirects are not followed, a 3xx comes
         # back as the result instead of bouncing to a new target.
         target = pinned_target(url)
-        with httpx.Client(timeout=10.0, follow_redirects=False) as client:
+        with httpx.Client(timeout=10.0, follow_redirects=False, trust_env=False) as client:
             req_headers = {**(headers or {}), **target.headers}
             send_url = target.url
             extensions = target.extensions or None

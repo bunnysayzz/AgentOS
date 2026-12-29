@@ -121,7 +121,7 @@ def hook_calls(monkeypatch):
         text = "ok"
 
     class FakeClient:
-        def __init__(self, timeout=10):
+        def __init__(self, timeout=10, **kwargs):
             pass
 
         async def __aenter__(self):

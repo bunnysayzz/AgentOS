@@ -231,7 +231,7 @@ class TestToolExecution:
         captured = {}
 
         class FakeClient:
-            def __init__(self, timeout=60):
+            def __init__(self, timeout=60, **kwargs):
                 self.timeout = timeout
 
             async def __aenter__(self):
@@ -318,7 +318,7 @@ class TestWorkflowExecution:
                 return {"echo": "ok"}
 
         class FakeClient:
-            def __init__(self, timeout=60):
+            def __init__(self, timeout=60, **kwargs):
                 self.timeout = timeout
 
             async def __aenter__(self):
