@@ -56,9 +56,24 @@ function TrashContent({ wsId }: { wsId: string }) {
     qc.invalidateQueries({ queryKey: keys.dashboardStats() })
   }
 
+  // The row leaves at once (#499): invalidation alone kept a purged
+  // or restored row enabled until the refetch landed, and forever
+  // when that refetch failed. Roll back if the server refuses.
+  const removeRow = (item: TrashItem) => {
+    const previous = qc.getQueryData<{ items: TrashItem[]; retention: string }>(keys.trash(wsId))
+    qc.setQueryData<{ items: TrashItem[]; retention: string }>(keys.trash(wsId), (old) =>
+      old ? { ...old, items: old.items.filter((i) => !(i.type === item.type && i.id === item.id)) } : old,
+    )
+    return previous
+  }
+
   const { mutate: restore, isPending: restoring } = useMutation({
     mutationFn: (item: TrashItem) =>
       api.post(`/workspaces/${wsId}/trash/${item.type}/${item.id}/restore`),
+    onMutate: async (item) => {
+      await qc.cancelQueries({ queryKey: keys.trash(wsId) })
+      return { previous: removeRow(item) }
+    },
     onSuccess: (_data, item) => {
       invalidateLists()
       toast.success(
@@ -68,18 +83,27 @@ function TrashContent({ wsId }: { wsId: string }) {
           : `"${item.name}" is back${item.type === 'prompt' ? '' : ' as a draft'}.`,
       )
     },
-    onError: (err: unknown) => toast.error('Could not restore', apiErrorMessage(err)),
+    onError: (err: unknown, _item, context) => {
+      if (context?.previous) qc.setQueryData(keys.trash(wsId), context.previous)
+      toast.error('Could not restore', apiErrorMessage(err))
+    },
   })
 
   const { mutate: purge, isPending: purging } = useMutation({
     mutationFn: (item: TrashItem) =>
       api.delete(`/workspaces/${wsId}/trash/${item.type}/${item.id}`),
+    onMutate: async (item) => {
+      await qc.cancelQueries({ queryKey: keys.trash(wsId) })
+      return { previous: removeRow(item) }
+    },
     onSuccess: (_data, item) => {
       invalidateLists()
       toast.success('Permanently deleted', `"${item.name}" is gone for good.`)
     },
-    onError: (err: unknown) =>
-      toast.error('Could not permanently delete', apiErrorMessage(err)),
+    onError: (err: unknown, _item, context) => {
+      if (context?.previous) qc.setQueryData(keys.trash(wsId), context.previous)
+      toast.error('Could not permanently delete', apiErrorMessage(err))
+    },
   })
 
   const items = data?.items ?? []

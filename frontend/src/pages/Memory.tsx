@@ -14,6 +14,7 @@ import { confirm } from '@/stores/confirmStore'
 import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
 import { keys } from '@/api/keys'
+import { patchListCachesByPrefix } from '@/api/cachePatch'
 
 interface Entry { id: string; session_id: string; role: string; content: string; memory_type: string; importance?: number; importance_score?: number; pinned?: boolean; review_status?: string; valid_from?: string | null; valid_to?: string | null; superseded_by?: string | null; edited_at?: string | null; agent_id?: string | null; metadata?: { source?: string } | null; created_at: string }
 
@@ -82,7 +83,7 @@ function MemoryContent({ wsId }: { wsId: string }) {
     (Array.isArray(agentsData) ? agentsData as AgentRef[] : []).map((a) => [a.id, a.name]),
   )
   const agentLabel = (s: SessionSummary) => {
-    const names = s.agent_ids.map((id) => agentNames.get(id) || 'Unknown agent').filter(Boolean)
+    const names = s.agent_ids.map((id) => agentNames.get(id) || (agentsData ? 'Deleted agent' : 'Agent')).filter(Boolean)
     return names.length > 0 ? [...new Set(names)].join(', ') : 'No agent'
   }
 
@@ -159,14 +160,36 @@ function MemoryContent({ wsId }: { wsId: string }) {
     // back if the delete fails.
     onMutate: async (entryId) => {
       await qc.cancelQueries({ queryKey: keys.sessionMemory(wsId, sessionId) })
+      await qc.cancelQueries({ queryKey: keys.memorySearchPrefix(wsId) })
+      await qc.cancelQueries({ queryKey: keys.memorySessions(wsId) })
       const previous = qc.getQueryData<Entry[]>(keys.sessionMemory(wsId, sessionId))
+      const previousSessions = qc.getQueryData<SessionSummary[]>(keys.memorySessions(wsId))
+      const gone = Array.isArray(previous) ? previous.find((e) => e.id === entryId) : undefined
       qc.setQueryData<Entry[]>(keys.sessionMemory(wsId, sessionId), (old) =>
         Array.isArray(old) ? old.filter((e) => e.id !== entryId) : old,
       )
-      return { previous }
+      // Search rows and the session count move at once too (#499):
+      // they used to wait on the settled refetch, so a deleted entry
+      // stayed searchable and the session still read "1 entries".
+      patchListCachesByPrefix<Entry>(qc, keys.memorySearchPrefix(wsId), (rows) =>
+        rows.filter((e) => e.id !== entryId),
+      )
+      const ownerSession = gone?.session_id || sessionId
+      qc.setQueryData<SessionSummary[]>(keys.memorySessions(wsId), (old) =>
+        Array.isArray(old)
+          ? old.map((row) =>
+              row.session_id === ownerSession
+                ? { ...row, entry_count: Math.max(0, row.entry_count - 1) }
+                : row,
+            )
+          : old,
+      )
+      return { previous, previousSessions }
     },
     onError: (err: unknown, _vars, context) => {
       if (context?.previous) qc.setQueryData(keys.sessionMemory(wsId, sessionId), context.previous)
+      if (context?.previousSessions) qc.setQueryData(keys.memorySessions(wsId), context.previousSessions)
+      qc.invalidateQueries({ queryKey: keys.memorySearchPrefix(wsId) })
       toast.error('Delete failed', apiErrorDetail(err))
     },
     onSettled: () => {
@@ -183,8 +206,18 @@ function MemoryContent({ wsId }: { wsId: string }) {
     mutationFn: ({ entryId, changes }: { entryId: string; changes: { content?: string; pinned?: boolean; review_status?: string } }) =>
       api.patch(`/memory/${entryId}`, changes).then((r) => r.data),
     onSuccess: (_data, vars) => {
+      // Show the edit at once in the list and every cached search
+      // (#499), and refresh session summaries: this mutation never
+      // invalidated them, so preview/count stayed stale for good.
+      const patch = (rows: Entry[]) =>
+        rows.map((e) => (e.id === vars.entryId ? { ...e, ...vars.changes } : e))
+      qc.setQueryData<Entry[]>(keys.sessionMemory(wsId, sessionId), (old) =>
+        Array.isArray(old) ? patch(old) : old,
+      )
+      patchListCachesByPrefix<Entry>(qc, keys.memorySearchPrefix(wsId), patch)
       qc.invalidateQueries({ queryKey: keys.sessionMemory(wsId, sessionId) })
       qc.invalidateQueries({ queryKey: keys.memorySearchPrefix(wsId) })
+      qc.invalidateQueries({ queryKey: keys.memorySessions(wsId) })
       setEditingId(null)
       toast.success(vars.changes.review_status ? `Entry ${vars.changes.review_status}` : vars.changes.pinned !== undefined ? (vars.changes.pinned ? 'Entry pinned' : 'Entry unpinned') : 'Entry updated',
         vars.changes.review_status === 'approved' ? 'Agents can recall this entry now.' : vars.changes.review_status === 'rejected' ? 'Search will never return this entry.' : vars.changes.pinned ? 'Pinned entries survive compression and session clear.' : 'Memory entry saved.')
@@ -195,9 +228,16 @@ function MemoryContent({ wsId }: { wsId: string }) {
   const { mutate: supersedeEntry } = useMutation({
     mutationFn: ({ entryId, content }: { entryId: string; content: string }) =>
       api.post(`/workspaces/${wsId}/memory/${entryId}/supersede`, { content }).then((r) => r.data),
-    onSuccess: () => {
+    onSuccess: (_data, vars) => {
+      const patch = (rows: Entry[]) =>
+        rows.map((e) => (e.id === vars.entryId ? { ...e, content: vars.content } : e))
+      qc.setQueryData<Entry[]>(keys.sessionMemory(wsId, sessionId), (old) =>
+        Array.isArray(old) ? patch(old) : old,
+      )
+      patchListCachesByPrefix<Entry>(qc, keys.memorySearchPrefix(wsId), patch)
       qc.invalidateQueries({ queryKey: keys.sessionMemory(wsId, sessionId) })
       qc.invalidateQueries({ queryKey: keys.memorySearchPrefix(wsId) })
+      qc.invalidateQueries({ queryKey: keys.memorySessions(wsId) })
       setEditingId(null)
       setSupersedingId(null)
       toast.success('Fact updated', 'The old version stays as history. Search now returns the new one.')

@@ -952,7 +952,7 @@ export default function Dashboard() {
     {
       label: 'LLM Calls', icon: ActivityIcon, color: 'text-sky-400',
       value: usageCalls,
-      sub: `in the last ${DASHBOARD_WINDOW_DAYS} days · ${usageScope}${usageFailedCalls > 0 ? ` · ${usageFailedCalls} failed call${usageFailedCalls === 1 ? '' : 's'}` : ''}`,
+      sub: `in the last ${DASHBOARD_WINDOW_DAYS} days · ${usageScope}${usageFailedCalls > 0 ? ` · ${usageFailedCalls} failed call${usageFailedCalls === 1 ? '' : 's'} excluded from this count` : ''}`,
       path: '/telemetry',
     },
     {

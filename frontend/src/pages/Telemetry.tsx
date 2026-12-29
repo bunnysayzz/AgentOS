@@ -1,3 +1,4 @@
+import { formatDateTime } from '@/utils/datetime'
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -388,7 +389,7 @@ function TelemetryContent({ wsId }: { wsId: string }) {
                       <Td className="text-right text-surface-400 tabular-nums">{e.cost_usd != null ? `${formatCostUsd(e.cost_usd)}` : '-'}</Td>
                       <Td className="hidden text-right text-surface-500 text-xs lg:table-cell">
                         {e.created_at ? (
-                          <span title={e.created_at}>{e.created_at.slice(0, 19).replace('T', ' ')}</span>
+                          <span title={e.created_at}>{formatDateTime(e.created_at)}</span>
                         ) : '-'}
                       </Td>
                     </tr>
@@ -472,7 +473,7 @@ function TelemetryContent({ wsId }: { wsId: string }) {
                         ) : '-'}
                       </Td>
                       <Td className="text-right text-surface-500 text-xs">
-                        {l.created_at ? l.created_at.slice(0, 19).replace('T', ' ') : '-'}
+                        {formatDateTime(l.created_at)}
                       </Td>
                     </tr>
                   ))}

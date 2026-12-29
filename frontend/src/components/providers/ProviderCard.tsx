@@ -1,3 +1,4 @@
+import { formatDateTime } from '@/utils/datetime'
 import { useState } from 'react'
 import {
   CheckIcon, EyeIcon, EyeOffIcon, KeyIcon, RefreshCwIcon, Trash2Icon, XIcon,
@@ -65,7 +66,7 @@ export default function ProviderCard({
               </p>
               <p className="text-xs text-surface-500 mt-0.5">
                 {config.last_tested_at
-                  ? `Last checked ${new Date(config.last_tested_at).toLocaleString()}`
+                  ? `Last checked ${formatDateTime(config.last_tested_at)}`
                   : 'Never checked. Use the test button to verify this key.'}
               </p>
               {config.last_error && (

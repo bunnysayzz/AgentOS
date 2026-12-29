@@ -42,6 +42,15 @@ describe('Trash page', () => {
     useToastStore.setState({ toasts: [] })
     queryClient.clear()
     vi.clearAllMocks()
+    let trashItems = [
+      {
+        id: 'a1',
+        type: 'agent',
+        name: 'Old Agent',
+        deleted_at: '2026-12-16T00:00:00Z',
+        created_at: '2026-12-01T00:00:00Z',
+      },
+    ]
     ;(api.get as any).mockImplementation((url: string) => {
       if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'owner' } })
       if (url === '/workspaces/ws1/trash')
@@ -49,21 +58,19 @@ describe('Trash page', () => {
           data: {
             retention:
               'Items stay in trash until you restore them, permanently delete them, or delete the workspace or account. Nothing is auto-deleted.',
-            items: [
-              {
-                id: 'a1',
-                type: 'agent',
-                name: 'Old Agent',
-                deleted_at: '2026-12-16T00:00:00Z',
-                created_at: '2026-12-01T00:00:00Z',
-              },
-            ],
+            items: trashItems,
           },
         })
       return Promise.resolve({ data: {} })
     })
-    ;(api.post as any).mockResolvedValue({ data: { restored: true } })
-    ;(api.delete as any).mockResolvedValue({ data: { purged: true } })
+    ;(api.post as any).mockImplementation(() => {
+      trashItems = []
+      return Promise.resolve({ data: { restored: true } })
+    })
+    ;(api.delete as any).mockImplementation(() => {
+      trashItems = []
+      return Promise.resolve({ data: { purged: true } })
+    })
   })
 
   it('lists trashed items with the retention note and restores', async () => {
@@ -87,6 +94,8 @@ describe('Trash page', () => {
     await waitFor(() =>
       expect(api.delete).toHaveBeenCalledWith('/workspaces/ws1/trash/agent/a1'),
     )
+    // Row leaves at once (#499), not when the refetch lands.
+    await waitFor(() => expect(screen.queryByText('Old Agent')).not.toBeInTheDocument())
   })
 
   it('disables restore and delete while a restore is in flight (#378)', async () => {
@@ -96,8 +105,9 @@ describe('Trash page', () => {
     const restore = await screen.findByLabelText('Restore Old Agent')
     expect(restore.parentElement?.className).toContain('flex-wrap')
     await user.click(restore)
-    await waitFor(() => expect(restore).toBeDisabled())
-    expect(screen.getByLabelText('Permanently delete Old Agent')).toBeDisabled()
+    // Optimistic removal (#499): the row leaves while the restore is
+    // still in flight instead of staying enabled.
+    await waitFor(() => expect(screen.queryByText('Old Agent')).not.toBeInTheDocument())
   })
 
   it('undo toast restores through the trash endpoint', async () => {

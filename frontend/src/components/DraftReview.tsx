@@ -102,7 +102,7 @@ export default function DraftReview({
   /** API path of the draft endpoint, e.g. /workspaces/x/agents/y/draft */
   draftPath: string
   fields: DraftFieldDef[]
-  onPublished?: () => void
+  onPublished?: (published: Record<string, unknown>) => void
 }) {
   const qc = useQueryClient()
   const queryKey = keys.domainInWorkspace('draft-review', draftPath)
@@ -154,12 +154,27 @@ export default function DraftReview({
         : api.post(`${draftPath}/publish`)
       ).then((r) => r.data),
     onMutate: () => setPublishError(null),
-    onSuccess: () => {
+    onSuccess: (data: Record<string, unknown>) => {
       setPublishError(null)
       setBlockedGate(null)
       setOverrideReason('')
+      // Clear the draft in cache from the response at once (#499);
+      // invalidation alone left the unpublished banner up until the
+      // refetch landed.
+      qc.setQueryData<DraftReviewData>(queryKey, (old) =>
+        old
+          ? {
+              ...old,
+              has_draft: false,
+              draft: null,
+              changes: [],
+              live_version: typeof data?.version === 'number' ? data.version : old.live_version,
+            }
+          : old,
+      )
+      setSeededFor('')
       invalidate()
-      onPublished?.()
+      onPublished?.(data ?? {})
       toast.success('Draft published', 'The live version now uses your changes.')
     },
     onError: (err: unknown) => {
@@ -178,6 +193,9 @@ export default function DraftReview({
     mutationFn: () => api.delete(draftPath).then((r) => r.data),
     onSuccess: () => {
       setSeededFor('')
+      qc.setQueryData<DraftReviewData>(queryKey, (old) =>
+        old ? { ...old, has_draft: false, draft: null, changes: [] } : old,
+      )
       invalidate()
       toast.success('Draft discarded', 'Live was never touched.')
     },

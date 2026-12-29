@@ -110,7 +110,8 @@ describe('DemoChat', () => {
     renderChat()
     await user.type(screen.getByPlaceholderText('Message Support Hero…'), 'hello{enter}')
     expect(await screen.findByText(/demo provider is unavailable/i)).toBeInTheDocument()
-    expect(screen.getByPlaceholderText('Message Support Hero…')).toBeDisabled()
+    // Composer stays typeable even then (#501).
+    expect(screen.getByPlaceholderText('Message Support Hero…')).not.toBeDisabled()
 
     await user.type(
       screen.getByPlaceholderText('Your provider key, for this session only'),
@@ -362,5 +363,27 @@ describe('DemoChat', () => {
     expect(screen.getByTestId('demo-chat-error-receipt').textContent).toBe(
       'failed Receipt · 1,976 tokens · $0.00039 · run 12345678 · View trace',
     )
+  })
+
+  it('provider 502 keeps composer usable and offers Copy on the failure (#501)', async () => {
+    ;(demoChat as any).mockResolvedValue({
+      choices: [{ message: { content: '' } }],
+      status: 'failed',
+      error: 'AgentRouter is having server issues (HTTP 502). Try again shortly.',
+      run_id: '12345678-aaaa-bbbb-cccc-dddddddddddd',
+      usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+      cost_usd: 0,
+    })
+    const user = userEvent.setup()
+    renderChat()
+    const input = screen.getByPlaceholderText('Message Support Hero…')
+    await user.type(input, 'hello{enter}')
+    expect(await screen.findByText(/HTTP 502/)).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('Message Support Hero…')).not.toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Copy error' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Retry/ })).toBeInTheDocument()
+    expect(screen.queryByText(/demo provider is unavailable/i)).not.toBeInTheDocument()
+    await user.type(screen.getByPlaceholderText('Message Support Hero…'), 'again')
+    expect(screen.getByPlaceholderText('Message Support Hero…')).toHaveValue('again')
   })
 })

@@ -1,3 +1,4 @@
+import { formatDate } from '@/utils/datetime'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -218,7 +219,7 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
           <div key={a.id} onClick={() => setDetailId(a.id)} className="card flex items-center justify-between group cursor-pointer">
             <div className="flex items-center gap-4">
               <div className="w-10 h-10 rounded-xl bg-surface-800 border border-surface-700/50 flex items-center justify-center">{contentTypeIcon(a.content_type)}</div>
-              <div><p className="font-medium group-hover:text-primary-400 transition-colors">{a.name}</p><p className="text-xs text-surface-500">{a.content_type} · v{a.version} · {a.size_bytes > 1024 ? `${(a.size_bytes / 1024).toFixed(1)} KB` : `${a.size_bytes} B`} · {new Date(a.created_at).toLocaleDateString()} · id {a.id.slice(0, 8)}</p></div>
+              <div><p className="font-medium group-hover:text-primary-400 transition-colors">{a.name}{list.filter((x) => x.name === a.name).length > 1 && <span className="chip ml-2 text-[10px]" title="Another artifact has this name. The id and date below tell them apart.">duplicate name</span>}</p><p className="text-xs text-surface-500">{a.content_type} · v{a.version} · {a.size_bytes > 1024 ? `${(a.size_bytes / 1024).toFixed(1)} KB` : `${a.size_bytes} B`} · {formatDate(a.created_at)} · id {a.id.slice(0, 8)}</p></div>
             </div>
             <div className="flex items-center gap-1 flex-shrink-0">
               <button
