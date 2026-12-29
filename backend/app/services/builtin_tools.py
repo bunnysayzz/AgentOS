@@ -1425,7 +1425,9 @@ async def _slack_notify(tool: dict, params: dict, db) -> dict:
     if channel:
         payload["channel"] = channel
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
+        # trust_env=False: an env proxy would re-resolve the host
+        # and undo the SSRF pin (#495, same as PR #476).
+        async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
             resp = await client.post(
                 target.url, json=payload, headers=target.headers or None,
                 extensions=target.extensions or None,

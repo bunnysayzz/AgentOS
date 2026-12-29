@@ -1242,7 +1242,7 @@ def fetch_agent_card(url: str) -> dict:
                 f"Blocked by the SSRF guard: {exc}", 403
             ) from None
         try:
-            with httpx.Client(timeout=10.0, follow_redirects=False) as client, \
+            with httpx.Client(timeout=10.0, follow_redirects=False, trust_env=False) as client, \
                     client.stream(
                         "GET", target.url,
                         headers={"Accept": "application/json", **target.headers},

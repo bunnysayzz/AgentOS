@@ -579,6 +579,8 @@ export interface ListTool {
   parameters?: Record<string, unknown> | null
   auth_type?: string
   has_auth_config?: boolean
+  config_status?: string
+  config_hint?: string | null
   is_active?: boolean
   retry_config?: Record<string, unknown> | null
   tags?: string[] | null
@@ -605,6 +607,8 @@ export const TOOLS_QUERY = gql`
           parameters
           authType
           hasAuthConfig
+          configStatus
+          configHint
           isActive
           retryConfig
           tags
@@ -630,6 +634,8 @@ function mapTool(
     parameters: (n.parameters as Record<string, unknown> | null) ?? null,
     auth_type: n.authType,
     has_auth_config: Boolean((n as { hasAuthConfig?: boolean }).hasAuthConfig),
+    config_status: (n as { configStatus?: string }).configStatus ?? 'configured',
+    config_hint: (n as { configHint?: string | null }).configHint ?? null,
     is_active: n.isActive,
     retry_config: (n.retryConfig as Record<string, unknown> | null) ?? null,
     tags: n.tags ?? null,
@@ -700,6 +706,8 @@ export const PUBLIC_TOOLS_QUERY = gql`
           parameters
           authType
           hasAuthConfig
+          configStatus
+          configHint
           isActive
           retryConfig
           tags
@@ -742,8 +750,12 @@ export interface ListMcpTool {
 }
 
 export const MCP_TOOLS_QUERY = gql`
-  query McpTools($workspaceId: ID!) {
-    mcpTools(workspaceId: $workspaceId, first: 100) {
+  query McpTools($workspaceId: ID!, $after: String) {
+    mcpTools(workspaceId: $workspaceId, first: 100, after: $after) {
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
       edges {
         node {
           id
@@ -765,9 +777,11 @@ export const MCP_TOOLS_QUERY = gql`
 export async function fetchMcpTools(
   variables: McpToolsQueryVariables,
 ): Promise<ListMcpTool[]> {
-  const data = await requestGraphQL<McpToolsQuery>(MCP_TOOLS_QUERY, variables)
-  return (data.mcpTools?.edges ?? []).map((e) => {
-    const n = e.node
+  const nodes = await fetchAllToolPages(async (after) => {
+    const data = await requestGraphQL<McpToolsQuery>(MCP_TOOLS_QUERY, { ...variables, after })
+    return data.mcpTools as ToolConnectionPage<McpToolsQuery['mcpTools']['edges'][number]['node']>
+  })
+  return nodes.map((n) => {
     return {
       id: n.id,
       name: n.name,
@@ -777,6 +791,7 @@ export async function fetchMcpTools(
       server_id: n.serverId,
       server_name: n.serverName,
       schema_definition: (n.schemaDefinition as Record<string, unknown> | null) ?? null,
+      design: (n.design as ListMcpTool['design']) ?? null,
     }
   })
 }

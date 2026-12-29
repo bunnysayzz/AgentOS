@@ -274,7 +274,7 @@ class TestAutonomousToolUse:
                 return {"echo": "hello"}
 
         class FakeClient:
-            def __init__(self, timeout=60):
+            def __init__(self, timeout=60, **kwargs):
                 self.timeout = timeout
 
             async def __aenter__(self):
@@ -732,7 +732,7 @@ class TestDeliverStubbedInTestRun:
                 return {"ok": True}
 
         class FakeClient:
-            def __init__(self, timeout=60):
+            def __init__(self, timeout=60, **kwargs):
                 self.timeout = timeout
 
             async def __aenter__(self):

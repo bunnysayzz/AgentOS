@@ -57,6 +57,11 @@ class ToolResponse(ToolBase):
     # Circuit breaker state for this tool (closed/open/half-open),
     # populated by the workspace tools list; None elsewhere.
     circuit_breaker: dict | None = None
+    # "configured" or "not_configured" (#495): a tool missing its
+    # webhook/key/endpoint is labelled in the list instead of only
+    # erroring on run. Derived from the row, never secret values.
+    config_status: str = "configured"
+    config_hint: str | None = None
     # Function design report (score, issues, safety metadata, retry
     # policy), derived from the stored definition on every read so
     # REST, GraphQL and the Tools page never disagree.
@@ -75,6 +80,15 @@ class ToolResponse(ToolBase):
                 data["has_auth_config"] = bool(
                     data.get("auth_config") or data.get("encrypted_auth_config")
                 )
+            if "config_status" not in data:
+                try:
+                    from app.services.tool_service import tool_config_status
+
+                    status, hint = tool_config_status(data)
+                    data["config_status"] = status
+                    data["config_hint"] = hint
+                except Exception:
+                    data["config_status"] = "configured"
             data.pop("auth_config", None)
             data.pop("encrypted_auth_config", None)
             if not data.get("design"):

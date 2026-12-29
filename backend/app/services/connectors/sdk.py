@@ -340,8 +340,12 @@ async def http_request(
         headers = {**(headers or {}), **target.headers}
         extensions = target.extensions or None
     try:
+        # Pinned calls must not ride an env proxy: the proxy would
+        # re-resolve the hostname and undo the SSRF pin (#495).
+        # Fixed provider endpoints keep env proxy support.
         async with _async_client_factory(
-            timeout=timeout, follow_redirects=follow_redirects
+            timeout=timeout, follow_redirects=follow_redirects,
+            trust_env=not pinned,
         ) as client:
             request_kwargs = {}
             if extensions:

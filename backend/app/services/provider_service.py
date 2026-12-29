@@ -543,7 +543,8 @@ async def _probe_provider(provider, api_key: str, base_url: str | None) -> tuple
 
         elif provider == LLMProvider.OLLAMA:
             url = (base_url or "http://localhost:11434").rstrip("/") + "/api/tags"
-            async with httpx.AsyncClient(timeout=10) as client:
+            # Local endpoint: an env proxy must not intercept it.
+            async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
                 r = await client.get(url)
                 if r.status_code == 200:
                     return True, None

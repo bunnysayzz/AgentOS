@@ -148,7 +148,7 @@ def _fake_http_client(calls: list, response_json: dict, status_code: int = 200):
             return response_json
 
     class FakeClient:
-        def __init__(self, timeout=60):
+        def __init__(self, timeout=60, **kwargs):
             pass
 
         async def __aenter__(self):

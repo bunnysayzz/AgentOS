@@ -17,6 +17,16 @@ from app.graphql.pagination import CountedConnection
 from app.graphql.types.common import parse_datetime
 
 
+def _config_status(row: dict) -> tuple[str, str | None]:
+    """Same derivation as REST ToolResponse (#495)."""
+    try:
+        from app.services.tool_service import tool_config_status
+
+        return tool_config_status(row)
+    except Exception:
+        return "configured", None
+
+
 def _design(row: dict) -> dict | None:
     """Function design report, same derivation as REST ToolResponse."""
     try:
@@ -48,6 +58,8 @@ class Tool:
     is_active: bool
     version: int
     circuit_breaker: JSON | None
+    config_status: str = "configured"
+    config_hint: str | None = None
     design: JSON | None = None
     created_at: datetime
     updated_at: datetime | None
@@ -74,6 +86,8 @@ class Tool:
             is_active=bool(row.get("is_active", True)),
             version=int(row.get("version") or 1),
             circuit_breaker=row.get("circuit_breaker"),
+            config_status=_config_status(row)[0],
+            config_hint=_config_status(row)[1],
             design=_design(row),
             created_at=parse_datetime(row.get("created_at"))
             or datetime.now(timezone.utc),

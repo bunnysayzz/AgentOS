@@ -4007,6 +4007,8 @@ export type TelemetryStats = {
 export type Tool = {
   authType: Scalars['String']['output'];
   circuitBreaker?: Maybe<Scalars['JSON']['output']>;
+  configHint?: Maybe<Scalars['String']['output']>;
+  configStatus: Scalars['String']['output'];
   createdAt: Scalars['DateTime']['output'];
   description?: Maybe<Scalars['String']['output']>;
   design?: Maybe<Scalars['JSON']['output']>;

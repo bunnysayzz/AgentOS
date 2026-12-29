@@ -193,7 +193,7 @@ class TestToolFailures:
                 return {"error": "boom"}
 
         class FakeClient:
-            def __init__(self, timeout=60):
+            def __init__(self, timeout=60, **kwargs):
                 pass
 
             async def __aenter__(self):

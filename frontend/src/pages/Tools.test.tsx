@@ -155,3 +155,68 @@ describe('Tools - row truncation and actions', () => {
     expect(edit.closest('div')?.className).not.toContain('opacity-0')
   })
 })
+
+describe('Tools - batch 14 (#495)', () => {
+  beforeEach(() => {
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: true } as never })
+    queryClient.clear()
+    vi.clearAllMocks()
+    ;(fetchTools as any).mockResolvedValue([
+      { id: 'tool-1', name: 'Calculator', slug: 'calculator', description: 'Do math', tool_type: 'builtin', source: 'builtin', is_active: true, config_status: 'configured', created_at: '2026-12-06T00:00:00Z' },
+      { id: 'tool-2', name: 'Slack Notify', slug: 'slack-notify', description: 'Post to Slack', tool_type: 'builtin', source: 'builtin', is_active: true, config_status: 'not_configured', config_hint: 'Set webhook_url on the tool to wire it up.', created_at: '2026-12-06T00:00:00Z' },
+      { id: 'tool-3', name: 'Fetcher', slug: 'fetcher', description: 'Fetch a URL', tool_type: 'http', source: 'https://example.com', is_active: true, config_status: 'configured', schema_definition: { type: 'object', properties: {} }, created_at: '2026-12-06T00:00:00Z' },
+    ])
+    ;(fetchMcpTools as any).mockResolvedValue([])
+    ;(fetchPublicTools as any).mockResolvedValue([])
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'owner' } })
+      return Promise.resolve({ data: [] })
+    })
+  })
+
+  it('labels a tool missing its webhook as Not configured in the list', async () => {
+    renderTools()
+    await screen.findByText('Slack Notify')
+    expect(screen.getByText('Not configured')).toBeInTheDocument()
+  })
+
+  it('type filter narrows the list', async () => {
+    const user = userEvent.setup()
+    renderTools()
+    await screen.findByText('Calculator')
+    await user.selectOptions(screen.getByLabelText('Filter by type'), 'http')
+    expect(screen.queryByText('Calculator')).not.toBeInTheDocument()
+    expect(screen.getByText('Fetcher')).toBeInTheDocument()
+  })
+
+  it('duplicate button posts to the duplicate endpoint', async () => {
+    const user = userEvent.setup()
+    const copy = { id: 'tool-9', name: 'Calculator (copy)', slug: 'calculator-copy', tool_type: 'builtin', is_active: false, created_at: '2026-12-06T00:00:00Z' }
+    const before = await (fetchTools as any)()
+    ;(api.post as any).mockImplementation(async () => {
+      ;(fetchTools as any).mockResolvedValue([...before, copy])
+      return { data: copy }
+    })
+    renderTools()
+    await screen.findByText('Calculator')
+    const buttons = screen.getAllByRole('button', { name: 'Duplicate' })
+    await user.click(buttons[0])
+    expect(api.post).toHaveBeenCalledWith('/workspaces/ws1/tools/tool-1/duplicate')
+    expect(await screen.findByText('Calculator (copy)')).toBeInTheDocument()
+  })
+
+  it('test run shows a readable summary with raw JSON collapsed', async () => {
+    const user = userEvent.setup()
+    ;(api.post as any).mockResolvedValue({ data: { ok: true, duration_ms: 42, attempts: 1, result: { ok: true, data: 'hello world' } } })
+    renderTools()
+    await user.click(await screen.findByText('Fetcher'))
+    await user.click(await screen.findByRole('button', { name: 'Run test' }))
+    const summary = await screen.findByRole('status')
+    expect(summary).toHaveTextContent('Test run succeeded')
+    expect(summary).toHaveTextContent('42 ms')
+    expect(summary).toHaveTextContent('hello world')
+    const details = screen.getByText('Raw result JSON').closest('details')
+    expect(details).not.toHaveAttribute('open')
+  })
+})

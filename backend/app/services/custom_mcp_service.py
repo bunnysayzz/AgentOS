@@ -594,7 +594,7 @@ async def _probe_tools(db: AnyDB, server: dict) -> list[dict]:
         **headers,
     }
     try:
-        async with httpx.AsyncClient(timeout=_server_timeout(server)) as client:
+        async with httpx.AsyncClient(timeout=_server_timeout(server), trust_env=False) as client:
             if transport == "sse":
                 return await _list_tools_via_sse(client, url, headers)
             return await _list_tools_via_http(client, url, headers)
@@ -862,7 +862,7 @@ async def call_custom_mcp_tool(
             "Content-Type": "application/json",
             **headers,
         }
-        async with httpx.AsyncClient(timeout=_server_timeout(server)) as client:
+        async with httpx.AsyncClient(timeout=_server_timeout(server), trust_env=False) as client:
             post_url = url
             if transport == "sse":
                 post_url = await _sse_endpoint(client, url, headers)

@@ -333,6 +333,169 @@ async def create_tool(
     return _with_decrypted_auth_config(tool)
 
 
+# ─── Config status + duplicate (#495) ────────────────────────────────
+# A tool that cannot run until someone wires a webhook or a key used
+# to look identical to a ready tool in the list and only errored on
+# run. The status is derived from the stored row alone (never secret
+# values), so REST, GraphQL and the Tools page agree. The one
+# workspace-secret case (web search keys) is annotated by the
+# workspace list, which has the db; see list_workspace_tools.
+
+_SECRET_KEY_PARTS = (
+    "api_key", "apikey", "token", "password", "secret", "credential",
+    "authorization", "private_key", "webhook_url", "client_secret",
+    "access_key",
+)
+
+
+def _is_secret_key(key: object) -> bool:
+    name = str(key or "").lower().replace("-", "_")
+    return any(part in name for part in _SECRET_KEY_PARTS) or name in {
+        "value", "key", "auth", "bearer",
+    }
+
+
+def scrub_secret_values(value):
+    """Deep copy with secret-looking values dropped (#495).
+
+    Duplicating a tool must not clone its credentials: a copy that
+    silently posts to the same Slack webhook or calls an API with
+    the same key is a surprise, not a variant. Non-secret config
+    (header name, scheme, channel, method, url template) rides
+    along so the copy is one paste away from working. Secret refs
+    (``{{secrets.NAME}}``) under non-secret keys stay: they name a
+    workspace secret, they do not carry its value.
+    """
+    if isinstance(value, dict):
+        return {
+            k: scrub_secret_values(v)
+            for k, v in value.items()
+            if not _is_secret_key(k)
+        }
+    if isinstance(value, list):
+        return [scrub_secret_values(v) for v in value]
+    return copy.deepcopy(value)
+
+
+def tool_config_status(row: dict) -> tuple[str, str | None]:
+    """("configured", None) or ("not_configured", hint) for one row.
+
+    Row-only derivation: slack-notify without a webhook_url, an
+    auth_type with no stored credential, and an http/webhook tool
+    with no source URL cannot run, and the list should say so
+    instead of waiting for a failed run. A preset status on the row
+    (annotated by a list that checked workspace secrets) wins.
+    """
+    preset = row.get("config_status")
+    if preset in ("configured", "not_configured"):
+        return preset, row.get("config_hint")
+    slug = str(row.get("slug") or "")
+    params = row.get("parameters") or {}
+    if slug == "slack-notify" or slug.startswith("slack-notify-"):
+        if not str(params.get("webhook_url") or "").strip():
+            return "not_configured", (
+                "Set webhook_url on the tool to wire it up."
+            )
+    auth_type = str(row.get("auth_type") or "none").lower()
+    if auth_type != "none" and not (
+        row.get("auth_config") or row.get("encrypted_auth_config")
+    ):
+        return "not_configured", (
+            f"Add the {auth_type} credential before this tool can run."
+        )
+    tool_type = str(row.get("tool_type") or "")
+    if tool_type in ("http", "webhook"):
+        if not str(row.get("source") or "").strip() and not str(
+            params.get("url_template") or ""
+        ).strip():
+            return "not_configured", "Set the endpoint URL before this tool can run."
+    return "configured", None
+
+
+async def duplicate_tool(
+    db: AnyDB, tool: dict, workspace_id: str
+) -> dict:
+    """One-click copy of a tool into a workspace (#495).
+
+    Same landing rules as duplicate agent/workflow: the copy is
+    workspace-scoped, never public, and lands disabled so it cannot
+    run until the owner reviews it. Secret values are stripped
+    (auth_config and secret-looking parameters such as a Slack
+    webhook_url); non-secret config copies. Connector tools are
+    refused: their binding is server-managed and a copy would
+    clone a live connection, so disconnect/reconnect is the path.
+    """
+    if str(tool.get("tool_type") or "") == "connector":
+        raise ToolError(
+            "Connector tools cannot be duplicated. Connect the "
+            "connector again from the Connectors page instead."
+        )
+    parameters = scrub_secret_values(tool.get("parameters") or None)
+    if isinstance(parameters, dict):
+        for key in RESERVED_PARAMETER_KEYS:
+            parameters.pop(key, None)
+    auth_config = scrub_secret_values(tool.get("auth_config") or None)
+    if isinstance(auth_config, dict) and not auth_config:
+        auth_config = None
+    schema_problems = []
+    from app.services.agent_runtime import validate_tool_schema
+
+    schema_problems = validate_tool_schema(
+        {"schema_definition": tool.get("schema_definition")}
+    )
+    if schema_problems:
+        raise ToolError("Invalid tool schema: " + "; ".join(schema_problems))
+    await validate_secret_refs(db, workspace_id, parameters, auth_config)
+    if str(tool.get("tool_type") or "") == "python":
+        from app.services import sandbox_service
+
+        try:
+            parameters = sandbox_service.validate_python_tool_params(parameters)
+        except sandbox_service.SandboxError as exc:
+            raise ToolError(exc.message, status_code=exc.status_code)
+    base_slug = str(tool.get("slug") or "tool")[:110].rstrip("-") or "tool"
+    taken = {
+        str(r.get("slug") or "")
+        for r in db.query(TOOLS)
+        if not r.get("deleted_at")
+        and (
+            str(r.get("workspace_id") or "") == str(workspace_id)
+            or r.get("is_public")
+        )
+    }
+    slug = f"{base_slug}-copy"
+    n = 2
+    while slug in taken:
+        slug = f"{base_slug}-copy-{n}"
+        n += 1
+    name = f"{tool.get('name') or 'Tool'} (copy)"[:256]
+    row = stamp({
+        "workspace_id": str(workspace_id),
+        "name": name,
+        "slug": slug,
+        "description": tool.get("description"),
+        "tool_type": str(tool.get("tool_type") or "custom"),
+        "source": tool.get("source"),
+        "schema_definition": copy.deepcopy(tool.get("schema_definition")),
+        "parameters": parameters,
+        "retry_config": copy.deepcopy(tool.get("retry_config")),
+        "auth_type": str(tool.get("auth_type") or "none"),
+        "encrypted_auth_config": _encrypt_auth_config(auth_config),
+        "is_public": False,
+        "is_active": False,
+        "version": 1,
+        "tags": copy.deepcopy(tool.get("tags")),
+    })
+    db.add(TOOLS, row)
+    try:
+        from app.services import read_cache
+
+        read_cache.clear_read_cache()
+    except Exception:
+        pass
+    return _with_decrypted_auth_config(row)
+
+
 async def get_tool_by_id(db: AnyDB, tool_id: str) -> dict | None:
     """Get a tool by ID.
 
@@ -380,7 +543,25 @@ async def list_workspace_tools(
     page_rows = rows[start : start + page_size]
     for row in page_rows:
         _maybe_migrate_plain_auth_config(db, row)
-    return [_with_decrypted_auth_config(r) for r in page_rows], total
+    out = [_with_decrypted_auth_config(r) for r in page_rows]
+    # Web search/extract read provider keys from workspace Secrets
+    # (#495): without one they only error on run, so the list labels
+    # them Not configured. Checked once per list, names only.
+    if any(str(r.get("slug") or "") in ("web-search", "web-extract") for r in out):
+        has_key = await secret_service.secret_exists(
+            db, str(workspace_id), "TAVILY_API_KEY"
+        ) or await secret_service.secret_exists(
+            db, str(workspace_id), "EXA_API_KEY"
+        )
+        if not has_key:
+            for r in out:
+                if str(r.get("slug") or "") in ("web-search", "web-extract"):
+                    r["config_status"] = "not_configured"
+                    r["config_hint"] = (
+                        "Add a TAVILY_API_KEY or EXA_API_KEY secret "
+                        "on the Secrets page."
+                    )
+    return out, total
 
 
 async def count_workspace_tools(db: AnyDB, workspace_id: str) -> int:

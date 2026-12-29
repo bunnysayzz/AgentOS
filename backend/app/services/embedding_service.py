@@ -63,23 +63,32 @@ class ProviderEmbedder:
     def embed(self, texts: list[str]) -> list[list[float]]:
         import httpx
 
-        from app.services.ssrf_guard import SSRFBlockedError, check_url_allowed
+        from app.services.ssrf_guard import SSRFBlockedError, pinned_target
 
+        url = f"{self.base_url}/embeddings"
         try:
-            check_url_allowed(self.base_url)
+            # Pin at send time (#495): a check-then-post pair lets
+            # DNS rebind between the guard and the connection, and
+            # an env proxy would re-resolve around the pin.
+            target = pinned_target(url)
         except SSRFBlockedError as exc:
             raise EmbeddingError(f"Embedding base URL blocked: {exc}") from None
-        url = f"{self.base_url}/embeddings"
         vectors: list[list[float]] = []
         for start in range(0, len(texts), EMBED_BATCH_SIZE):
             batch = texts[start : start + EMBED_BATCH_SIZE]
             try:
-                resp = httpx.post(
-                    url,
-                    json={"model": self.model, "input": batch},
-                    headers={"Authorization": f"Bearer {self._api_key}"},
-                    timeout=EMBED_TIMEOUT_SECONDS,
-                )
+                with httpx.Client(
+                    timeout=EMBED_TIMEOUT_SECONDS, trust_env=False
+                ) as client:
+                    resp = client.post(
+                        target.url,
+                        json={"model": self.model, "input": batch},
+                        headers={
+                            "Authorization": f"Bearer {self._api_key}",
+                            **target.headers,
+                        },
+                        extensions=target.extensions or None,
+                    )
             except httpx.HTTPError as exc:
                 raise EmbeddingError(
                     f"Embedding provider {self.provider} unreachable: {exc}"

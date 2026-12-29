@@ -166,7 +166,7 @@ async def _post_webhook(url: str, payload: dict) -> None:
 
     try:
         target = pinned_target(url)
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
             await client.post(
                 target.url, json=payload,
                 headers=target.headers or None,
