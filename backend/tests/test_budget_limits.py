@@ -346,7 +346,7 @@ class TestWebhookAlerts:
         calls = []
 
         class FakeClient:
-            def __init__(self, timeout=5):
+            def __init__(self, timeout=5, **kwargs):
                 pass
 
             async def __aenter__(self):
@@ -392,7 +392,7 @@ class TestWebhookAlerts:
         calls = []
 
         class FakeClient:
-            def __init__(self, timeout=5):
+            def __init__(self, timeout=5, **kwargs):
                 pass
 
             async def __aenter__(self):
