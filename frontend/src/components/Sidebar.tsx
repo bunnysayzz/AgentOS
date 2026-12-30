@@ -566,11 +566,11 @@ export default function Sidebar() {
         <div className={cn('flex items-center h-16 border-b border-white/[0.05] flex-shrink-0 gap-2', collapsed ? 'justify-center px-1' : 'px-4')}>
         <Link
           to="/"
-          aria-label="AgentOS - home"
           className="flex items-center min-w-0 flex-1"
         >
           <div className="flex items-center gap-3 min-w-0">
             <LogoIcon size={42} />
+            <span className="sr-only">AgentOS studio</span>
             {!collapsed && (
               <div className="min-w-0 leading-tight">
                 {brand === 'AgentOS' || brand === 'AgentOS Studio' ? (

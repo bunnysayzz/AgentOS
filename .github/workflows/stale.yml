@@ -1,0 +1,35 @@
+name: Stale
+
+# Gentle: label after 90 quiet days, close 30 days later, PRs and
+# issues both. Exempt labels are never touched. Solo pace means a
+# slow reply is normal, so the windows are long on purpose.
+
+on:
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  stale:
+    name: Mark stale
+    permissions:
+      issues: write
+      pull-requests: write
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
+        with:
+          days-before-stale: 90
+          days-before-close: 30
+          stale-issue-label: stale
+          stale-pr-label: stale
+          exempt-issue-labels: hold,needs-info,good-first-issue,security
+          exempt-pr-labels: hold,dependencies,security
+          stale-issue-message: 'No activity for 90 days, marking stale. Comment to keep it open, it closes in 30 days if still quiet.'
+          stale-pr-message: 'No activity for 90 days, marking stale. Comment to keep it open, it closes in 30 days if still quiet.'
+          close-issue-message: 'Closing after 120 quiet days. Reopen any time if this still matters.'
+          close-pr-message: 'Closing after 120 quiet days. Reopen any time, the work is still welcome.'
+          operations-per-run: 50
