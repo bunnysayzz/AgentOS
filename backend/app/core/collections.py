@@ -27,6 +27,8 @@ SSO_STATES = "sso_states"
 TEAM_INVITES = "team_invites"
 ACTIVITY_LOG = "activity_log"
 ACCOUNT_SECURITY = "account_security"
+# One time verify and reset tokens for local accounts, hash only.
+EMAIL_TOKENS = "email_tokens"
 
 # ─── Agents, tools, prompts ────────────────────────────────────────
 AGENTS = "agents"
@@ -120,6 +122,7 @@ ALL_COLLECTIONS = frozenset(
         TEAM_INVITES,
         ACTIVITY_LOG,
         ACCOUNT_SECURITY,
+        EMAIL_TOKENS,
         AGENTS,
         TOOLS,
         TOOL_EXECUTIONS,

@@ -1,17 +1,28 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { CheckCircleIcon, MailIcon, RefreshCwIcon, AlertCircleIcon, ArrowRightIcon } from '@/components/Icons'
 import { apiErrorMessage, errorCode } from '@/types/api'
 import AuthLayout from '@/components/AuthLayout'
 import { firebaseAuth, resendVerificationEmail, reloadFirebaseUser } from '@/services/firebase'
 import { useAuthStore } from '@/stores/authStore'
+import { fetchSetupStatus } from '@/services/demo'
+import api from '@/services/api'
 
 const POLL_INTERVAL_MS = 3000
 const SUCCESS_PAUSE_MS = 1400
 
 export default function VerifyEmail() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  // Emailed or admin copied link for a local account. The token is
+  // redeemed by POST when the user clicks the button below, never on
+  // page load, so a mail scanner prefetch cannot burn it.
+  const token = searchParams.get('token') || ''
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
+  const storeUser = useAuthStore((s) => s.user)
+  const localUnverified = !token && isAuthenticated && storeUser?.isVerified === false
+  const [emailEnabled, setEmailEnabled] = useState<boolean | null>(null)
+  const [redeeming, setRedeeming] = useState(false)
   const [email, setEmail] = useState('')
   const [verified, setVerified] = useState(false)
   const [sending, setSending] = useState(false)
@@ -23,6 +34,14 @@ export default function VerifyEmail() {
   // (the click lands the user back in any tab - we detect it within seconds,
   // no manual refresh needed). All timers are tracked and cleared on unmount.
   useEffect(() => {
+    if (token) return
+    if (localUnverified) {
+      setEmail(storeUser?.email || '')
+      fetchSetupStatus()
+        .then((status) => setEmailEnabled(status.email_enabled === true))
+        .catch(() => setEmailEnabled(null))
+      return
+    }
     let successTimer: ReturnType<typeof setTimeout> | null = null
 
     const clearTimers = () => {
@@ -85,12 +104,35 @@ export default function VerifyEmail() {
     // closure; re-running on identity changes would restart the poll timer.
   }, [])
 
+  const handleRedeem = async () => {
+    setError('')
+    setRedeeming(true)
+    try {
+      await api.post('/auth/email/verify/redeem', { token })
+      setVerified(true)
+      setTimeout(() => navigate('/login', { replace: true }), SUCCESS_PAUSE_MS)
+    } catch (err: unknown) {
+      setError(
+        apiErrorMessage(
+          err,
+          'That verification link is invalid, expired, or already used.',
+        ),
+      )
+    } finally {
+      setRedeeming(false)
+    }
+  }
+
   const handleResend = async () => {
     setError('')
     setSending(true)
     setResendSent(false)
     try {
-      await resendVerificationEmail()
+      if (localUnverified) {
+        await api.post('/auth/email/verify/request')
+      } else {
+        await resendVerificationEmail()
+      }
       setResendSent(true)
     } catch (err: unknown) {
       const code: string = errorCode(err)
@@ -132,6 +174,33 @@ export default function VerifyEmail() {
                 )}
               </p>
             </div>
+          ) : token ? (
+            <div className="space-y-4">
+              <p className="text-sm text-surface-300 text-center">
+                Click below to confirm this email address for your account.
+                The link works once.
+              </p>
+              {error && (
+                <div className="px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
+                  {error}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={handleRedeem}
+                disabled={redeeming}
+                className="btn-primary w-full flex items-center justify-center gap-2"
+              >
+                <CheckCircleIcon size={15} />
+                {redeeming ? 'Verifying…' : 'Verify my email'}
+              </button>
+              <Link
+                to="/login"
+                className="flex items-center justify-center gap-1.5 text-sm text-primary-400 hover:text-primary-300 font-medium transition-colors"
+              >
+                Back to sign in
+              </Link>
+            </div>
           ) : (
             <>
               {/* The address the link was sent to */}
@@ -152,7 +221,11 @@ export default function VerifyEmail() {
                   <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-400" />
                 </span>
                 <p className="text-sm text-amber-200">
-                  Waiting for verification. Open the link in the email and this page updates automatically.
+                  {localUnverified && emailEnabled === false
+                    ? 'Email is not set up on this server, so no verification mail can be sent. Ask your admin to copy a verification link for you.'
+                    : localUnverified
+                      ? 'Open the verification link in the email we sent. It works once and expires in 24 hours.'
+                      : 'Waiting for verification. Open the link in the email and this page updates automatically.'}
                 </p>
               </div>
 
@@ -171,8 +244,8 @@ export default function VerifyEmail() {
                 <button
                   type="button"
                   onClick={handleResend}
-                  disabled={sending}
-                  className="btn-primary w-full"
+                  disabled={sending || (localUnverified && emailEnabled === false)}
+                  className="btn-primary w-full disabled:opacity-50"
                 >
                   <RefreshCwIcon size={15} className={sending ? 'animate-spin' : ''} />
                   {sending ? 'Sending…' : 'Resend verification email'}

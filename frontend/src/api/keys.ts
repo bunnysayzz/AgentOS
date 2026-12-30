@@ -141,6 +141,7 @@ export const keys = {
   setupStatus: ['setup-status'] as const,
   deploymentSettings: ['deployment-settings'] as const,
   storageSettings: ['storage-settings'] as const,
+  emailSettings: ['email-settings'] as const,
   providerConfigs: ['provider-configs'] as const,
   updateCheck: ['update-check'] as const,
   instanceVersion: ['instance-version'] as const,

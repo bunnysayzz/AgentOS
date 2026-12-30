@@ -187,6 +187,7 @@ from app.graphql.mutations import (
     resolve_two_factor_setup,
     resolve_two_factor_verify_setup,
     resolve_test_provider,
+    resolve_test_email_settings,
     resolve_test_storage_settings,
     resolve_test_webhook_debugger,
     resolve_test_workspace_provider,
@@ -203,6 +204,7 @@ from app.graphql.mutations import (
     resolve_update_prompt,
     resolve_update_run_schedule,
     resolve_update_secret,
+    resolve_update_email_settings,
     resolve_update_storage_settings,
     resolve_update_team,
     resolve_update_tool,
@@ -213,6 +215,7 @@ from app.graphql.mutations import (
 )
 from app.graphql.mutations.admin import (
     CompleteSetupPayload,
+    EmailTestResult,
     ResetUserTwoFactorPayload,
     StorageTestResult,
 )
@@ -261,6 +264,7 @@ from app.graphql.mutations.inputs import (
     ScheduleUpdateInput,
     SecretCreateInput,
     SecretUpdateInput,
+    EmailSettingsInput,
     StorageSettingsInput,
     TeamCreateInput,
     TeamUpdateInput,
@@ -382,6 +386,7 @@ from app.graphql.queries import (
     resolve_secrets,
     resolve_setup_status,
     resolve_sso_config,
+    resolve_email_settings,
     resolve_storage_settings,
     resolve_team,
     resolve_team_activity,
@@ -417,6 +422,7 @@ from app.graphql.queries import (
 from app.graphql.types.admin import (
     AdminSettings,
     DemoWorkspace,
+    EmailSettings,
     SetupStatus,
     SsoConfig,
     StorageSettings,
@@ -1940,6 +1946,13 @@ class Query:
         return await resolve_storage_settings(info)
 
     @strawberry.field
+    async def email_settings(
+        self, info: Info[GraphQLContext, None]
+    ) -> EmailSettings:
+        """Email config. REST twin: GET /admin/settings/email (superuser)."""
+        return await resolve_email_settings(info)
+
+    @strawberry.field
     async def demo_workspace(
         self, info: Info[GraphQLContext, None]
     ) -> DemoWorkspace:
@@ -3349,6 +3362,20 @@ class Mutation:
     ) -> StorageTestResult:
         """Probe the configured object backend end to end. REST twin: POST /admin/settings/storage/test (superuser)."""
         return await resolve_test_storage_settings(info)
+
+    @strawberry.field
+    async def update_email_settings(
+        self, info: Info[GraphQLContext, None], input: EmailSettingsInput
+    ) -> EmailSettings:
+        """Save email settings. REST twin: PATCH /admin/settings/email (superuser)."""
+        return await resolve_update_email_settings(info, input)
+
+    @strawberry.field
+    async def test_email_settings(
+        self, info: Info[GraphQLContext, None], to: str | None = None
+    ) -> EmailTestResult:
+        """Send a test email. REST twin: POST /admin/settings/email/test (superuser)."""
+        return await resolve_test_email_settings(info, to)
 
     # ─── PR 8: users ──────────────────────────────────────
 

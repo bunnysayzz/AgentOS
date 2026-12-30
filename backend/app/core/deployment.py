@@ -441,6 +441,21 @@ def get_stored_settings(db) -> dict[str, Any]:
     }
 
 
+def raw_stored_doc(db) -> dict[str, Any]:
+    """The full deployment doc, including keys owned by other settings
+    surfaces (object storage, email). Writers must merge into this,
+    never into the filtered get_stored_settings view, or saving one
+    surface would wipe the keys of another."""
+    if db is None:
+        return {}
+    try:
+        doc = db.get(DEPLOYMENT_SETTINGS, DEPLOYMENT_DOC_ID)
+    except Exception as e:
+        logger.warning(f"Deployment settings read skipped: {e}")
+        return {}
+    return dict(doc) if doc else {}
+
+
 def get_stored_mode(db) -> str | None:
     """The wizard-chosen mode from the DB, if any."""
     mode = (get_stored_settings(db).get(MODE_KEY) or "").strip().lower()
@@ -487,7 +502,7 @@ def mark_setup_completed(db) -> None:
     from app.core import setup_token
     from app.core.db import now_iso
 
-    doc = get_stored_settings(db)
+    doc = raw_stored_doc(db)
     doc["setup_completed"] = True
     doc["setup_completed_at"] = now_iso()
     db.set(DEPLOYMENT_SETTINGS, DEPLOYMENT_DOC_ID, doc)
@@ -615,7 +630,7 @@ def save_stored_settings(db, updates: dict[str, Any]) -> dict[str, Any]:
             "These settings are locked by env var or config file, unset it there first: "
             + ", ".join(sorted(locked))
         )
-    doc = get_stored_settings(db)
+    doc = raw_stored_doc(db)
     doc.update(known)
     doc["updated_at"] = now_iso()
     db.set(DEPLOYMENT_SETTINGS, DEPLOYMENT_DOC_ID, doc)

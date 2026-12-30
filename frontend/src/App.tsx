@@ -75,6 +75,7 @@ function RouteLoading() {
 const Register = lazyWithRetry(pageImporters.register)
 const VerifyEmail = lazyWithRetry(pageImporters.verifyEmail)
 const ForgotPassword = lazyWithRetry(pageImporters.forgotPassword)
+const ResetPassword = lazyWithRetry(pageImporters.resetPassword)
 const Dashboard = lazyWithRetry(pageImporters.dashboard)
 const Workspaces = lazyWithRetry(pageImporters.workspaces)
 const WorkspaceDetail = lazyWithRetry(pageImporters.workspaceDetail)
@@ -243,7 +244,7 @@ function App() {
   })
   const brand = instanceName(setupStatus)
   useEffect(() => {
-    if (!/^\/(login|register|terms|privacy|setup|forgot-password|verify-email|invite)(\/|$)/.test(location.pathname)) return
+    if (!/^\/(login|register|terms|privacy|setup|forgot-password|verify-email|reset-password|invite)(\/|$)/.test(location.pathname)) return
     const label = routeTitleLabel(location.pathname)
     document.title = label ? `${label} \u00b7 ${brand}` : brand
   }, [location.pathname, brand])
@@ -280,6 +281,7 @@ function App() {
             <Route path="/register" element={<Navigate to="/" replace />} />
             <Route path="/verify-email" element={<Navigate to="/" replace />} />
             <Route path="/forgot-password" element={<Navigate to="/" replace />} />
+            <Route path="/reset-password" element={<Navigate to="/" replace />} />
           </>
         ) : (
           <>
@@ -287,6 +289,7 @@ function App() {
             <Route path="/register" element={<Register />} />
             <Route path="/verify-email" element={<VerifyEmail />} />
             <Route path="/forgot-password" element={<ForgotPassword />} />
+            <Route path="/reset-password" element={<ResetPassword />} />
           </>
         )}
         <Route path="/terms" element={<Terms />} />

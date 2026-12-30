@@ -13,6 +13,7 @@ export const pageImporters: Record<
   register: () => import('@/pages/Register'),
   verifyEmail: () => import('@/pages/VerifyEmail'),
   forgotPassword: () => import('@/pages/ForgotPassword'),
+  resetPassword: () => import('@/pages/ResetPassword'),
   dashboard: () => import('@/pages/Dashboard'),
   workspaces: () => import('@/pages/Workspaces'),
   workspaceDetail: () => import('@/pages/WorkspaceDetail'),

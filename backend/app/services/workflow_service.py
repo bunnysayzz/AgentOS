@@ -44,7 +44,7 @@ class InvalidDAGError(WorkflowError):
 # ─── DAG Validation ────────────────────────────────
 
 
-def validate_dag(dag: dict | None) -> list[str]:
+def validate_dag(dag: dict | None, db=None) -> list[str]:
     """Validate a DAG definition. Returns list of validation errors (empty = valid)."""
     errors = []
     if not dag:
@@ -147,7 +147,7 @@ def validate_dag(dag: dict | None) -> list[str]:
                         f"a router agent node, but '{source}' is a '{stype}' node"
                     )
 
-    _validate_workflow_node_configs(nodes, errors)
+    _validate_workflow_node_configs(nodes, errors, db)
     _validate_state_keys(dag, errors)
     _validate_no_approval_in_loops(nodes, errors)
 
@@ -359,7 +359,7 @@ async def validate_dag_with_workspace(
     The sync check runs first and fails fast; the registry check only
     runs on a structurally valid DAG.
     """
-    errors = validate_dag(dag)
+    errors = validate_dag(dag, db)
     if errors:
         return errors
     await _validate_agent_subslots(db, workspace_id, (dag or {}).get("nodes") or [], errors)
@@ -404,7 +404,7 @@ def _validate_node_retry_policy(nid: str, config: dict, errors: list[str]) -> No
                 )
 
 
-def _validate_workflow_node_configs(nodes: list[dict], errors: list[str]) -> None:
+def _validate_workflow_node_configs(nodes: list[dict], errors: list[str], db=None) -> None:
     """Shape-check per-node config for the node types that need it.
 
     Existence of referenced prompts/workflows is checked at run time
@@ -597,12 +597,12 @@ def _validate_workflow_node_configs(nodes: list[dict], errors: list[str]) -> Non
                     elif "@" not in target:
                         errors.append(f"Node '{nid}': deliver target for email must be an address")
                     else:
-                        from app.core.config import settings
+                        from app.services import email_service
 
-                        if not settings.smtp_configured:
+                        if not email_service.email_enabled(db):
                             errors.append(
-                                f"Node '{nid}': deliver channel email needs SMTP "
-                                "configured in Settings (SMTP_HOST) before it can send"
+                                f"Node '{nid}': deliver channel email needs email "
+                                "configured in Settings, Email before it can send"
                             )
                 elif channel == "artifact" and not target:
                     errors.append(f"Node '{nid}': deliver channel artifact needs a target name")
@@ -641,7 +641,7 @@ def _validate_workflow_node_configs(nodes: list[dict], errors: list[str]) -> Non
                         )
                 # Body nodes carry the same retry/error policy as top-level
                 # nodes, so validate them too.
-                _validate_workflow_node_configs(body, errors)
+                _validate_workflow_node_configs(body, errors, db)
             max_items = config.get("max_items", 10)
             if not isinstance(max_items, int) or isinstance(max_items, bool) or not 1 <= max_items <= 100:
                 errors.append(f"Node '{nid}': loop max_items must be between 1 and 100")

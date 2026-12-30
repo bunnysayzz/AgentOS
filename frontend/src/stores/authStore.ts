@@ -9,6 +9,7 @@ interface AuthUser {
   fullName: string
   avatarUrl?: string
   isSuperuser?: boolean
+  isVerified?: boolean
 }
 
 interface AuthState {

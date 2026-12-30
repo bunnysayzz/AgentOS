@@ -62,6 +62,12 @@ class AccountSecurityError(Exception):
         super().__init__(self.message)
 
 
+
+def _email_enabled(db) -> bool:
+    from app.services import email_service
+
+    return email_service.email_enabled(db)
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -120,7 +126,7 @@ def reauth_methods(db: AnyDB, user: dict) -> dict:
     return {
         "local_password": bool(raw.get("password_hash")),
         "totp": bool(raw.get("totp_enabled")),
-        "email_code": bool(settings.smtp_configured),
+        "email_code": _email_enabled(db),
         "firebase": bool(raw.get("firebase_uid")),
     }
 
@@ -149,10 +155,10 @@ def security_status(db: AnyDB, user: dict) -> dict:
 async def send_email_code(db: AnyDB, user: dict, purpose: str) -> dict:
     if purpose not in PURPOSES:
         raise AccountSecurityError("Unknown purpose.")
-    if not settings.smtp_configured:
+    if not _email_enabled(db):
         raise AccountSecurityError(
-            "Email codes are not available on this deployment (no SMTP "
-            "configured). Use your password, authenticator code, or "
+            "Email codes are not available on this deployment (email is "
+            "not set up in Settings, Email). Use your password, authenticator code, or "
             "sign-in confirmation instead.",
             status_code=400,
         )
@@ -459,7 +465,7 @@ async def schedule_deletion(
             "api_keys_disabled": disabled_keys,
         },
     )
-    if settings.smtp_configured:
+    if _email_enabled(db):
         from app.services.builtin_tools import _send_email
 
         await _send_email(
@@ -475,7 +481,8 @@ async def schedule_deletion(
                     "Settings, Profile, Danger Zone. Cancel token: "
                     f"{cancel_token}\n"
                 ),
-            }
+            },
+            {"db": db, "user": user},
         )
     return {
         "scheduled": True,

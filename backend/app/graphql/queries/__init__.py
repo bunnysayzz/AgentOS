@@ -9,6 +9,7 @@ from app.graphql.queries.ab_testing import (
 from app.graphql.queries.admin import (
     resolve_admin_settings,
     resolve_demo_workspace,
+    resolve_email_settings,
     resolve_setup_status,
     resolve_sso_config,
     resolve_storage_settings,
@@ -201,6 +202,7 @@ __all__ = [
     "resolve_secrets",
     "resolve_setup_status",
     "resolve_sso_config",
+    "resolve_email_settings",
     "resolve_storage_settings",
     "resolve_team",
     "resolve_team_activity",

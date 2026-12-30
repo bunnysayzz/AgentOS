@@ -45,6 +45,7 @@ class SetupStatus:
     sso_enabled: bool
     sso_configured: bool
     require_2fa: bool
+    email_enabled: bool
     setup_required: bool
     setup_available: bool
     setup_completed: bool
@@ -72,6 +73,7 @@ class SetupStatus:
             sso_enabled=bool(row.get("sso_enabled", False)),
             sso_configured=bool(row.get("sso_configured", False)),
             require_2fa=bool(row.get("require_2fa", False)),
+            email_enabled=bool(row.get("email_enabled", False)),
             setup_required=bool(row.get("setup_required", False)),
             setup_available=bool(row.get("setup_available", False)),
             setup_completed=bool(row.get("setup_completed", False)),
@@ -159,6 +161,61 @@ class StorageSettings:
             secret_source=str(row.get("secret_source") or "none"),
             sources=row.get("sources"),
             locked=row.get("locked"),
+        )
+
+
+@strawberry.type
+class EmailSettings:
+    """Email config. The password is write only, never returned."""
+
+    status: str
+    configured: bool
+    enabled: bool
+    source: str
+    env_state: str
+    read_only: bool
+    demo_suppressed: bool
+    provider: str
+    host: str | None
+    port: int
+    username: str | None
+    from_name: str | None
+    from_address: str | None
+    tls_mode: str
+    public_url: str | None
+    password_set: bool
+    missing: list[str]
+    warnings: list[str]
+    last_test_at: str | None
+    last_test_ok: bool | None
+    last_test_error: str | None
+    presets: JSON | None
+
+    @staticmethod
+    def from_row(row: dict) -> "EmailSettings":
+        return EmailSettings(
+            status=str(row.get("status") or "off"),
+            configured=bool(row.get("configured", False)),
+            enabled=bool(row.get("enabled", False)),
+            source=str(row.get("source") or "none"),
+            env_state=str(row.get("env_state") or "none"),
+            read_only=bool(row.get("read_only", False)),
+            demo_suppressed=bool(row.get("demo_suppressed", False)),
+            provider=str(row.get("provider") or "custom"),
+            host=row.get("host"),
+            port=int(row.get("port") or 587),
+            username=row.get("username"),
+            from_name=row.get("from_name"),
+            from_address=row.get("from_address"),
+            tls_mode=str(row.get("tls_mode") or "starttls"),
+            public_url=row.get("public_url"),
+            password_set=bool(row.get("password_set", False)),
+            missing=list(row.get("missing") or []),
+            warnings=list(row.get("warnings") or []),
+            last_test_at=row.get("last_test_at"),
+            last_test_ok=row.get("last_test_ok"),
+            last_test_error=row.get("last_test_error"),
+            presets=row.get("presets"),
         )
 
 

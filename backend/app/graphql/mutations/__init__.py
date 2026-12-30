@@ -10,8 +10,10 @@ from app.graphql.mutations.ab_testing import (
 from app.graphql.mutations.admin import (
     resolve_complete_setup,
     resolve_reset_user_two_factor,
+    resolve_test_email_settings,
     resolve_test_storage_settings,
     resolve_update_admin_settings,
+    resolve_update_email_settings,
     resolve_update_storage_settings,
 )
 from app.graphql.mutations.agents import (
@@ -282,6 +284,7 @@ __all__ = [
     "resolve_store_memory",
     "resolve_test_mcp_server",
     "resolve_test_provider",
+    "resolve_test_email_settings",
     "resolve_test_storage_settings",
     "resolve_test_webhook_debugger",
     "resolve_test_workspace_provider",
@@ -303,6 +306,7 @@ __all__ = [
     "resolve_update_prompt",
     "resolve_update_run_schedule",
     "resolve_update_secret",
+    "resolve_update_email_settings",
     "resolve_update_storage_settings",
     "resolve_update_team",
     "resolve_update_tool",

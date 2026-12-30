@@ -189,6 +189,8 @@ export interface SetupStatus {
   sso_configured?: boolean
   /** The instance requires two-factor auth at next sign-in. */
   require_2fa?: boolean
+  /** Mail can send right now (Settings, Email or complete SMTP env, not demo). */
+  email_enabled?: boolean
 }
 
 /** Public: first-run setup state + public deployment flags. */

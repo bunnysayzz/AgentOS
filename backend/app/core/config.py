@@ -18,7 +18,7 @@ class Settings(BaseSettings):
 
     # Project
     PROJECT_NAME: str = "AgentOS"
-    VERSION: str = "0.4.71"
+    VERSION: str = "0.4.72"
     API_V1_PREFIX: str = "/api/v1"
     DEBUG: bool = False
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:3000"]
@@ -169,16 +169,24 @@ class Settings(BaseSettings):
     AGENTOS_LOG_SPOOL_PATH: str = "data/log-spool"
     AGENTOS_LOG_LOCAL_MAX_EVENTS: int = 50000
 
-    # Outbound email (SMTP) for the send-email builtin and the Deliver
-    # node email channel. Off unless SMTP_HOST is set; nothing sends
-    # mail when it is unset. The password is env-only: it is never
-    # stored in the DB and never returned by any API, like DATABASE_URL
-    # and the S3 secret.
+    # Outbound email (SMTP): verification and reset mail for local
+    # accounts, the send-email builtin, and the Deliver node channel.
+    # The admin can set this up in Settings, Email, where the password
+    # is stored encrypted and never returned. A complete env set here
+    # (SMTP_HOST, a from identity, and username plus password together
+    # or both empty) wins over Settings and locks the form read only. A
+    # partial env set is ignored with a warning, never merged with the
+    # saved values. See app/services/email_service.py.
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
     SMTP_USERNAME: str = ""
     SMTP_PASSWORD: str = ""
     SMTP_FROM: str = ""
+    SMTP_FROM_NAME: str = ""
+    SMTP_PROVIDER: str = ""
+    # starttls, implicit, or none. Empty keeps the legacy SMTP_USE_TLS
+    # meaning: true is STARTTLS, false is implicit TLS.
+    SMTP_TLS_MODE: str = ""
     SMTP_USE_TLS: bool = True
 
     @property

@@ -31,7 +31,8 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.firebase import verify_firebase_token
 from app.core.rows import UserRow
-from app.services import auth_service, object_storage, update_check
+from app.core.rate_limit import check_scoped_limit
+from app.services import auth_service, email_service, object_storage, update_check
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 
@@ -129,6 +130,47 @@ class StoragePatch(BaseModel):
     secret: str | None = None
 
 
+class EmailPatch(BaseModel):
+    """Admin chosen email settings. The password is write only: send a
+    new one to replace it, leave it out or blank to keep the saved one,
+    or set clear_password to remove it. It is never returned."""
+
+    provider: str | None = None
+    host: str | None = None
+    port: int | None = None
+    username: str | None = None
+    password: str | None = None
+    clear_password: bool | None = None
+    from_name: str | None = None
+    from_address: str | None = None
+    tls_mode: str | None = None
+    public_url: str | None = None
+    enabled: bool | None = None
+
+
+class EmailTestRequest(BaseModel):
+    """Test email. Form values are optional: when present the test uses
+    the unsaved form, so the admin can fix errors before saving. A blank
+    password keeps the saved one."""
+
+    to: str | None = None
+    provider: str | None = None
+    host: str | None = None
+    port: int | None = None
+    username: str | None = None
+    password: str | None = None
+    clear_password: bool | None = None
+    from_name: str | None = None
+    from_address: str | None = None
+    tls_mode: str | None = None
+    public_url: str | None = None
+
+
+class EmailCopyLinkRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=254)
+    purpose: str = Field(..., pattern="^(verify|reset)$")
+
+
 class DeploymentPatch(BaseModel):
     guest_enabled: bool | None = None
     demo_enabled: bool | None = None
@@ -180,6 +222,11 @@ def _public_flags(db) -> dict:
         "sso_enabled": values["sso_enabled"],
         "sso_configured": _sso_configured(db, values),
         "require_2fa": values["require_2fa"],
+        # Can this instance send mail right now (Settings, Email or a
+        # complete SMTP env set, and not the guest demo)? The login,
+        # register, forgot password and verify pages key their honest
+        # states off this one flag.
+        "email_enabled": email_service.email_enabled(db),
     }
 
 
@@ -339,7 +386,7 @@ async def run_setup(
     ]
     for key in locked:
         chosen.pop(key, None)
-    stored = deployment.get_stored_settings(db)
+    stored = deployment.raw_stored_doc(db)
     stored.update({k: deployment._coerce(k, v) for k, v in chosen.items()})
     stored["admin_email"] = admin_email
     if body.admin_name:
@@ -608,6 +655,114 @@ async def test_storage_settings(
         "settings.storage_tested",
         str(current_user.get("email") or current_user.get("id")),
         {"ok": result["ok"], "backend": result["backend"]},
+    )
+    return result
+
+
+# ─── Email (dynamic SMTP, Settings, Email) ───────────────────────────
+
+
+@router.get("/settings/email")
+async def get_email_settings(
+    db=Depends(get_db),
+    current_user: UserRow = Depends(require_superuser),
+):
+    """Superuser: email config with status, source and warnings. The
+    password is never returned, only whether one is set."""
+    return email_service.public_email_settings(db)
+
+
+@router.patch("/settings/email")
+async def patch_email_settings(
+    body: EmailPatch,
+    db=Depends(get_db),
+    current_user: UserRow = Depends(require_superuser),
+):
+    """Superuser: save email settings. A complete SMTP env set wins and
+    this answers 400 naming the env lock instead of saving."""
+    updates = {k: v for k, v in body.model_dump().items() if v is not None}
+    if not updates:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No email settings provided.",
+        )
+    try:
+        saved = email_service.save_email_settings(db, updates)
+    except email_service.EmailError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    # Audit who changed what, never the secret itself.
+    _audit(
+        db,
+        "settings.email_updated",
+        str(current_user.get("email") or current_user.get("id")),
+        {
+            "provider": saved["provider"],
+            "host": saved["host"],
+            "from_address": saved["from_address"],
+            "enabled": saved["enabled"],
+            "password_changed": bool(updates.get("password") or updates.get("clear_password")),
+        },
+    )
+    return {"settings": saved, "message": "Email settings saved."}
+
+
+@router.post("/settings/email/test")
+async def test_email_settings(
+    body: EmailTestRequest | None = None,
+    db=Depends(get_db),
+    current_user: UserRow = Depends(require_superuser),
+):
+    """Superuser: send a test email and show the provider error inline.
+
+    Answers 200 with ok false on a provider failure, Discourse style,
+    so the Settings page can show the exact SMTP error. In the guest
+    demo this never sends and no SMTP client is constructed.
+    """
+    if not check_scoped_limit(
+        f"email-test:{current_user.get('id')}", 5, window=3600.0
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many test emails. Wait a while and try again.",
+        )
+    body = body or EmailTestRequest()
+    to = (body.to or current_user.get("email") or "").strip()
+    if "@" not in to:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Enter an email address for the test email.",
+        )
+    form = {k: v for k, v in body.model_dump().items() if k != "to" and v is not None}
+    result = await email_service.send_test_email(
+        db, to, form=form, user=dict(current_user)
+    )
+    _audit(
+        db,
+        "settings.email_tested",
+        str(current_user.get("email") or current_user.get("id")),
+        {"ok": result["ok"], "to": to},
+    )
+    return result
+
+
+@router.post("/email/copy-link")
+async def copy_email_link(
+    body: EmailCopyLinkRequest,
+    db=Depends(get_db),
+    current_user: UserRow = Depends(require_superuser),
+):
+    """Superuser: mint a one time verify or reset link to hand over by
+    hand. This is the fallback when email is off. The link is shown
+    once, to the signed in admin only."""
+    try:
+        result = email_service.admin_copy_link(db, body.email, body.purpose)
+    except email_service.EmailError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    _audit(
+        db,
+        "settings.email_link_copied",
+        str(current_user.get("email") or current_user.get("id")),
+        {"purpose": body.purpose, "email": result["email"]},
     )
     return result
 

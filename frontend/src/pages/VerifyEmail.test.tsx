@@ -4,6 +4,15 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import VerifyEmail from './VerifyEmail'
 import { useAuthStore } from '@/stores/authStore'
+import api from '@/services/api'
+
+vi.mock('@/services/api', () => ({
+  default: { get: vi.fn(), post: vi.fn() },
+}))
+
+vi.mock('@/services/demo', () => ({
+  fetchSetupStatus: vi.fn().mockResolvedValue({ email_enabled: true }),
+}))
 
 // File-level mock of '@/services/firebase' (overrides the central stub in
 // src/test/setup.ts) so we control the current user + service functions.
@@ -23,9 +32,9 @@ function setUser(overrides: Partial<{ email: string; emailVerified: boolean }> =
   }
 }
 
-function renderVerify() {
+function renderVerify(entry = '/verify-email') {
   return render(
-    <MemoryRouter initialEntries={['/verify-email']}>
+    <MemoryRouter initialEntries={[entry]}>
       <Routes>
         <Route path="/verify-email" element={<VerifyEmail />} />
         <Route path="/dashboard" element={<div>dashboard-marker</div>} />
@@ -154,5 +163,17 @@ describe('VerifyEmail', () => {
     renderVerify()
 
     expect(await screen.findByText('dashboard-marker')).toBeInTheDocument()
+  })
+
+  it('token link redeems by POST on click, never on load', async () => {
+    firebaseMocks.firebaseAuth.currentUser = null
+    ;(api.post as any).mockResolvedValue({ data: {} })
+    const user = userEvent.setup()
+    renderVerify('/verify-email?token=abc123')
+    const button = await screen.findByRole('button', { name: /verify my email/i })
+    expect(api.post).not.toHaveBeenCalled()
+    await user.click(button)
+    expect(api.post).toHaveBeenCalledWith('/auth/email/verify/redeem', { token: 'abc123' })
+    expect(await screen.findByRole('heading', { name: /email verified!/i })).toBeInTheDocument()
   })
 })

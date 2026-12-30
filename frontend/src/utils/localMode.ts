@@ -18,4 +18,5 @@ export const LOCAL_USER = {
   username: 'local',
   fullName: 'Local User',
   isSuperuser: true,
+  isVerified: true,
 }

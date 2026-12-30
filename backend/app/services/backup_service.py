@@ -37,6 +37,7 @@ from app.core.collections import (
     CONNECTOR_APPROVALS,
     CONNECTOR_OAUTH_APPS,
     CONNECTOR_OAUTH_STATES,
+    EMAIL_TOKENS,
     ALL_COLLECTIONS,
     IDEMPOTENCY_KEYS,
     LOG_DEAD_LETTERS,
@@ -69,6 +70,8 @@ EXCLUDED_COLLECTIONS = frozenset({
     LOG_OUTBOX,
     RUN_QUEUE,
     ACCOUNT_SECURITY,
+    # Verify and reset tokens are one time codes, like SSO_STATES.
+    EMAIL_TOKENS,
     SYSTEM_STATE,
     # A pending connector write restored from an old backup would
     # run long after the moment it was approved for.

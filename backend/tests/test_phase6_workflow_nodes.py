@@ -2041,7 +2041,7 @@ class TestDeliverNode:
                 "edges": [],
             }
         )
-        assert any("SMTP" in e for e in errors)
+        assert any("email configured in Settings" in e for e in errors)
 
     async def test_artifact_writes_row_with_run_id(self, db_session, ws):
         from app.services import artifact_service

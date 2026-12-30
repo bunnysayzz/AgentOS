@@ -253,6 +253,7 @@ async def test_email_code_wrong_expired_and_attempt_cap(
 
     monkeypatch.setattr("app.services.builtin_tools._send_email", fake_send)
     monkeypatch.setattr(sec.settings, "SMTP_HOST", "smtp.example.com")
+    monkeypatch.setattr(sec.settings, "SMTP_FROM", "noreply@example.com")
     resp = await client.post(
         "/api/v1/users/me/reauth/code",
         json={"purpose": "export"},
@@ -429,6 +430,7 @@ async def test_email_code_purpose_bound_and_attempt_cap(
 
     monkeypatch.setattr("app.services.builtin_tools._send_email", fake_send)
     monkeypatch.setattr(sec.settings, "SMTP_HOST", "smtp.example.com")
+    monkeypatch.setattr(sec.settings, "SMTP_FROM", "noreply@example.com")
     resp = await client.post(
         "/api/v1/users/me/reauth/code",
         json={"purpose": "export"},
@@ -477,6 +479,7 @@ async def test_cancel_token_single_use(
 
     monkeypatch.setattr("app.services.builtin_tools._send_email", fake_send)
     monkeypatch.setattr(sec.settings, "SMTP_HOST", "smtp.example.com")
+    monkeypatch.setattr(sec.settings, "SMTP_FROM", "noreply@example.com")
     token = await _reauth(client, auth_headers, monkeypatch)
     resp = await client.post(
         "/api/v1/users/me/delete/schedule",

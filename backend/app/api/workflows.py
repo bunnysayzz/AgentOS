@@ -73,6 +73,7 @@ async def create_workflow(
 @router.get("/node-types")
 async def list_node_types(
     workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    db: AnyDB = Depends(get_db),
 ):
     """Node type registry for the canvas palette (read-only).
 
@@ -80,7 +81,7 @@ async def list_node_types(
     frontend list. Registered before the /{workflow_id} routes so the
     literal path wins over the UUID parameter.
     """
-    return workflow_node_registry.list_node_types()
+    return workflow_node_registry.list_node_types(db)
 
 
 @router.get("/{workflow_id}", response_model=WorkflowResponse)
