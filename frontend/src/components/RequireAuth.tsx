@@ -27,6 +27,8 @@ const ROUTE_REASONS: { match: (path: string) => boolean; reason: string }[] = [
   { match: (p) => p.startsWith('/profile'), reason: 'Your profile needs an account' },
   { match: (p) => p.startsWith('/settings'), reason: 'Settings need an account' },
   { match: (p) => p.startsWith('/admin'), reason: 'Admin settings need an admin account' },
+  { match: (p) => p.startsWith('/trash'), reason: 'Trash needs an account' },
+  { match: (p) => p.startsWith('/approvals'), reason: 'Approvals need an account' },
 ]
 
 function reasonFor(path: string): string {

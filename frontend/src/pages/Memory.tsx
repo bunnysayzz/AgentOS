@@ -22,12 +22,28 @@ interface SessionSummary { session_id: string; entry_count: number; first_create
 
 interface AgentRef { id: string; name: string }
 
-// A typed session name becomes the session id, slugified so it
-// survives the clear-session URL path; blank means a fresh
-// "manual-..." session.
-function slugifySessionName(name: string): string {
-  const slug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
-  return slug ? slug.slice(0, 128) : `manual-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+// A typed session name is kept exactly as typed, case and
+// punctuation included: it becomes the session id, and the list
+// shows it back verbatim. Slugifying it turned
+// "QA-20261230-memory" into "qa 20261230 memory" (#523). The
+// clear-session URL encodes it, so spaces and punctuation are safe.
+// Blank means a fresh "manual-..." session, titled by its preview.
+function sessionIdFromName(name: string): string {
+  const typed = name.trim().slice(0, 128)
+  return typed || `manual-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+// Machine-made session ids (chat uuids, manual-..., demo and
+// workflow sessions) are not names a person typed, so those rows
+// title by preview. Anything else is a typed name: show it as-is.
+function isMachineSessionId(sessionId: string): boolean {
+  return (
+    sessionId.startsWith('manual-') ||
+    sessionId.startsWith('demo-session-') ||
+    sessionId.startsWith('workflow-') ||
+    sessionId.startsWith('sess-') ||
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sessionId)
+  )
 }
 
 export default function Memory() {
@@ -88,7 +104,7 @@ function MemoryContent({ wsId }: { wsId: string }) {
   }
 
   const { mutate: clearSession } = useMutation({
-    mutationFn: (targetSessionId: string) => api.delete(`/workspaces/${wsId}/memory/sessions/${targetSessionId}`),
+    mutationFn: (targetSessionId: string) => api.delete(`/workspaces/${wsId}/memory/sessions/${encodeURIComponent(targetSessionId)}`),
     // Optimistic clear: the entries and the session row leave the
     // caches at once, come back if the delete fails. The invalidate
     // still refetches so the server wins.
@@ -272,8 +288,22 @@ function MemoryContent({ wsId }: { wsId: string }) {
         title="Memory"
         subtitle="Conversation & session memory"
         workspacePicker
-        actions={<Link to="/knowledge" className="btn-secondary inline-flex items-center gap-2 text-sm"><LayersIcon size={14} />Knowledge</Link>}
+        actions={(
+          <span className="inline-flex items-center gap-2">
+            {isGuest && (
+              <Link to="/login?next=/memory&reason=Saving+memory+needs+an+account" className="btn-primary inline-flex items-center gap-2 text-sm" title="Saving memory needs an account">Sign in to create</Link>
+            )}
+            <Link to="/knowledge" className="btn-secondary inline-flex items-center gap-2 text-sm"><LayersIcon size={14} />Knowledge</Link>
+          </span>
+        )}
       />
+      {isGuest && (
+        <p className="text-sm text-surface-400 rounded-xl border border-surface-700/30 bg-surface-800/40 px-4 py-3">
+          Read-only demo memory. Search and browsing work here.{' '}
+          <Link to="/login?next=/memory&reason=Saving+memory+needs+an+account" className="text-primary-400 hover:underline">Sign in to create</Link>{' '}
+          your own entries.
+        </p>
+      )}
 
       {/* SearchIcon */}
       <div className="glass-panel p-5">
@@ -324,8 +354,8 @@ function MemoryContent({ wsId }: { wsId: string }) {
               <input type="text" placeholder="Session name (optional, e.g. Launch notes)" value={newSessionName} onChange={(e) => setNewSessionName(e.target.value)} className="input-field" />
               <div className="flex gap-2">
                 <input type="text" placeholder="Write something to remember..." value={newSessionContent} onChange={(e) => setNewSessionContent(e.target.value)} className="input-field flex-1"
-                  onKeyDown={(e) => { if (e.key === 'Enter' && newSessionContent.trim()) createEntry({ content: newSessionContent.trim(), targetSessionId: slugifySessionName(newSessionName) }) }} />
-                <button onClick={() => { if (newSessionContent.trim()) createEntry({ content: newSessionContent.trim(), targetSessionId: slugifySessionName(newSessionName) }) }} disabled={creatingEntry || !newSessionContent.trim()} className="btn-primary flex items-center gap-1 text-xs">
+                  onKeyDown={(e) => { if (e.key === 'Enter' && newSessionContent.trim()) createEntry({ content: newSessionContent.trim(), targetSessionId: sessionIdFromName(newSessionName) }) }} />
+                <button onClick={() => { if (newSessionContent.trim()) createEntry({ content: newSessionContent.trim(), targetSessionId: sessionIdFromName(newSessionName) }) }} disabled={creatingEntry || !newSessionContent.trim()} className="btn-primary flex items-center gap-1 text-xs">
                   {creatingEntry ? <div className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <MessageSquareIcon size={14} />}
                   Save entry
                 </button>
@@ -340,7 +370,11 @@ function MemoryContent({ wsId }: { wsId: string }) {
           <div className="py-4" data-testid="memory-empty-guidance">
             <p className="text-sm text-surface-300 text-center">No memory yet. Memory is what your agents remember between chats.</p>
             <ol className="mt-3 space-y-1.5 text-sm text-surface-400 list-decimal list-inside max-w-xl mx-auto">
-              <li>Save a first entry above, for example a fact or preference an agent should keep.</li>
+              {isGuest ? (
+                <li>Sign in to save your own entries, for example a fact or preference an agent should keep.</li>
+              ) : (
+                <li>Save a first entry above, for example a fact or preference an agent should keep.</li>
+              )}
               <li>Or run an agent in the <Link to="/playground" className="text-primary-400 hover:text-primary-300">Playground</Link>; the chat becomes a session here.</li>
               <li>Pin entries that must survive compression. Pending entries need your review before agents can recall them.</li>
             </ol>
@@ -364,11 +398,11 @@ function MemoryContent({ wsId }: { wsId: string }) {
                 <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <p className="text-sm text-surface-200 truncate">
-                    {/^[a-z0-9]+(-[a-z0-9]+)*$/.test(s.session_id) && !s.session_id.startsWith('manual-')
-                      ? s.session_id.replace(/-/g, ' ')
+                    {!isMachineSessionId(s.session_id)
+                      ? s.session_id
                       : s.preview || 'Untitled session'}
                   </p>
-                  {s.preview && (
+                  {s.preview && !isMachineSessionId(s.session_id) && (
                     <p className="text-xs text-surface-500 truncate mt-0.5">{s.preview}</p>
                   )}
                   <p className="text-[11px] text-surface-500 mt-1">

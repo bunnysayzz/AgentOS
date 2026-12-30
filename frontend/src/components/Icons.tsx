@@ -872,6 +872,20 @@ export const ZapIcon = icon('ZapIcon', (
   <path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z" />
 ), 1.5)
 
+// Orchestrators: one hub coordinating satellite agents. Distinct from
+// Workflow (boxes in a flow) and GitBranch (code branches).
+export const NetworkIcon = icon('NetworkIcon', (
+  <>
+    <circle cx="12" cy="12" r="3" />
+    <circle cx="12" cy="3.5" r="2" />
+    <circle cx="4" cy="19" r="2" />
+    <circle cx="20" cy="19" r="2" />
+    <path d="M12 5.5V9" />
+    <path d="M10 14.2 5.6 17.4" />
+    <path d="M14 14.2l4.4 3.2" />
+  </>
+), 1.6)
+
 export const RouteIcon = icon('RouteIcon', (
   <>
     <circle cx="6" cy="19" r="3" />
@@ -1058,6 +1072,7 @@ const iconMap: Record<string, React.FC<IconProps>> = {
   wind: WindIcon,
   zap: ZapIcon,
   route: RouteIcon,
+  network: NetworkIcon,
   cloud: CloudIcon,
   smile: SmileIcon,
   asterisk: AsteriskIcon,

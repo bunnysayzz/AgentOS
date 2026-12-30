@@ -22,6 +22,7 @@ function renderGated(initialPath = '/profile') {
           <Route path="/api-keys" element={<div>ApiKeys content</div>} />
           <Route path="/webhook-debugger" element={<div>WebhookDebugger content</div>} />
           <Route path="/ab-testing" element={<div>ABTesting content</div>} />
+          <Route path="/trash" element={<div>Trash content</div>} />
         </Route>
         <Route path="/login" element={<RedirectProbe />} />
       </Routes>
@@ -60,6 +61,12 @@ describe('RequireAuth', () => {
     renderGated('/webhook-debugger')
     expect(await screen.findByText('login-page next=/webhook-debugger reason=Webhooks need an account')).toBeInTheDocument()
     expect(screen.queryByText('WebhookDebugger content')).not.toBeInTheDocument()
+  })
+
+  it('redirects guests from /trash to sign-in with a reason, like budget and approvals (#521)', async () => {
+    renderGated('/trash')
+    expect(await screen.findByText('login-page next=/trash reason=Trash needs an account')).toBeInTheDocument()
+    expect(screen.queryByText('Trash content')).not.toBeInTheDocument()
   })
 
   it('matches the real /ab-testing route, not the dead /ab-tests prefix', async () => {

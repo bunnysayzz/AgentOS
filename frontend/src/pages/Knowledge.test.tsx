@@ -340,4 +340,22 @@ describe('Knowledge', () => {
       ),
     )
   })
+
+  it('guest sees Sign in to create and no add-document form (#521)', async () => {
+    useAuthStore.setState({ isAuthenticated: false, user: null })
+    renderKnowledge()
+    expect(await screen.findByText(/Read-only demo knowledge/)).toBeInTheDocument()
+    const links = screen.getAllByRole('link', { name: 'Sign in to create' })
+    expect(links.length).toBeGreaterThan(0)
+    expect(links[0]).toHaveAttribute(
+      'href',
+      '/login?next=/knowledge&reason=Adding+knowledge+needs+an+account',
+    )
+    expect(screen.queryByTestId('knowledge-name')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('knowledge-content')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('knowledge-ingest')).not.toBeInTheDocument()
+    expect(screen.queryByText('Add a document')).not.toBeInTheDocument()
+    // Search stays available to guests.
+    expect(screen.getByTestId('knowledge-search-input')).toBeInTheDocument()
+  })
 })

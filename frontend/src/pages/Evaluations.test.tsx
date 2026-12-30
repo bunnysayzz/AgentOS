@@ -212,4 +212,38 @@ describe('Evaluations', () => {
     expect(block).toHaveTextContent('2/3 trials passed')
     expect(await screen.findByText('trial #1')).toBeInTheDocument()
   })
+  it('shows one agent picker, linked agent named once, full width (#519)', async () => {
+    const suite = {
+      id: 'suite-1', name: 'Quality', description: null, agent_id: 'agent-1',
+      test_cases: [{ id: 'tc-1', input: 'hi', expected_output: 'hello', criteria: null, tags: [], created_at: '2026-01-01' }],
+      created_at: '2026-01-01', updated_at: '2026-01-01',
+    }
+    ;(fetchEvalSuites as any).mockResolvedValue([suite])
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url.includes('/agents/')) {
+        return Promise.resolve({ data: [
+          { id: 'agent-1', name: 'Support Hero With A Long Name' },
+          { id: 'agent-2', name: 'Brief Writer' },
+        ] })
+      }
+      return Promise.resolve({ data: [] })
+    })
+    renderPage()
+    fireEvent.click(await screen.findByText('Quality'))
+    const pickers = await screen.findAllByLabelText('Agent for new run')
+    expect(pickers).toHaveLength(1)
+    const picker = pickers[0] as HTMLSelectElement
+    // Linked agent preselected, and listed exactly once (no duplicate
+    // empty-value "Agent: X (linked)" option above the list).
+    expect(picker).toHaveValue('agent-1')
+    const labels = Array.from(picker.options).map((o) => o.textContent)
+    expect(labels.filter((t) => t?.includes('Support Hero'))).toEqual([
+      'Support Hero With A Long Name (linked)',
+    ])
+    expect(labels).toContain('No agent (use default)')
+    // Full-width row plus title, so long names are not clipped away.
+    expect(picker).toHaveClass('sm:col-span-2')
+    expect(picker).toHaveAttribute('title', 'Support Hero With A Long Name')
+  })
+
 })

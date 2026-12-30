@@ -1,7 +1,7 @@
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useEffect, useRef, useState } from 'react'
 import { cn } from '@/utils/cn'
-import { ActivityIcon, ArchiveIcon, BarChart3Icon, BotIcon, BrainIcon, CompassIcon, LayersIcon, LockIcon, MessageSquareIcon, RouteIcon, ShieldCheckIcon, UserCogIcon, ChevronLeftIcon, ChevronRightIcon, CpuIcon, DashboardIcon, GitBranchIcon, GlobeIcon, InfoIcon, KeyIcon, LinkIcon, LogInIcon, LogoIcon, LogOutIcon, PlayIcon, PlusIcon, SearchIcon, ServerIcon, ScrollTextIcon, SettingsIcon, TrashIcon, TrendingUpIcon, UserPlusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon, CheckIcon, ChevronDownIcon, WalletIcon, WebhookIcon } from '@/components/Icons'
+import { ActivityIcon, ArchiveIcon, BarChart3Icon, BotIcon, BrainIcon, CompassIcon, LayersIcon, LockIcon, MessageSquareIcon, RouteIcon, ShieldCheckIcon, UserCogIcon, ChevronLeftIcon, ChevronRightIcon, CpuIcon, DashboardIcon, GaugeIcon, GlobeIcon, InfoIcon, KeyIcon, LinkIcon, LogInIcon, LogoIcon, LogOutIcon, NetworkIcon, PlayIcon, PlusIcon, SearchIcon, ServerIcon, ScrollTextIcon, SettingsIcon, TrashIcon, TrendingUpIcon, UserPlusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon, CheckIcon, ChevronDownIcon, WalletIcon, WebhookIcon } from '@/components/Icons'
 import type { IconProps } from '@/components/Icons'
 import { useAuthStore } from '@/stores/authStore'
 import { useUIStore } from '@/stores/uiStore'
@@ -59,7 +59,7 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
     items: [
       { label: 'Agents', path: '/agents', icon: BotIcon },
       { label: 'Agent Teams', path: '/teams', icon: UsersIcon },
-      { label: 'Orchestrators', path: '/orchestrators', icon: GitBranchIcon },
+      { label: 'Orchestrators', path: '/orchestrators', icon: NetworkIcon },
       { label: 'Workflows', path: '/workflows', icon: WorkflowIcon },
       { label: 'Prompts', path: '/prompts', icon: MessageSquareIcon },
       { label: 'Tools', path: '/tools', icon: WrenchIcon },
@@ -109,7 +109,7 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
     // page, and only superusers ever see the entry.
     label: 'Admin',
     items: [
-      { label: 'Admin', path: '/admin', icon: ShieldCheckIcon, signedInOnly: true, superuserOnly: true },
+      { label: 'Admin', path: '/admin', icon: GaugeIcon, signedInOnly: true, superuserOnly: true },
     ],
   },
 ]
@@ -289,6 +289,10 @@ function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
     </div>
   )
 }
+
+// Last nav scroll position, kept across remounts so navigating (or a
+// remount on layout switch) never resets the sidebar to the top (#519).
+let savedNavScrollTop = 0
 
 export default function Sidebar() {
   const { sidebarCollapsed: collapsed, toggleSidebar, mobileSidebarOpen, setMobileSidebarOpen } = useUIStore()
@@ -477,15 +481,26 @@ export default function Sidebar() {
   const navRef = useRef<HTMLElement | null>(null)
   useEffect(() => {
     const nav = navRef.current
+    if (nav && savedNavScrollTop > 0) nav.scrollTop = savedNavScrollTop
+    // Mount only: route changes keep the live scrollTop (the nav is
+    // not remounted per route), the effect below only nudges it when
+    // the active entry is out of view.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  useEffect(() => {
+    const nav = navRef.current
     const el = nav?.querySelector('.nav-active')
     if (!nav || !el) return
     const navRect = nav.getBoundingClientRect()
     const elRect = el.getBoundingClientRect()
+    // Only when actually out of view, and land with 8px to spare so
+    // the row and its active bar are never flush-clipped at an edge.
     if (elRect.top < navRect.top) {
-      nav.scrollTop -= navRect.top - elRect.top
+      nav.scrollTop -= navRect.top + 8 - elRect.top
     } else if (elRect.bottom > navRect.bottom) {
-      nav.scrollTop += elRect.bottom - navRect.bottom
+      nav.scrollTop += elRect.bottom - (navRect.bottom - 8)
     }
+    savedNavScrollTop = nav.scrollTop
   }, [location.pathname])
 
   // Scroll hint (#458): in a short window the nav scrolls with no
@@ -497,6 +512,7 @@ export default function Sidebar() {
     const nav = navRef.current
     if (!nav) return
     const update = () => {
+      savedNavScrollTop = nav.scrollTop
       setNavHasMoreBelow(
         nav.scrollHeight - nav.scrollTop - nav.clientHeight > 8,
       )
@@ -661,17 +677,20 @@ export default function Sidebar() {
             </div>
           )}
         </nav>
-        {navHasMoreBelow && (
-          <div
-            aria-hidden="true"
-            data-testid="sidebar-scroll-hint"
-            className="pointer-events-none flex flex-none justify-center py-1 text-surface-400"
-          >
-            <span className="flex items-center gap-1 rounded-full border border-surface-700/60 bg-surface-900 px-2 py-0.5 text-[10px] shadow">
+        <div
+          aria-hidden="true"
+          data-testid="sidebar-scroll-hint-slot"
+          className="pointer-events-none flex h-7 flex-none items-center justify-center text-surface-400"
+        >
+          {navHasMoreBelow && (
+            <span
+              data-testid="sidebar-scroll-hint"
+              className="flex items-center gap-1 rounded-full border border-surface-700/60 bg-surface-900 px-2 py-0.5 text-[10px] shadow"
+            >
               <ChevronDownIcon size={12} className="animate-bounce" /> More below
             </span>
-          </div>
-        )}
+          )}
+        </div>
         </div>
 
         {/* Footer */}

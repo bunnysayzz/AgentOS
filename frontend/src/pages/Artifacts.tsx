@@ -188,7 +188,7 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
     <div className="space-y-6">
       <PageHeader
         title="Artifacts"
-        subtitle={`${list.length} artifact${list.length !== 1 ? 's' : ''}`}
+        subtitle={isLoading ? 'Loading artifacts…' : `${list.length} artifact${list.length !== 1 ? 's' : ''}`}
         workspacePicker
         actions={isGuest ? (<Link to="/login?next=/artifacts&reason=Creating+artifacts+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating artifacts needs an account"><PlusIcon size={16} />Sign in to create</Link>) : canWrite ? (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Artifact</button>) : undefined}
       />
@@ -206,7 +206,7 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
       </div>
 
       {isLoading ? (
-        <div className="grid gap-3">{[1, 2, 3].map((i) => <SkeletonCard key={i} />)}</div>
+        <div className="grid gap-3" data-testid="artifacts-loading" aria-busy="true" aria-label="Loading artifacts">{[1, 2, 3].map((i) => <SkeletonCard key={i} />)}</div>
       ) : list.length === 0 ? (
         <EmptyState
           icon={<ArchiveIcon size={24} />}

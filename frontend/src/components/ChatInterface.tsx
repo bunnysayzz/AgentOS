@@ -408,7 +408,16 @@ export default function ChatInterface({
   // and the dashboard stats all read that ledger, so all three are
   // stale the moment a run ends. Prefix keys match the auth-scoped
   // budget and dashboard entries.
-  const invalidateSpend = () => invalidateSpendQueries(queryClient, workspaceId)
+  const invalidateSpend = () => {
+    invalidateSpendQueries(queryClient, workspaceId)
+    // The finished chat run is also a new execution/run row (#523):
+    // without this the Executions tab kept its pre-chat cache and
+    // said "No runs yet" right after a successful chat.
+    if (agentId) {
+      queryClient.invalidateQueries({ queryKey: keys.agentExecutions(agentId) })
+      if (workspaceId) queryClient.invalidateQueries({ queryKey: keys.agentRuns(workspaceId, agentId) })
+    }
+  }
 
   // The inspector can move the run on (its own Approve/Reject): if
   // the run is no longer paused out there, drop the bubble's buttons.

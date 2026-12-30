@@ -1,6 +1,6 @@
 import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { LogoIcon } from './Icons'
+import { BotIcon, GitBranchIcon, LogoIcon, NetworkIcon, UsersIcon, WorkflowIcon } from './Icons'
 
 // PR #310 replaced the derived black-tile logo with the owner's original
 // logo everywhere, but shipped no test. These pin that: the original
@@ -28,5 +28,20 @@ describe('LogoIcon', () => {
     expect(img.getAttribute('height')).toBe('42')
     expect(img.style.objectFit).toBe('contain')
     expect(img.getAttribute('draggable')).toBe('false')
+  })
+})
+
+describe('nav type icons (#519)', () => {
+  it('Agents, Agent Teams and Orchestrators glyphs are all different', () => {
+    const glyphs = [BotIcon, UsersIcon, NetworkIcon].map((Icon) => {
+      const { container } = render(<Icon />)
+      return container.querySelector('svg')?.innerHTML
+    })
+    expect(new Set(glyphs).size).toBe(3)
+    // Orchestrators is not the generic branch or workflow glyph either.
+    const { container: branch } = render(<GitBranchIcon />)
+    const { container: flow } = render(<WorkflowIcon />)
+    expect(glyphs[2]).not.toBe(branch.querySelector('svg')?.innerHTML)
+    expect(glyphs[2]).not.toBe(flow.querySelector('svg')?.innerHTML)
   })
 })

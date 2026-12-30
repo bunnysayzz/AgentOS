@@ -141,7 +141,22 @@ export default function DraftReview({
   const save = useMutation({
     mutationFn: () =>
       api.put(draftPath, { fields: form }).then((r) => r.data),
-    onSuccess: () => {
+    onSuccess: (saved: DraftReviewData) => {
+      // The PUT returns the full review payload. Write it into the
+      // cache at once (#518): invalidating alone left "No draft"
+      // and a disabled Publish up until the refetch landed, and a
+      // slow or failed refetch stranded a saved draft looking
+      // unsaved. The invalidate below still refetches so the
+      // server stays the source of truth.
+      if (saved && typeof saved.has_draft === 'boolean') {
+        qc.setQueryData<DraftReviewData>(queryKey, saved)
+        // The editor already holds what was saved; marking this
+        // state seeded stops the seed effect from overwriting
+        // anything typed while the save was in flight.
+        setSeededFor(
+          `${saved.has_draft ? 'draft' : 'live'}:${saved.draft?.updated_at || saved.live_version}`,
+        )
+      }
       invalidate()
       toast.success('Draft saved', 'Live stays unchanged until you publish.')
     },
@@ -160,7 +175,17 @@ export default function DraftReview({
       setOverrideReason('')
       // Clear the draft in cache from the response at once (#499);
       // invalidation alone left the unpublished banner up until the
-      // refetch landed.
+      // refetch landed. The published draft fields become the live
+      // values in the same write (#518): keeping the old live
+      // values made the seed effect revert the editor to the
+      // pre-publish text. Prompts answer with current_version,
+      // agents and workflows with version, so read both.
+      const publishedVersion =
+        typeof data?.current_version === 'number'
+          ? data.current_version
+          : typeof data?.version === 'number'
+            ? data.version
+            : null
       qc.setQueryData<DraftReviewData>(queryKey, (old) =>
         old
           ? {
@@ -168,7 +193,8 @@ export default function DraftReview({
               has_draft: false,
               draft: null,
               changes: [],
-              live_version: typeof data?.version === 'number' ? data.version : old.live_version,
+              live: { ...old.live, ...(old.draft?.fields || {}) },
+              live_version: publishedVersion ?? old.live_version,
             }
           : old,
       )

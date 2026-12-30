@@ -183,6 +183,32 @@ describe('Dashboard - guest mode', () => {
     expect(screen.getAllByText('completed')).toHaveLength(1)
   }, 15_000)
 
+  it('provider card never claims catalog models when no provider key is usable (#498)', async () => {
+    // configuredProviders counts active rows with a usable key;
+    // modelCount is the catalog size. 0 usable + 12 catalog must
+    // read as no usable key, never "12 models available".
+    mockGraphQLStats({
+      workspaces: [{ id: 'demo-1', name: 'Demo Workspace', role: 'guest' }],
+      workspaceCount: 1, modelCount: 12, callCount: 0, failedCallCount: 0,
+      totalTokens: 0, totalCostUsd: 0, keyCount: 0,
+      configuredProviders: 0, firstWs: 'demo-1',
+      demoWorkspace: { id: 'demo-1', name: 'Demo Workspace' },
+      isGuest: true, isDemo: true, demoAvailable: true,
+      workspace: {
+        agentCount: 4, workflowCount: 6, promptCount: 9, toolCount: 12,
+        teamCount: 2, secretCount: 0, artifactCount: 3,
+        telemetryEvents: 0, telemetryErrors: 0,
+        callCount: 0, failedCallCount: 0, totalTokens: 0,
+        totalCostUsd: 0, runCount: 0, recentRuns: [],
+      },
+    })
+    renderDashboard()
+    const label = await screen.findByText('Configured Providers')
+    expect(label.previousElementSibling?.textContent).toBe('0')
+    expect(screen.getByText(/No usable provider key on this deployment, so none of the 12 catalog models can run yet/)).toBeInTheDocument()
+    expect(screen.queryByText(/12 models available/)).not.toBeInTheDocument()
+  }, 15_000)
+
   it('guest quick actions explore the demo instead of creating', async () => {
     renderDashboard()
     const heading = await screen.findByRole('heading', { level: 1 }, { timeout: 10_000 })

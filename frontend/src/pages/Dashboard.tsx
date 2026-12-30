@@ -223,6 +223,7 @@ const GUEST_QUICK_ACTIONS = [
 function DashboardSkeleton() {
   return (
     <div className="space-y-8" aria-busy="true">
+      <p className="text-sm text-surface-500" aria-live="polite">Loading Dashboard…</p>
       <div className="h-24 sm:h-28 rounded-3xl bg-surface-800/40 border border-surface-700/20 animate-pulse" />
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {[1, 2, 3, 4].map((i) => (
@@ -960,11 +961,21 @@ export default function Dashboard() {
       value: usageTokens, sub: `${DASHBOARD_WINDOW_DAYS}-day total · ${usageScope}`, path: '/telemetry',
     },
     {
+      // Both numbers come from the same stats payload, and they
+      // measure different things (#498): configuredProviders counts
+      // active provider rows with a usable key, modelCount is the
+      // size of the model catalog. With no usable key the catalog
+      // models are not available, so the sub line must not claim
+      // them; it names the catalog as needing a key instead. While
+      // stats load this card is not rendered at all (skeleton
+      // above), so it never paints a placeholder 0.
       label: 'Configured Providers', icon: GlobeIcon, color: 'text-emerald-400',
       value: stats.configuredProviders,
       sub: stats.configuredProviders > 0
         ? `${stats.modelCount} model${stats.modelCount === 1 ? '' : 's'} available`
-        : 'No usable provider key on this deployment',
+        : stats.modelCount > 0
+          ? `No usable provider key on this deployment, so none of the ${stats.modelCount} catalog models can run yet`
+          : 'No usable provider key on this deployment',
       path: isGuest ? '/login?next=/providers&reason=Provider+keys+need+an+account' : '/providers',
     },
     {
@@ -1084,7 +1095,9 @@ export default function Dashboard() {
                 </h1>
                 <p className="text-surface-400 mt-1 text-sm">
                   {workspaceTotal > 0
-                    ? `You have ${workspaceTotal} workspace${workspaceTotal !== 1 ? 's' : ''} and ${stats.configuredProviders} provider${stats.configuredProviders !== 1 ? 's' : ''} ready. Pick up where you left off.`
+                    ? stats.configuredProviders > 0
+                      ? `You have ${workspaceTotal} workspace${workspaceTotal !== 1 ? 's' : ''} and ${stats.configuredProviders} provider${stats.configuredProviders !== 1 ? 's' : ''} ready. Pick up where you left off.`
+                      : `You have ${workspaceTotal} workspace${workspaceTotal !== 1 ? 's' : ''}. Add a provider key to start running agents.`
                     : 'Let\'s set up your studio - it takes about a minute.'}
                 </p>
               </div>

@@ -153,6 +153,12 @@ const ACCOUNT_ROUTES: { path: string; element: ReactNode }[] = [
   { path: '/workspaces/:workspaceId/ab-testing', element: <ABTesting /> },
   { path: '/iac', element: <IaC /> },
   { path: '/workspaces/:workspaceId/iac', element: <IaC /> },
+  // Trash holds a workspace's deleted items and restore/purge
+  // actions, so it is account data like approvals and budget: guests
+  // redirect to sign-in with a reason instead of landing on an empty
+  // trash that is not theirs (#521). Local mode renders it ungated
+  // with the rest of this list.
+  { path: '/trash', element: <Trash /> },
   { path: '/admin/settings', element: <Navigate to="/admin" replace /> },
 ]
 
@@ -345,7 +351,6 @@ function App() {
             <Route path="/telemetry" element={<Telemetry />} />
             <Route path="/logs" element={<Logs />} />
             <Route path="/graphs" element={<ExecutionGraphs />} />
-            <Route path="/trash" element={<Trash />} />
             <Route path="/help" element={<Help />} />
 
             {/* Account & security pages - RequireAuth in shared mode only.

@@ -245,7 +245,7 @@ export function RouteSkeleton({ pathname }: { pathname: string }) {
   else skeleton = <SkeletonPage />
   return (
     <div aria-busy="true" aria-live="polite">
-      <p className="text-sm text-surface-500 mb-6">Loading {skeletonTitle(pathname)}…</p>
+      <p className="text-sm text-surface-500 mb-6">{`Loading ${skeletonTitle(pathname)}…`}</p>
       {skeleton}
     </div>
   )

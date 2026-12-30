@@ -166,7 +166,7 @@ describe('Budget cap line (B8)', () => {
 })
 
 describe('Budget headline counts (B8)', () => {
-  it('calls card shows a dash while loading, never a false 0, then the real count', async () => {
+  it('calls card shows Loading while loading, never a dash or false 0, then the real count (#523)', async () => {
     let resolveBudget!: (v: unknown) => void
     const budgetPromise = new Promise((resolve) => {
       resolveBudget = resolve
@@ -175,7 +175,9 @@ describe('Budget headline counts (B8)', () => {
     mockBreakdown(EMPTY_BREAKDOWN)
     renderBudget()
     const label = screen.getByText('Calls This Month')
-    expect(label.previousElementSibling?.textContent).toBe('—')
+    expect(label.previousElementSibling?.textContent).toBe('Loading…')
+    expect(screen.getByText('This Month').previousElementSibling?.textContent).toBe('Loading…')
+    expect(screen.getByText('Budget Status').previousElementSibling?.textContent).toBe('Loading…')
     resolveBudget({
       budget: {
         monthly_limit_usd: null,

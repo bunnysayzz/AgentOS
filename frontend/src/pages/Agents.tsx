@@ -184,6 +184,9 @@ function AgentsContent({ wsId }: { wsId: string }) {
     default_model: c.default_model || DEFAULT_MODELS[c.provider] || 'gpt-4o',
   }))
   const noProvider = configured.length === 0 && !providersLoading && !providersError
+  const providersPending = providersLoading || (showCreate && providerConfigs === undefined && !providersError)
+  const providerSettled = !providersPending && !providersError
+    && configured.some((c) => c.provider === form.model_provider)
 
   // First configured provider wins as the form default when the
   // current pick is not configured at all (the old hardcoded openai
@@ -529,7 +532,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
           footer={
             <>
               <button onClick={() => { setShowCreate(false); setForm(DEFAULT_FORM); setPromptId(''); setConnectKey(''); setConnectError('') }} className="btn-secondary">Cancel</button>
-              <button onClick={() => create(form)} disabled={!form.name.trim() || creating || noProvider} title={noProvider ? 'Connect a provider first' : undefined} className="btn-primary flex items-center justify-center gap-2">
+              <button onClick={() => { if (providerSettled) create(form) }} disabled={!form.name.trim() || creating || noProvider || !providerSettled} title={noProvider ? 'Connect a provider first' : providersPending ? 'Loading providers…' : providersError ? 'Providers failed to load - reopen the form to retry' : !providerSettled ? 'Loading providers…' : undefined} className="btn-primary flex items-center justify-center gap-2">
                 {creating ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <><PlusIcon size={16} />Create</>}
               </button>
             </>
@@ -628,8 +631,13 @@ function AgentsContent({ wsId }: { wsId: string }) {
                     value={form.model_provider}
                     onChange={(e) => handleProviderChange(e.target.value)}
                     className="select-field"
+                    aria-label="Provider"
+                    aria-busy={providersPending}
+                    disabled={providersPending}
                   >
-                    {providerOptions.map((p) => (
+                    {providersPending ? (
+                      <option value={form.model_provider}>Loading providers…</option>
+                    ) : providerOptions.map((p) => (
                       <option key={p.provider} value={p.provider}>{p.label}</option>
                     ))}
                   </select>
@@ -643,10 +651,14 @@ function AgentsContent({ wsId }: { wsId: string }) {
                     value={form.model_name}
                     onChange={(e) => setForm({ ...form, model_name: e.target.value })}
                     className="select-field"
-                    title={form.model_name}
+                    title={providersPending ? 'Loading models…' : form.model_name}
                     aria-label="Model"
+                    aria-busy={providersPending}
+                    disabled={providersPending}
                   >
-                    {modelOptions.map((m) => (
+                    {providersPending ? (
+                      <option value={form.model_name}>Loading models…</option>
+                    ) : modelOptions.map((m) => (
                       <option key={m} value={m}>{m}</option>
                     ))}
                   </select>

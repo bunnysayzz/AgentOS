@@ -129,7 +129,7 @@ function IaCContent({ wsId }: { wsId: string }) {
   const [importResult, setImportResult] = useState<ImportResult | null>(null)
   const [copied, setCopied] = useState(false)
 
-  const { data: manifest } = useQuery({
+  const { data: manifest, isLoading: exportLoading, isError: exportError, refetch: refetchExport } = useQuery({
     queryKey: keys.iacExport(wsId),
     queryFn: () => api.get(`/workspaces/${wsId}/iac/export/json`).then((r) => r.data),
     enabled: !!wsId,
@@ -307,10 +307,22 @@ function IaCContent({ wsId }: { wsId: string }) {
               {JSON.stringify(exportJson, null, 2)}
             </pre>
           </>
+        ) : exportLoading ? (
+          // Loading is its own state (#523): the old copy claimed
+          // "No resources to export" while the export was still in
+          // flight, then flipped once agents arrived.
+          <div className="py-8 text-center" data-testid="iac-export-loading" aria-busy="true">
+            <p className="text-surface-500 text-sm">Loading export…</p>
+          </div>
+        ) : exportError ? (
+          <div className="py-8 text-center space-y-3">
+            <p className="text-surface-500 text-sm">Could not load the export. Nothing here is shown as empty.</p>
+            <button type="button" onClick={() => void refetchExport()} className="btn-secondary text-xs py-1.5 px-3">Retry</button>
+          </div>
         ) : (
           <div className="py-8 text-center">
             <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-surface-800 border border-surface-700/50 flex items-center justify-center"><ServerIcon size={28} className="text-surface-500" /></div>
-            <p className="text-surface-500 text-sm">No resources to export, or export not yet loaded</p>
+            <p className="text-surface-500 text-sm">No resources to export yet. Create an agent, workflow, prompt or tool first.</p>
           </div>
         )}
       </div>

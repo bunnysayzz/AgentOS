@@ -115,4 +115,27 @@ describe('IaC', () => {
       'Imported items land unpublished',
     )
   })
+
+  it('shows Loading export while loading, never No resources, then counts (#523)', async () => {
+    let resolveExport!: (v: unknown) => void
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url.includes('/iac/export')) return new Promise((resolve) => { resolveExport = resolve })
+      return Promise.resolve({ data: [] })
+    })
+    renderPage()
+    expect(await screen.findByTestId('iac-export-loading')).toHaveTextContent('Loading export')
+    expect(screen.queryByText(/No resources to export/)).not.toBeInTheDocument()
+    resolveExport({
+      data: {
+        agentos_version: '1.0',
+        exported_at: '2026-08-15T00:00:00Z',
+        workspace_id: 'ws-1',
+        resources: { agents: [{ name: 'A' }], workflows: [], prompts: [], tools: [] },
+        summary: { agents: 1, workflows: 0, prompts: 0, tools: 0 },
+      },
+    })
+    expect(await screen.findByText('Agents')).toBeInTheDocument()
+    expect(screen.queryByTestId('iac-export-loading')).not.toBeInTheDocument()
+    expect(screen.queryByText(/No resources to export/)).not.toBeInTheDocument()
+  })
 })
