@@ -22,7 +22,7 @@ jobs:
     name: E2E Firefox WebKit mobile
     permissions:
       contents: read
-    timeout-minutes: 30
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     env:
       VITE_LOCAL_MODE: '1'
@@ -66,13 +66,24 @@ jobs:
         working-directory: frontend
         run: npm ci --no-audit --no-fund
       - name: Cache Playwright browsers
+        id: playwright-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-nightly-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
+      # Split browser download from apt system deps. The combined
+      # --with-deps step hung 29 minutes in apt on Dec 30 and ate the
+      # whole job timeout, so each part now has its own short timeout
+      # and one retry, and a cache hit skips the download entirely.
       - name: Install Playwright browsers
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 8
         working-directory: frontend
-        run: npx playwright install --with-deps firefox webkit chromium
+        run: npx playwright install firefox webkit chromium || npx playwright install firefox webkit chromium
+      - name: Install Playwright system deps
+        timeout-minutes: 8
+        working-directory: frontend
+        run: npx playwright install-deps firefox webkit chromium || npx playwright install-deps firefox webkit chromium
       - name: Run Playwright, Firefox WebKit mobile
         working-directory: frontend
         run: npx playwright test --project=firefox --project=webkit --project=mobile-pixel-7
