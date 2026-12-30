@@ -2,6 +2,22 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.71 - 2026-12-30
+
+- Outbound webhook delivery no longer honours env proxies, so a
+  proxy cannot re-resolve the hostname and undo the SSRF pin
+  (contributor PR #497, thanks Priyanshu).
+- CI hardening (#505): SHA pinned actions, least privilege
+  permissions, CI OK aggregator as the required check, workflow
+  lint with zizmor and actionlint, dependency review, gitleaks,
+  diff coverage gate, migration roundtrip check, OpenAPI breaking
+  change check, scheduled pip-audit and OpenSSF Scorecard, nightly
+  Firefox/WebKit/mobile e2e, axe accessibility checks, path
+  labeler, gentle stale bot, and Prow style slash commands
+  (/test, /ok-to-test, /lgtm, /hold, /assign, /label, /close).
+  CI can be run by hand from the Actions tab.
+- Sidebar brand link accessible name fixed (axe serious finding).
+
 ## v0.4.70 - 2026-12-29
 
 - Batch 14 (#495): tools can be duplicated from the list and detail
