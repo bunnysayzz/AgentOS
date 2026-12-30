@@ -11,7 +11,10 @@ nested ``agent`` resolved to the Agent object through the
 """
 
 from datetime import datetime, timezone
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
+
+if TYPE_CHECKING:
+    from app.graphql.types.agent import Agent
 
 import strawberry
 from strawberry.types import Info
