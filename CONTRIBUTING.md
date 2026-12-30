@@ -68,3 +68,19 @@ and a screenshot if it's more than a one-line tweak.
 
 Found a bug or a security concern? See [SECURITY.md](SECURITY.md) - security
 issues should be reported privately rather than as public issues.
+
+## Maintainer slash commands
+
+On pull requests and issues, the owner and members can comment:
+
+- `/test`, `/retest`, `/ci`: re-run failed CI jobs for the PR head
+- `/ok-to-test`: approve workflow runs waiting on a first-time
+  contributor PR (owner only)
+- `/lgtm`, `/approve`: approve the PR review (owner only)
+- `/hold` and `/hold cancel`: add or remove the hold label
+- `/assign` and `/unassign`: assign or unassign yourself
+- `/label <name>` and `/remove-label <name>`
+- `/close` and `/reopen`
+
+The bot reacts to the comment when the command runs. CI can also be
+started by hand from the Actions tab, CI workflow, Run workflow.

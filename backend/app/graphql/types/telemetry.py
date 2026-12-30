@@ -14,7 +14,10 @@ can resolve through the loader.
 """
 
 from datetime import datetime, timezone
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
+
+if TYPE_CHECKING:
+    from app.graphql.types.run import Run
 
 import strawberry
 from strawberry.scalars import JSON

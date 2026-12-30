@@ -15,7 +15,10 @@ to serialise an approval-parked run.
 """
 
 from datetime import datetime, timezone
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
+
+if TYPE_CHECKING:
+    from app.graphql.types.agent import Agent
 
 import strawberry
 from strawberry.scalars import JSON

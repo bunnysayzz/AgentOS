@@ -12,10 +12,9 @@ updates:
       prefix: "deps"
       include: "scope"
     groups:
-      vite-tooling:
+      npm-minor-patch:
         patterns:
-          - "vite*"
-          - "@vitejs/*"
+          - "*"
         update-types:
           - "minor"
           - "patch"
@@ -32,10 +31,9 @@ updates:
       prefix: "deps"
       include: "scope"
     groups:
-      test-tooling:
+      pip-minor-patch:
         patterns:
-          - "pytest*"
-          - "ruff"
+          - "*"
         update-types:
           - "minor"
           - "patch"
@@ -43,9 +41,14 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "monthly"
+      interval: "weekly"
+      day: "monday"
     open-pull-requests-limit: 5
     labels:
       - "dependencies"
     commit-message:
       prefix: "ci"
+    groups:
+      actions-all:
+        patterns:
+          - "*"

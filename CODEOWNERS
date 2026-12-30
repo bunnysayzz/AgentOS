@@ -1,1 +1,10 @@
 * @bunnysayzz
+.github/ @bunnysayzz
+backend/alembic/ @bunnysayzz
+backend/app/api/auth.py @bunnysayzz
+backend/app/services/auth_service.py @bunnysayzz
+backend/requirements.txt @bunnysayzz
+backend/requirements.lock @bunnysayzz
+frontend/package.json @bunnysayzz
+frontend/package-lock.json @bunnysayzz
+CODEOWNERS @bunnysayzz
