@@ -485,7 +485,6 @@ export default function Sidebar() {
     // Mount only: route changes keep the live scrollTop (the nav is
     // not remounted per route), the effect below only nudges it when
     // the active entry is out of view.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   useEffect(() => {
     const nav = navRef.current

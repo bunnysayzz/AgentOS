@@ -30,7 +30,7 @@ interface AgentRef { id: string; name: string }
 // Blank means a fresh "manual-..." session, titled by its preview.
 function sessionIdFromName(name: string): string {
   const typed = name.trim().slice(0, 128)
-  return typed || `manual-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+  return typed || `manual-${crypto.randomUUID()}`
 }
 
 // Machine-made session ids (chat uuids, manual-..., demo and

@@ -150,7 +150,6 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
     void refetchAgentRuns()
     // refetch identities are stable per query; tab/agent/workspace
     // are the triggers.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentDetailTab, agentId, wsId])
   const agentRuns: PublicRun[] = Array.isArray(agentRunsData?.runs) ? agentRunsData.runs : []
 
