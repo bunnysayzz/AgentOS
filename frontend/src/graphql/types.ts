@@ -812,6 +812,50 @@ export type DetectedProvider = {
   provider?: Maybe<Scalars['String']['output']>;
 };
 
+export type EmailSettings = {
+  configured: Scalars['Boolean']['output'];
+  demoSuppressed: Scalars['Boolean']['output'];
+  enabled: Scalars['Boolean']['output'];
+  envState: Scalars['String']['output'];
+  fromAddress?: Maybe<Scalars['String']['output']>;
+  fromName?: Maybe<Scalars['String']['output']>;
+  host?: Maybe<Scalars['String']['output']>;
+  lastTestAt?: Maybe<Scalars['String']['output']>;
+  lastTestError?: Maybe<Scalars['String']['output']>;
+  lastTestOk?: Maybe<Scalars['Boolean']['output']>;
+  missing: Array<Scalars['String']['output']>;
+  passwordSet: Scalars['Boolean']['output'];
+  port: Scalars['Int']['output'];
+  presets?: Maybe<Scalars['JSON']['output']>;
+  provider: Scalars['String']['output'];
+  publicUrl?: Maybe<Scalars['String']['output']>;
+  readOnly: Scalars['Boolean']['output'];
+  source: Scalars['String']['output'];
+  status: Scalars['String']['output'];
+  tlsMode: Scalars['String']['output'];
+  username?: Maybe<Scalars['String']['output']>;
+  warnings: Array<Scalars['String']['output']>;
+};
+
+export type EmailSettingsInput = {
+  clearPassword?: InputMaybe<Scalars['Boolean']['input']>;
+  enabled?: InputMaybe<Scalars['Boolean']['input']>;
+  fromAddress?: InputMaybe<Scalars['String']['input']>;
+  fromName?: InputMaybe<Scalars['String']['input']>;
+  host?: InputMaybe<Scalars['String']['input']>;
+  password?: InputMaybe<Scalars['String']['input']>;
+  port?: InputMaybe<Scalars['Int']['input']>;
+  provider?: InputMaybe<Scalars['String']['input']>;
+  publicUrl?: InputMaybe<Scalars['String']['input']>;
+  tlsMode?: InputMaybe<Scalars['String']['input']>;
+  username?: InputMaybe<Scalars['String']['input']>;
+};
+
+export type EmailTestResult = {
+  detail?: Maybe<Scalars['String']['output']>;
+  ok: Scalars['Boolean']['output'];
+};
+
 export type EvaluationRegression = {
   currentPassRate?: Maybe<Scalars['Float']['output']>;
   message: Scalars['String']['output'];
@@ -1532,6 +1576,7 @@ export type Mutation = {
   startWorkflowExecution: WorkflowExecution;
   stopAbTest: AbTest;
   storeMemory: MemoryEntry;
+  testEmailSettings: EmailTestResult;
   testMcpServer: McpServerTestResult;
   testProvider: ProviderTestResult;
   testStorageSettings: StorageTestResult;
@@ -1548,6 +1593,7 @@ export type Mutation = {
   updateAgent: Agent;
   updateArtifact: Artifact;
   updateBudget: Budget;
+  updateEmailSettings: EmailSettings;
   updateMcpServer: McpServer;
   updateMemberRole: MemberRole;
   updateOrchestrator: Orchestrator;
@@ -2262,6 +2308,11 @@ export type MutationStoreMemoryArgs = {
 };
 
 
+export type MutationTestEmailSettingsArgs = {
+  to?: InputMaybe<Scalars['String']['input']>;
+};
+
+
 export type MutationTestMcpServerArgs = {
   id: Scalars['ID']['input'];
   workspaceId: Scalars['ID']['input'];
@@ -2343,6 +2394,11 @@ export type MutationUpdateArtifactArgs = {
 export type MutationUpdateBudgetArgs = {
   input: BudgetUpdateInput;
   workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationUpdateEmailSettingsArgs = {
+  input: EmailSettingsInput;
 };
 
 
@@ -2700,6 +2756,7 @@ export type Query = {
   dashboardStats: DashboardStats;
   demoWorkspace: DemoWorkspace;
   detectProvider: DetectedProvider;
+  emailSettings: EmailSettings;
   evaluationRegression: EvaluationRegression;
   evaluationRun: EvaluationRun;
   evaluationRuns: EvaluationRunCountedConnection;
@@ -3806,6 +3863,7 @@ export type SetupStatus = {
   defaultModel?: Maybe<Scalars['String']['output']>;
   defaultProvider?: Maybe<Scalars['String']['output']>;
   demoEnabled: Scalars['Boolean']['output'];
+  emailEnabled: Scalars['Boolean']['output'];
   firebaseConfigured: Scalars['Boolean']['output'];
   galleryPublic: Scalars['Boolean']['output'];
   guestEnabled: Scalars['Boolean']['output'];

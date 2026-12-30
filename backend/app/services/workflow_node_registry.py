@@ -394,7 +394,7 @@ def get_node_type(ntype: str | None) -> dict | None:
     return _NODE_TYPES_BY_TYPE[canonical]
 
 
-def list_node_types() -> list[dict]:
+def list_node_types(db=None) -> list[dict]:
     """Registry entries in palette order (group order, then label).
 
     The deliver email channel is only offered when SMTP is
@@ -404,14 +404,14 @@ def list_node_types() -> list[dict]:
     """
     import copy
 
-    from app.core.config import settings
+    from app.services import email_service
 
     order = {group: i for i, group in enumerate(GROUP_ORDER)}
     entries = sorted(
         (copy.deepcopy(e) for e in NODE_TYPES),
         key=lambda e: (order.get(e["group"], len(GROUP_ORDER)), e["label"]),
     )
-    if not settings.smtp_configured:
+    if not email_service.email_enabled(db):
         for entry in entries:
             if entry.get("type") != "deliver":
                 continue

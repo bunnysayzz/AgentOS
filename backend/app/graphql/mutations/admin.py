@@ -26,13 +26,14 @@ from app.graphql.mutations.common import (
 from app.graphql.mutations.inputs import (
     AdminSettingsInput,
     CompleteSetupInput,
+    EmailSettingsInput,
     StorageSettingsInput,
 )
 from app.graphql.queries.admin import resolve_admin_settings
-from app.graphql.types.admin import AdminSettings, StorageSettings
+from app.graphql.types.admin import AdminSettings, EmailSettings, StorageSettings
 from app.api import admin as admin_api
-from app.api.admin import DeploymentPatch, SetupRequest, StoragePatch, _audit, _STORAGE_FIELD_MAP
-from app.services import object_storage, two_factor
+from app.api.admin import DeploymentPatch, EmailPatch, SetupRequest, StoragePatch, _audit, _STORAGE_FIELD_MAP
+from app.services import email_service, object_storage, two_factor
 
 
 @strawberry.type
@@ -148,6 +149,72 @@ async def resolve_test_storage_settings(
         backend=str(result.get("backend") or ""),
         detail=result.get("detail"),
     )
+
+
+@strawberry.type
+class EmailTestResult:
+    """Test email result, with the provider error inline on failure."""
+
+    ok: bool
+    detail: str | None
+
+
+async def resolve_update_email_settings(
+    info: Info[GraphQLContext, None], input: EmailSettingsInput
+) -> EmailSettings:
+    """Save email settings. REST twin: PATCH /admin/settings/email (superuser)."""
+    ctx = info.context
+    require_signed_in(ctx)
+    _require_superuser(ctx)
+    body = build_input(EmailPatch, set_fields(input))
+    updates = {k: v for k, v in body.model_dump().items() if v is not None}
+    if not updates:
+        raise _bad_input("No email settings provided.")
+    try:
+        saved = email_service.save_email_settings(ctx.db, updates)
+    except email_service.EmailError as exc:
+        raise _bad_input(exc.message)
+    _audit(
+        ctx.db,
+        "settings.email_updated",
+        _actor(ctx),
+        {
+            "provider": saved["provider"],
+            "host": saved["host"],
+            "from_address": saved["from_address"],
+            "enabled": saved["enabled"],
+            "password_changed": bool(
+                updates.get("password") or updates.get("clear_password")
+            ),
+        },
+    )
+    return EmailSettings.from_row(saved)
+
+
+async def resolve_test_email_settings(
+    info: Info[GraphQLContext, None], to: str | None = None
+) -> EmailTestResult:
+    """Send a test email. REST twin: POST /admin/settings/email/test."""
+    ctx = info.context
+    require_signed_in(ctx)
+    _require_superuser(ctx)
+    recipient = (to or ctx.user.get("email") or "").strip()
+    if "@" not in recipient:
+        raise _bad_input("Enter an email address for the test email.")
+    from app.core.rate_limit import check_scoped_limit
+
+    if not check_scoped_limit(f"email-test:{ctx.user.get('id')}", 5, window=3600.0):
+        raise _bad_input("Too many test emails. Wait a while and try again.")
+    result = await email_service.send_test_email(
+        ctx.db, recipient, user=dict(ctx.user)
+    )
+    _audit(
+        ctx.db,
+        "settings.email_tested",
+        _actor(ctx),
+        {"ok": result["ok"], "to": recipient},
+    )
+    return EmailTestResult(ok=bool(result["ok"]), detail=result.get("detail"))
 
 
 @strawberry.type

@@ -45,10 +45,10 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.db import AnyDB
 from app.core.firebase import verify_firebase_token
-from app.core.rate_limit import client_ip
+from app.core.rate_limit import check_scoped_limit, client_ip
 from app.core.rows import UserRow
 from app.schemas.user import UserResponse
-from app.services import audit_service, auth_service, session_service, two_factor
+from app.services import audit_service, auth_service, email_service, session_service, two_factor
 from app.services import sso as sso_service
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -69,6 +69,19 @@ class LocalAuthResponse(BaseModel):
     refresh_token: str
     token_type: str = "bearer"
     user: UserResponse
+
+
+class EmailTokenRequest(BaseModel):
+    token: str = Field(..., min_length=1, max_length=512)
+
+
+class PasswordResetRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=254)
+
+
+class PasswordResetRedeemRequest(BaseModel):
+    token: str = Field(..., min_length=1, max_length=512)
+    new_password: str = Field(..., min_length=1, max_length=256)
 
 
 class RefreshRequest(BaseModel):
@@ -216,6 +229,15 @@ async def local_signup(
         raise HTTPException(status_code=e.status_code, detail=e.message)
     _audit_auth(db, "auth.signup", user, request, "local")
     _audit_auth(db, "auth.login", user, request, "local")
+    # A plain local signup starts unverified. When email is set up,
+    # send the verification link right away. A mail failure never
+    # fails the signup: the verify page can resend, and an admin can
+    # copy a link by hand.
+    if not user.get("is_verified") and email_service.email_enabled(db):
+        try:
+            await email_service.request_verify_email(db, user)
+        except Exception:  # noqa: BLE001 - signup must not fail on mail
+            pass
     return _local_token_response(db, user, request)
 
 
@@ -620,6 +642,121 @@ async def twofa_challenge(
         )
     _audit_auth(db, "auth.login", user, request, "two_factor")
     return _local_token_response(db, user, request)
+
+
+# ─── Email verification and password reset (local accounts) ──────────
+# Firebase and OIDC accounts trust the provider email_verified claim
+# and reset through the provider, so these flows are local only.
+# Redemption is POST only: a mail scanner prefetching the link with a
+# GET can never burn the token.
+
+
+def _email_rate_limit(request: Request, scope: str, limit: int) -> None:
+    if not check_scoped_limit(
+        f"email:{scope}:{client_ip(request)}", limit, window=3600.0
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many requests. Wait a while and try again.",
+        )
+
+
+@router.post("/email/verify/request")
+async def request_verify_email(
+    request: Request,
+    current_user: UserRow = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Resend the verification email for the signed in local account."""
+    _email_rate_limit(request, "verify-request", 10)
+    result = await email_service.request_verify_email(db, dict(current_user))
+    if result.get("rate_limited"):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=result["error"]
+        )
+    if not result["ok"]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=result["error"]
+        )
+    return {
+        "message": result.get("message") or "Verification email sent.",
+        "already_verified": bool(result.get("already_verified")),
+    }
+
+
+@router.post("/email/verify/redeem")
+async def redeem_verify_email(
+    body: EmailTokenRequest,
+    request: Request,
+    db: AnyDB = Depends(get_db),
+):
+    """Trade a verification token for a verified account. POST only."""
+    _email_rate_limit(request, "verify-redeem", 20)
+    try:
+        user = email_service.redeem_verify_token(db, body.token)
+    except email_service.EmailError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    _audit_auth(db, "auth.email_verified", user, request, "email_link")
+    return {"message": "Email verified. You can sign in now.", "email": user.get("email")}
+
+
+@router.post("/password-reset/request")
+async def request_password_reset(
+    body: PasswordResetRequest,
+    request: Request,
+    db: AnyDB = Depends(get_db),
+):
+    """Ask for a reset link.
+
+    When email is on, the answer is the same whether the account
+    exists or not, so this never reveals which emails are registered.
+    When email is off, it says so plainly instead of faking a send:
+    the admin can copy a reset link from Settings, Email.
+    """
+    _email_rate_limit(request, "reset-request", 10)
+    if not settings.local_auth_enabled:
+        return {
+            "email_enabled": False,
+            "message": (
+                "Password reset is handled by your sign-in provider on "
+                "this instance."
+            ),
+        }
+    result = await email_service.request_password_reset(db, body.email)
+    if not result["email_enabled"]:
+        return {
+            "email_enabled": False,
+            "message": (
+                "Password reset by email is not set up on this server. "
+                "Ask your admin to copy a reset link for you."
+            ),
+        }
+    return {
+        "email_enabled": True,
+        "message": (
+            "If an account exists for that email, a reset link is on "
+            "its way. It expires in 45 minutes."
+        ),
+    }
+
+
+@router.post("/password-reset/redeem")
+async def redeem_password_reset(
+    body: PasswordResetRedeemRequest,
+    request: Request,
+    db: AnyDB = Depends(get_db),
+):
+    """Set a new password with a reset token. POST only, single use,
+    every session revoked, and no auto login afterwards."""
+    _email_rate_limit(request, "reset-redeem", 20)
+    try:
+        user = await email_service.redeem_reset_token(
+            db, body.token, body.new_password
+        )
+    except email_service.EmailError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    _audit_auth(db, "auth.password_reset", user, request, "email_link")
+    return {"message": "Password changed. Sign in with the new password."}
 
 
 @router.get("/me", response_model=UserResponse)

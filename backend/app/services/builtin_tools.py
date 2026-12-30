@@ -59,25 +59,22 @@ _BUILTIN_SLUGS = {
 }
 
 
-def smtp_configured() -> bool:
-    """True when the deployment has an SMTP host for outbound email."""
-    from app.core.config import settings
+def smtp_configured(db=None) -> bool:
+    """True when outbound email can send: a complete SMTP env set or
+    the saved Settings, Email config, and not the guest demo."""
+    from app.services import email_service
 
-    return settings.smtp_configured
+    return email_service.email_enabled(db)
 
 
 async def _send_email(params: dict, ctx: dict | None = None) -> dict:
-    """Send one plain-text email through the deployment SMTP setting.
+    """Send one plain-text email through the dynamic email config.
 
-    Off unless SMTP_HOST is set: an unconfigured deploy gets a clear
-    configuration error, never a fake success. The SMTP call is
-    blocking, so it runs in a worker thread.
+    Settings, Email or a complete SMTP env set, resolved by
+    email_service. Off or demo means a clear error, never a fake
+    success, and in the guest demo no SMTP client is constructed.
     """
-    import asyncio
-    import smtplib
-    from email.message import EmailMessage
-
-    from app.core.config import settings
+    from app.services import email_service
 
     to = str(params.get("to") or params.get("address") or "").strip()
     subject = str(params.get("subject") or "AgentOS workflow delivery").strip()
@@ -86,44 +83,25 @@ async def _send_email(params: dict, ctx: dict | None = None) -> dict:
         return {"ok": False, "error": "send-email needs a 'to' address"}
     if "@" not in to:
         return {"ok": False, "error": f"send-email got an invalid address '{to}'"}
-    if not settings.smtp_configured:
-        return {
-            "ok": False,
-            "error": (
-                "Email is not configured on this deployment: set SMTP_HOST "
-                "(and SMTP_FROM) in Settings, then try again."
-            ),
-        }
+    db = (ctx or {}).get("db")
+    user = (ctx or {}).get("user")
+    # Guest demo hard gate: a run inside the demo workspace never
+    # sends mail, even on a shared instance where a signed in admin
+    # configured a real provider for their own workspaces.
+    workspace_id = (ctx or {}).get("workspace_id")
+    if db is not None and workspace_id and not (user and user.get("is_guest")):
+        try:
+            from app.core.collections import WORKSPACES
 
-    def _send() -> None:
-        msg = EmailMessage()
-        msg["From"] = settings.SMTP_FROM or settings.SMTP_USERNAME
-        msg["To"] = to
-        msg["Subject"] = subject
-        msg.set_content(body)
-        if settings.SMTP_USE_TLS:
-            server = smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15)
-            try:
-                server.starttls()
-                if settings.SMTP_USERNAME:
-                    server.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
-                server.send_message(msg)
-            finally:
-                server.quit()
-        else:
-            server = smtplib.SMTP_SSL(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15)
-            try:
-                if settings.SMTP_USERNAME:
-                    server.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
-                server.send_message(msg)
-            finally:
-                server.quit()
-
-    try:
-        await asyncio.to_thread(_send)
-    except Exception as exc:  # noqa: BLE001 - network failure is a retryable tool error
-        logger.warning("send-email failed for %r: %s", to, exc)
-        return {"ok": False, "error": f"Email send failed: {exc}", "retryable": True}
+            workspace = db.get(WORKSPACES, str(workspace_id)) or {}
+            if workspace.get("is_demo"):
+                user = {"is_guest": True}
+        except Exception:  # noqa: BLE001 - lookup failure must not send blind
+            user = {"is_guest": True}
+    result = await email_service.send_email(db, to, subject, body, user=user)
+    if not result["ok"]:
+        return {"ok": False, "error": result.get("error") or "Email send failed.",
+                "retryable": not result.get("suppressed")}
     return {"ok": True, "data": {"to": to, "subject": subject}}
 
 

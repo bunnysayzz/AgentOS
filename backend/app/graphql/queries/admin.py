@@ -20,6 +20,7 @@ from app.graphql.pagination import build_connection, fetch_all
 from app.graphql.types.admin import (
     AdminSettings,
     DemoWorkspace,
+    EmailSettings,
     SetupStatus,
     SsoConfig,
     StorageSettings,
@@ -27,7 +28,7 @@ from app.graphql.types.admin import (
     User,
     UserConnection,
 )
-from app.services import auth_service, demo_service, object_storage, two_factor
+from app.services import auth_service, demo_service, email_service, object_storage, two_factor
 from app.services import sso as sso_service
 
 
@@ -135,6 +136,13 @@ async def resolve_storage_settings(info: Info[GraphQLContext, None]) -> StorageS
     _require_superuser(ctx)
     row = object_storage.public_storage_settings(ctx.db)
     return StorageSettings.from_row(row)
+
+
+async def resolve_email_settings(info: Info[GraphQLContext, None]) -> EmailSettings:
+    """Email config. REST twin: GET /admin/settings/email (superuser)."""
+    ctx = info.context
+    _require_superuser(ctx)
+    return EmailSettings.from_row(email_service.public_email_settings(ctx.db))
 
 
 async def resolve_demo_workspace(info: Info[GraphQLContext, None]) -> DemoWorkspace:

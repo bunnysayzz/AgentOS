@@ -648,6 +648,27 @@ class StorageSettingsInput:
 
 
 @strawberry.input
+class EmailSettingsInput:
+    """Mirrors ``api/admin.py`` ``EmailPatch``.
+
+    The password is write only: blank keeps the saved one,
+    clear_password removes it, and it is never returned.
+    """
+
+    provider: str | None = UNSET
+    host: str | None = UNSET
+    port: int | None = UNSET
+    username: str | None = UNSET
+    password: str | None = UNSET
+    clear_password: bool | None = UNSET
+    from_name: str | None = UNSET
+    from_address: str | None = UNSET
+    tls_mode: str | None = UNSET
+    public_url: str | None = UNSET
+    enabled: bool | None = UNSET
+
+
+@strawberry.input
 class UserUpdateInput:
     """Mirrors ``schemas/user.py`` ``UserUpdate``."""
 

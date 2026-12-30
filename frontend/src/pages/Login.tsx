@@ -154,7 +154,7 @@ export default function Login() {
         const u = data.user
         setAuth(data.access_token, data.refresh_token ?? '', {
           id: u.id, email: u.email, username: u.username,
-          fullName: u.full_name, avatarUrl: u.avatar_url, isSuperuser: u.is_superuser,
+          fullName: u.full_name, avatarUrl: u.avatar_url, isSuperuser: u.is_superuser, isVerified: u.is_verified,
         })
         navigate(safeRedirectPath(data.next) ?? safeRedirect ?? '/dashboard', { replace: true })
       })
@@ -246,7 +246,7 @@ export default function Login() {
       if (state.accessToken === idToken) {
         state.setUser({
           id: u.id, email: u.email, username: u.username,
-          fullName: u.full_name, avatarUrl: u.avatar_url, isSuperuser: u.is_superuser,
+          fullName: u.full_name, avatarUrl: u.avatar_url, isSuperuser: u.is_superuser, isVerified: u.is_verified,
         })
       }
     } catch {
@@ -415,7 +415,7 @@ export default function Login() {
         const u = data.user
         setAuth(data.access_token, data.refresh_token ?? '', {
           id: u.id, email: u.email, username: u.username,
-          fullName: u.full_name, avatarUrl: u.avatar_url, isSuperuser: u.is_superuser,
+          fullName: u.full_name, avatarUrl: u.avatar_url, isSuperuser: u.is_superuser, isVerified: u.is_verified,
         })
         navigate(safeRedirect ?? '/dashboard', { replace: true })
         return
@@ -449,7 +449,7 @@ export default function Login() {
       const u = result.user
       setAuth(result.access_token, result.refresh_token ?? '', {
         id: u.id, email: u.email, username: u.username,
-        fullName: u.full_name ?? '', avatarUrl: u.avatar_url ?? undefined, isSuperuser: u.is_superuser,
+        fullName: u.full_name ?? '', avatarUrl: u.avatar_url ?? undefined, isSuperuser: u.is_superuser, isVerified: u.is_verified,
       })
       navigate(safeRedirect ?? '/dashboard', { replace: true })
     } catch (err: unknown) {
@@ -478,7 +478,7 @@ export default function Login() {
                 const u = result.user
                 setAuth(result.access_token, result.refresh_token ?? '', {
                   id: u.id, email: u.email, username: u.username,
-                  fullName: u.full_name ?? '', avatarUrl: u.avatar_url ?? undefined, isSuperuser: u.is_superuser,
+                  fullName: u.full_name ?? '', avatarUrl: u.avatar_url ?? undefined, isSuperuser: u.is_superuser, isVerified: u.is_verified,
                 })
                 navigate(safeRedirect ?? '/dashboard', { replace: true })
               }

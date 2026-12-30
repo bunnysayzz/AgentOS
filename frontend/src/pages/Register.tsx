@@ -86,7 +86,7 @@ export default function Register() {
       if (state.accessToken === idToken) {
         state.setUser({
           id: u.id, email: u.email, username: u.username,
-          fullName: u.full_name, avatarUrl: u.avatar_url, isSuperuser: u.is_superuser,
+          fullName: u.full_name, avatarUrl: u.avatar_url, isSuperuser: u.is_superuser, isVerified: u.is_verified,
         })
       }
     } catch {
@@ -226,8 +226,10 @@ export default function Register() {
     try {
       if (useLocalAuth) {
         // Firebase-less install: create the account on this server.
-        // Local accounts are verified at creation, so straight to the
-        // dashboard (no /verify-email step).
+        // A plain local signup starts unverified. When email is set
+        // up, the server sends a verification link and the user lands
+        // on the verify page. With email off there is nothing to
+        // verify with, so straight to the dashboard.
         const { data } = await axios.post(`${API_BASE}/auth/local/signup`, {
           email: form.email,
           password: form.password,
@@ -236,9 +238,10 @@ export default function Register() {
         const u = data.user
         setAuth(data.access_token, '', {
           id: u.id, email: u.email, username: u.username,
-          fullName: u.full_name, avatarUrl: u.avatar_url, isSuperuser: u.is_superuser,
+          fullName: u.full_name, avatarUrl: u.avatar_url, isSuperuser: u.is_superuser, isVerified: u.is_verified,
         })
-        navigate(safeRedirect ?? '/dashboard', { replace: true })
+        const needsVerify = setupStatus?.email_enabled === true && u.is_verified === false
+        navigate(needsVerify ? '/verify-email' : (safeRedirect ?? '/dashboard'), { replace: true })
         return
       }
       // Create the account in Firebase Auth (email verification is sent).

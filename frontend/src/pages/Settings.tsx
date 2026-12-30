@@ -3,15 +3,16 @@ import { useSearchParams } from 'react-router-dom'
 import { useAuthStore } from '@/stores/authStore'
 import PageHeader from '@/components/PageHeader'
 import TabBar, { type TabItem } from '@/components/TabBar'
-import { UserIcon, ShieldIcon, KeyIcon, InfoIcon, ScrollTextIcon } from '@/components/Icons'
+import { UserIcon, ShieldIcon, KeyIcon, InfoIcon, MailIcon, ScrollTextIcon } from '@/components/Icons'
 import ProfileTab from '@/components/settings/ProfileTab'
 import SecurityTab from '@/components/settings/SecurityTab'
 import ApiKeysTab from '@/components/settings/ApiKeysTab'
 import AboutTab from '@/components/settings/AboutTab'
 import LogsTab from '@/components/settings/LogsTab'
 import SandboxTab from '@/components/settings/SandboxTab'
+import EmailTab from '@/components/settings/EmailTab'
 
-export type SettingsTab = 'profile' | 'security' | 'api-keys' | 'sandbox' | 'logs' | 'about'
+export type SettingsTab = 'profile' | 'security' | 'api-keys' | 'email' | 'sandbox' | 'logs' | 'about'
 
 /** One Settings surface for the whole app. Sections are data, not
  * hand-rolled markup: to add a section, add one entry to SECTIONS
@@ -31,6 +32,7 @@ const SECTIONS: SettingsSection[] = [
   { key: 'profile', label: 'Profile', icon: UserIcon, component: ProfileTab },
   { key: 'security', label: 'Security', icon: ShieldIcon, component: SecurityTab },
   { key: 'api-keys', label: 'API Keys', icon: KeyIcon, component: ApiKeysTab },
+  { key: 'email', label: 'Email', icon: MailIcon, component: EmailTab, visible: (user) => !!user?.isSuperuser },
   { key: 'sandbox', label: 'Sandbox', icon: ScrollTextIcon, component: SandboxTab, visible: (user) => !!user?.isSuperuser },
   { key: 'logs', label: 'Logs', icon: ScrollTextIcon, component: LogsTab, visible: (user) => !!user?.isSuperuser },
   { key: 'about', label: 'About', icon: InfoIcon, component: AboutTab },

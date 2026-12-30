@@ -2,6 +2,18 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.72 - 2026-12-30
+
+- Dynamic email: Settings, Email admin page with provider presets
+  (Resend, Brevo, Mailgun, SES, Gmail, Custom SMTP), write only
+  encrypted password, send test email with inline error, status
+  banner. Complete SMTP env wins and locks the form, partial env
+  warns and is ignored. Local auth verification (24h) and password
+  reset (45min) with hashed single use tokens redeemed by POST,
+  rate limits, admin copy link when email is off, guest demo never
+  sends mail.
+- README rewritten tight: demo and website once, no repetition.
+
 ## v0.4.71 - 2026-12-30
 
 - Outbound webhook delivery no longer honours env proxies, so a

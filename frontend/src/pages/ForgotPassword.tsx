@@ -1,9 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowLeftIcon, CheckCircleIcon, MailIcon, RefreshCwIcon } from '@/components/Icons'
 import { apiErrorMessage, errorCode } from '@/types/api'
 import AuthLayout from '@/components/AuthLayout'
 import { sendPasswordResetEmailWrapper } from '@/services/firebase'
+import { fetchSetupStatus, type SetupStatus } from '@/services/demo'
+import api from '@/services/api'
 
 export default function ForgotPassword() {
   const [email, setEmail] = useState('')
@@ -11,8 +13,42 @@ export default function ForgotPassword() {
   const [loading, setLoading] = useState(false)
   const [resending, setResending] = useState(false)
   const [error, setError] = useState('')
+  // Local accounts reset through this server when email is set up in
+  // Settings, Email. Firebase accounts reset through Firebase. The
+  // setup status says which world this instance is in.
+  const [setupStatus, setSetupStatus] = useState<SetupStatus | null>(null)
+  const statusPromise = useRef<Promise<SetupStatus | null> | null>(null)
+
+  useEffect(() => {
+    statusPromise.current = fetchSetupStatus()
+      .then((status) => {
+        setSetupStatus(status)
+        return status
+      })
+      .catch(() => null)
+  }, [])
+
+  const localMode = (status: SetupStatus | null) =>
+    status?.local_auth_available === true && status?.firebase_configured !== true
+  const emailOff =
+    setupStatus !== null && localMode(setupStatus) && setupStatus.email_enabled !== true
 
   const send = async (address: string) => {
+    const status = setupStatus ?? (await statusPromise.current)
+    if (localMode(status)) {
+      // The server answers the same whether the account exists or
+      // not, and says plainly when email is off.
+      const { data } = await api.post('/auth/password-reset/request', {
+        email: address,
+      })
+      if (data?.email_enabled === false) {
+        throw new Error(
+          data?.message ||
+            'Password reset by email is not set up on this server. Ask your admin to copy a reset link for you.',
+        )
+      }
+      return
+    }
     await sendPasswordResetEmailWrapper(address)
   }
 
@@ -33,6 +69,8 @@ export default function ForgotPassword() {
         setError('Please enter a valid email address.')
       } else if (code.includes('too-many-requests')) {
         setError('Too many requests. Please wait a minute and try again.')
+      } else if (err instanceof Error && err.message.includes('not set up')) {
+        setError(err.message)
       } else {
         setError(apiErrorMessage(err, 'Could not send the reset email. Please try again.'))
       }
@@ -69,7 +107,7 @@ export default function ForgotPassword() {
               </div>
               <p className="text-sm text-surface-300 text-center leading-relaxed">
                 If an account exists for <span className="font-medium text-surface-100">{email.trim() || 'your email'}</span>,
-                a reset link has been sent to it. It expires in about an hour. Check your spam folder if you don't see it.
+                a reset link has been sent to it. It expires soon, so use it right away. Check your spam folder if you don't see it.
               </p>
               <button
                 type="button"
@@ -83,6 +121,21 @@ export default function ForgotPassword() {
               <Link
                 to="/login"
                 className="flex items-center gap-1.5 text-sm text-primary-400 hover:text-primary-300 font-medium transition-colors"
+              >
+                <ArrowLeftIcon size={14} />
+                Back to sign in
+              </Link>
+            </div>
+          ) : emailOff ? (
+            <div className="space-y-4">
+              <div className="px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-200 text-sm">
+                Password reset by email is not set up on this server. Ask
+                your admin to copy a reset link for you from Settings,
+                Email.
+              </div>
+              <Link
+                to="/login"
+                className="flex items-center justify-center gap-1.5 text-sm text-primary-400 hover:text-primary-300 font-medium transition-colors"
               >
                 <ArrowLeftIcon size={14} />
                 Back to sign in

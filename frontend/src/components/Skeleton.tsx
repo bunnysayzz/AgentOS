@@ -218,7 +218,7 @@ export const ROUTE_TITLES: Record<string, string> = {
   invites: 'Invites', members: 'Members', invite: 'Accept invite', setup: 'Setup',
   privacy: 'Privacy', terms: 'Terms', trash: 'Trash', help: 'Help',
   login: 'Sign in', register: 'Create account',
-  'forgot-password': 'Reset password', 'verify-email': 'Verify email',
+  'forgot-password': 'Reset password', 'verify-email': 'Verify email', 'reset-password': 'Set a new password',
 }
 
 /** Title label for a pathname, or '' when no segment names a page.

@@ -806,6 +806,50 @@ type DetectedProvider {
   defaultModel: String
 }
 
+type EmailSettings {
+  status: String!
+  configured: Boolean!
+  enabled: Boolean!
+  source: String!
+  envState: String!
+  readOnly: Boolean!
+  demoSuppressed: Boolean!
+  provider: String!
+  host: String
+  port: Int!
+  username: String
+  fromName: String
+  fromAddress: String
+  tlsMode: String!
+  publicUrl: String
+  passwordSet: Boolean!
+  missing: [String!]!
+  warnings: [String!]!
+  lastTestAt: String
+  lastTestOk: Boolean
+  lastTestError: String
+  presets: JSON
+}
+
+input EmailSettingsInput {
+  provider: String
+  host: String
+  port: Int
+  username: String
+  password: String
+  clearPassword: Boolean
+  fromName: String
+  fromAddress: String
+  tlsMode: String
+  publicUrl: String
+  enabled: Boolean
+}
+
+type EmailTestResult {
+  ok: Boolean!
+  detail: String
+}
+
 type EvaluationRegression {
   regressionDetected: Boolean!
   currentPassRate: Float
@@ -1548,6 +1592,8 @@ type Mutation {
   resetUserTwoFactor(userId: ID!): ResetUserTwoFactorPayload!
   updateStorageSettings(input: StorageSettingsInput!): StorageSettings!
   testStorageSettings: StorageTestResult!
+  updateEmailSettings(input: EmailSettingsInput!): EmailSettings!
+  testEmailSettings(to: String = null): EmailTestResult!
   deleteCurrentUser: DeleteUserPayload!
   updateUser(id: ID!, input: UserUpdateInput!): User!
   deleteUser(id: ID!): DeleteUserPayload!
@@ -1920,6 +1966,7 @@ type Query {
   setupStatus: SetupStatus!
   adminSettings: AdminSettings!
   storageSettings: StorageSettings!
+  emailSettings: EmailSettings!
   demoWorkspace: DemoWorkspace!
   ssoConfig: SsoConfig!
   twoFactorStatus: TwoFactorStatus!
@@ -2243,6 +2290,7 @@ type SetupStatus {
   ssoEnabled: Boolean!
   ssoConfigured: Boolean!
   require2fa: Boolean!
+  emailEnabled: Boolean!
   setupRequired: Boolean!
   setupAvailable: Boolean!
   setupCompleted: Boolean!
