@@ -2,6 +2,15 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.74 - 2026-12-30
+
+- Sidebar scroll fixes (#526): the "More below" pill is removed, so
+  nothing sits against or over a nav label at any scroll position;
+  the visible scrollbar is the scroll cue. Sidebar scroll position
+  is preserved across navigation, moving only when the active entry
+  is fully off-screen, and browser scroll anchoring no longer
+  shifts the nav when its content height changes.
+
 ## v0.4.73 - 2026-12-30
 
 - Deep UI Dec 30 fixes (#518-#523, #498 partial): prompt save and
