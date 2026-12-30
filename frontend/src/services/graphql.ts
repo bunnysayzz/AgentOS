@@ -802,6 +802,7 @@ export interface ListPrompt {
   slug: string
   description?: string
   current_version: number
+  labels?: { staging?: number; production?: number }
   created_at: string
 }
 
@@ -815,6 +816,8 @@ export const PROMPTS_QUERY = gql`
           slug
           description
           currentVersion
+          stagingVersion
+          productionVersion
           createdAt
         }
       }
@@ -835,6 +838,10 @@ export async function fetchPrompts(
       slug: n.slug ?? '',
       description: n.description ?? undefined,
       current_version: n.currentVersion,
+      labels: {
+        ...(n.stagingVersion != null ? { staging: n.stagingVersion } : {}),
+        ...(n.productionVersion != null ? { production: n.productionVersion } : {}),
+      },
       created_at: n.createdAt,
     }
   })

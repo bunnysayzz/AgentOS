@@ -247,3 +247,63 @@ async def render_prompt(
             content = content.replace("{" + key + "}", value)
 
     return content
+
+
+# ─── Promotion labels (#502) ────────────────────────────────
+# A label points at one version. Promoting moves the pointer in one
+# click, no new version is created, and the previous pointer is kept
+# in label_history so rollback is also one click. Agents bound to a
+# label serve the pointed-at version and the run records both.
+
+PROMPT_LABELS = ("staging", "production")
+
+
+def prompt_labels(prompt: dict) -> dict:
+    labels = prompt.get("labels") or {}
+    return {k: int(v) for k, v in labels.items() if k in PROMPT_LABELS and v}
+
+
+async def set_prompt_label(
+    db: AnyDB, prompt: dict, label: str, version: int, by: str | None = None
+) -> dict:
+    """Promote ``version`` to ``label``. Returns the prompt row."""
+    if label not in PROMPT_LABELS:
+        raise PromptError(f"Label must be one of {', '.join(PROMPT_LABELS)}")
+    row = await get_version(db, prompt["id"], int(version))
+    if row is None:
+        raise VersionNotFoundError()
+    labels = prompt_labels(prompt)
+    previous = labels.get(label)
+    labels[label] = int(version)
+    history = list(prompt.get("label_history") or [])
+    history.append({
+        "label": label,
+        "version": int(version),
+        "previous_version": previous,
+        "by": by,
+        "at": now_iso(),
+    })
+    prompt["labels"] = labels
+    prompt["label_history"] = history[-50:]
+    db.set(PROMPTS, prompt["id"], prompt)
+    return prompt
+
+
+async def rollback_prompt_label(
+    db: AnyDB, prompt: dict, label: str, by: str | None = None
+) -> dict:
+    """Move ``label`` back to the version it pointed at before the
+    last promotion. Raises when there is nothing to roll back to."""
+    if label not in PROMPT_LABELS:
+        raise PromptError(f"Label must be one of {', '.join(PROMPT_LABELS)}")
+    history = list(prompt.get("label_history") or [])
+    last = next(
+        (h for h in reversed(history)
+         if h.get("label") == label and h.get("previous_version")),
+        None,
+    )
+    if last is None:
+        raise PromptError(f"No previous {label} version to roll back to")
+    return await set_prompt_label(
+        db, prompt, label, int(last["previous_version"]), by=by
+    )

@@ -51,8 +51,10 @@ resets on restart) · **[Website](https://agentos-studio.pages.dev)**
 - **Pluggable storage and auth.** Firestore, SQLite, Postgres, MySQL,
   or MongoDB; local disk or any S3-compatible storage. Firebase,
   local email/password, generic OIDC, or no-auth. Zero Firebase needed.
-- **Also in the box.** Prompt versioning with rollback, evaluations and
-  A/B testing, YAML export/import, community gallery, logs with
+- **Also in the box.** Prompt versioning with staging/production
+  promotion labels and rollback, evaluations and A/B testing,
+  annotation queue, online eval sampling, alert rules, trace to
+  dataset, YAML export/import, community gallery, logs with
   redaction and owner-configured sinks, AG-UI streaming, audit hash
   chain, offsite backup, key rotation, starter pack.
 

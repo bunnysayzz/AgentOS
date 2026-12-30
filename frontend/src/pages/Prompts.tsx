@@ -23,7 +23,7 @@ import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import { cn } from '@/utils/cn'
 import { keys } from '@/api/keys'
 
-interface Prompt { id: string; name: string; slug: string; description?: string; current_version: number; created_at: string }
+interface Prompt { id: string; name: string; slug: string; description?: string; current_version: number; labels?: { staging?: number; production?: number }; created_at: string }
 interface Version { id: string; version: number; content: string; commit_message?: string; created_at: string }
 
 // The slug is made from the name, never typed: same underscore style
@@ -188,6 +188,27 @@ function PromptsContent({ wsId }: { wsId: string }) {
     },
   })
 
+  // Promotion labels (#502): one click moves staging/production to a
+  // version, one click rolls the label back. No new version either way.
+  const { mutate: promoteLabel, isPending: promotingLabel } = useMutation({
+    mutationFn: (d: { label: 'staging' | 'production'; version: number }) =>
+      api.post(`/prompts/${detailId}/labels`, d).then((r) => r.data),
+    onSuccess: (_data, d) => {
+      qc.invalidateQueries({ queryKey: keys.prompts(wsId) })
+      toast.success(`Promoted to ${d.label}`, `v${d.version} now serves ${d.label}.`)
+    },
+    onError: (err: unknown) => toast.error('Could not promote version', apiErrorMessage(err)),
+  })
+  const { mutate: rollbackLabel, isPending: rollingBackLabel } = useMutation({
+    mutationFn: (label: 'staging' | 'production') =>
+      api.post(`/prompts/${detailId}/labels/${label}/rollback`).then((r) => r.data),
+    onSuccess: (_data, label) => {
+      qc.invalidateQueries({ queryKey: keys.prompts(wsId) })
+      toast.success(`Rolled back ${label}`)
+    },
+    onError: (err: unknown) => toast.error('Could not roll back label', apiErrorMessage(err)),
+  })
+
   const { mutate: rollback } = useMutation({
     mutationFn: (version: number) => api.post(`/prompts/${detailId}/rollback/${version}`).then((r) => r.data),
     onSuccess: (created) => {
@@ -280,8 +301,23 @@ function PromptsContent({ wsId }: { wsId: string }) {
         <button onClick={() => setDetailId(null)} className="inline-flex items-center gap-1.5 text-sm text-surface-400 hover:text-surface-200"><ArrowLeftIcon size={14} />Back</button>
         <div className="flex items-start justify-between">
           <div><h1 className="text-2xl font-bold">{p.name}</h1><p className="text-surface-400 text-sm mt-1">{p.description || p.slug}</p></div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <span className="chip">v{p.current_version}</span>
+            {(['staging', 'production'] as const).map((label) => (
+              <span key={label} className="chip" data-testid={`prompt-label-${label}`}>
+                {label}: {p.labels?.[label] != null ? `v${p.labels[label]}` : 'not set'}
+                {!isGuest && canWrite && p.labels?.[label] != null && (
+                  <button
+                    type="button"
+                    className="ml-1.5 text-amber-400 hover:text-amber-300"
+                    disabled={rollingBackLabel}
+                    onClick={() => rollbackLabel(label)}
+                  >
+                    Roll back
+                  </button>
+                )}
+              </span>
+            ))}
             {!isGuest && canWrite && (
               <button
                 type="button"
@@ -343,8 +379,28 @@ function PromptsContent({ wsId }: { wsId: string }) {
                 <div className="flex items-center gap-3">
                   <span className={cn('w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold', v.version === p.current_version ? 'bg-primary-500/20 text-primary-400' : 'bg-surface-700 text-surface-400')}>v{v.version}</span>
                   <span className="text-sm">{v.commit_message || `Version ${v.version}`}</span>
+                  {p.labels?.staging === v.version && <span className="chip text-[10px]">staging</span>}
+                  {p.labels?.production === v.version && <span className="chip text-[10px]">production</span>}
                 </div>
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-1 flex-wrap">
+                  {!isGuest && canWrite && p.labels?.staging !== v.version && (
+                    <button
+                      onClick={(e) => { e.stopPropagation(); promoteLabel({ label: 'staging', version: v.version }) }}
+                      disabled={promotingLabel}
+                      className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-sky-400 hover:bg-sky-500/10 transition-all"
+                    >
+                      Promote to staging
+                    </button>
+                  )}
+                  {!isGuest && canWrite && p.labels?.production !== v.version && (
+                    <button
+                      onClick={(e) => { e.stopPropagation(); promoteLabel({ label: 'production', version: v.version }) }}
+                      disabled={promotingLabel}
+                      className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-emerald-400 hover:bg-emerald-500/10 transition-all"
+                    >
+                      Promote to production
+                    </button>
+                  )}
                   {!isGuest && canWrite && v.version !== p.current_version && (
                     <button
                       onClick={(e) => { e.stopPropagation(); rollback(v.version) }}

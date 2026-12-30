@@ -199,6 +199,25 @@ async def _notify_run_finished(db: AnyDB, agent: dict, result: dict) -> None:
         await budget_service.check_budget_and_notify(db, str(workspace_id))
     except Exception:  # noqa: BLE001 - the budget check never fails the run
         pass
+    # Batch 15 (#502): alert rules re-check on the same spend path,
+    # and online eval sampling scores in the background so the run
+    # response never waits on a judge. Both best-effort.
+    from app.services import quality_service
+
+    try:
+        await quality_service.evaluate_alert_rules(db, str(workspace_id))
+    except Exception:  # noqa: BLE001 - alerts never fail the run
+        pass
+    try:
+        run_row = await run_store.get_run(db, str(result.get("run_id") or ""))
+        if run_row is not None:
+            asyncio.create_task(
+                quality_service.maybe_score_online_eval(
+                    db, str(workspace_id), run_row
+                )
+            )
+    except Exception:  # noqa: BLE001 - sampling never fails the run
+        pass
 
 
 async def _run_background(
@@ -643,6 +662,9 @@ class ReplayRun(BaseModel):
 
 class MakeTestCase(BaseModel):
     suite_id: str | None = None
+    # Edited prefill from the trace to dataset dialog (#502). None
+    # keeps the run input; secrets are stripped either way.
+    input: str | None = Field(None, max_length=20000)
     # Only set when the run output is confirmed correct. A failed
     # run becomes a case with trajectory expectations, not fake
     # ground truth copied from its own bad answer.
@@ -831,6 +853,7 @@ async def make_test_case(
         return eval_service.create_case_from_run(
             db, str(workspace.id), run,
             suite_id=body.suite_id, expected_output=body.expected_output,
+            input_text=body.input,
         )
     except Exception as exc:
         raise HTTPException(status_code=404, detail="Suite not found") from exc

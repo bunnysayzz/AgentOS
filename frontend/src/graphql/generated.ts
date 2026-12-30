@@ -70,7 +70,7 @@ export type PromptsQueryVariables = Exact<{
 }>;
 
 
-export type PromptsQuery = { prompts: { edges: Array<{ node: { id: string, name: string, slug: string | null, description: string | null, currentVersion: number, createdAt: string } }> } };
+export type PromptsQuery = { prompts: { edges: Array<{ node: { id: string, name: string, slug: string | null, description: string | null, currentVersion: number, stagingVersion: number | null, productionVersion: number | null, createdAt: string } }> } };
 
 export type MemorySessionsQueryVariables = Exact<{
   workspaceId: string | number;

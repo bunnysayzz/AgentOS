@@ -35,7 +35,7 @@ import { formatCostUsd } from '../utils/cost'
 
 interface Agent {
   id: string; name: string; description?: string; system_prompt?: string;
-  prompt_id?: string | null; prompt_version?: number | null;
+  prompt_id?: string | null; prompt_version?: number | null; prompt_label?: string | null;
   status: string; model_name: string; model_provider?: string;
   tool_ids?: string[]; config?: AgentConfig; created_at: string;
   published?: boolean; published_at?: string | null; clone_warnings?: string[]
@@ -83,7 +83,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
   const [chatAgent, setChatAgent] = useState<DemoAgent | null>(null)
   const [showEdit, setShowEdit] = useState(false)
   const [deleteStarted, setDeleteStarted] = useState(false)
-  const [editForm, setEditForm] = useState({ name: '', description: '', model_name: '', system_prompt: '', memory_mode: 'off', prompt_version: '', knowledge_enabled: false, envelope_enabled: false, envelope_downgrade_at_pct: '', envelope_fallback_model: '', envelope_fallback_provider: '', envelope_partial_at_cap: false, output_schema_text: '', output_max_retries: '2', output_schema_error: '' })
+  const [editForm, setEditForm] = useState({ name: '', description: '', model_name: '', system_prompt: '', memory_mode: 'off', prompt_version: '', prompt_label: '', knowledge_enabled: false, envelope_enabled: false, envelope_downgrade_at_pct: '', envelope_fallback_model: '', envelope_fallback_provider: '', envelope_partial_at_cap: false, output_schema_text: '', output_max_retries: '2', output_schema_error: '' })
   const { id: agentId, workspaceId: paramWsId } = useParams<{ id?: string; workspaceId?: string }>()
   const [searchParams, setSearchParams] = useSearchParams()
   const tabParam = searchParams.get('tab')
@@ -239,6 +239,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
         model_name: d.model_name,
         // '' = follow the prompt's latest version; a number pins it.
         prompt_version: d.prompt_version ? Number(d.prompt_version) : null,
+        prompt_label: d.prompt_label || null,
         config: {
           ...agent?.config,
           memory_mode: d.memory_mode,
@@ -566,6 +567,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
                   system_prompt: agent.system_prompt ?? '',
                   memory_mode: agent.config?.memory_mode || 'off',
                   prompt_version: agent.prompt_version ? String(agent.prompt_version) : '',
+                  prompt_label: agent.prompt_label ?? '',
                   knowledge_enabled: agent.config?.knowledge_enabled === true,
                   envelope_enabled: agent.config?.budget_envelope?.enabled === true,
                   envelope_downgrade_at_pct: agent.config?.budget_envelope?.downgrade_at_pct != null ? String(agent.config.budget_envelope.downgrade_at_pct) : '',
@@ -1040,6 +1042,21 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
                 ))}
               </select>
               <p className="text-[11px] text-surface-500 mt-1">Pin a version to freeze the prompt, or follow latest. The trace shows which version ran.</p>
+            </div>
+          )}
+          {!!agent.prompt_id && (
+            <div>
+              <label className="block text-sm font-medium text-surface-300 mb-1.5">Prompt label</label>
+              <select
+                value={editForm.prompt_label}
+                onChange={(e) => setEditForm({ ...editForm, prompt_label: e.target.value })}
+                className="select-field"
+              >
+                <option value="">No label - use the version above</option>
+                <option value="staging">Staging - serve the staging version</option>
+                <option value="production">Production - serve the production version</option>
+              </select>
+              <p className="text-[11px] text-surface-500 mt-1">A label wins over the pin: promote a version on the Prompts page and this agent serves it. The trace records the label and version.</p>
             </div>
           )}
           <div>

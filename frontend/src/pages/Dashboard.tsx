@@ -34,6 +34,7 @@ import ItemIcon from '@/components/ItemIcon'
 import MyInvites from '@/components/MyInvites'
 import UpdateBanner from '@/components/UpdateBanner'
 import StarterPackCard from '@/components/StarterPackCard'
+import QualitySummaryCard from '@/components/QualitySummaryCard'
 import { cn } from '@/utils/cn'
 import { apiErrorDetail, apiErrorStatus, describeFailure, errorMessage, isQuotaFailure, QUOTA_MESSAGE, type FailureDetail } from '../utils/apiError'
 import { ListErrorCard, UpdatingBadge } from '@/components/StaleBadge'
@@ -1064,6 +1065,7 @@ export default function Dashboard() {
     <div className="space-y-8">
       <UpdateBanner />
       {isAuthenticated && !isGuest && wsId && <StarterPackCard wsId={wsId} />}
+      {isAuthenticated && !isGuest && wsId && <QualitySummaryCard wsId={wsId} />}
       {isGuest && <StarterPackCard wsId="" guest />}
       {/* ── One-time welcome - only right after a fresh login ─────── */}
       {isAuthenticated && showWelcome && (

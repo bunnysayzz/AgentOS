@@ -32,6 +32,10 @@ class PromptResponse(PromptBase):
     id: UUID
     workspace_id: UUID | None
     current_version: int
+    # Promotion labels (#502): {"staging": 3, "production": 2}.
+    # Empty until a version is promoted; agents bound to a label
+    # serve whichever version the label points at.
+    labels: dict = {}
     created_at: datetime
     updated_at: datetime | None
 

@@ -4,7 +4,7 @@ import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from app.api.deps import check_api_key_scope, get_current_active_user, get_current_user_or_guest
 from app.api.workspaces import require_workspace_access, workspace_access
@@ -366,6 +366,55 @@ async def rollback_version(
     except prompt_service.VersionNotFoundError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Version not found")
 
+
+
+# ─── Promotion labels (#502) ────────────────────────
+# staging / production pointers on versions. Promote and rollback
+# are one click each and never create a version; agents bound to a
+# label serve the pointed-at version.
+
+class PromptLabelPromote(BaseModel):
+    label: str = Field(..., pattern="^(staging|production)$")
+    version: int = Field(..., ge=1)
+
+
+@router.post("/prompts/{prompt_id}/labels", response_model=PromptResponse)
+async def promote_prompt_label(
+    body: PromptLabelPromote,
+    prompt: dict = Depends(require_prompt_edit_permission),
+    current_user: UserRow = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Promote a version to staging or production (Member+)."""
+    check_api_key_scope("write")
+    try:
+        updated = await prompt_service.set_prompt_label(
+            db, prompt, body.label, body.version,
+            by=str(current_user.get("id") or ""),
+        )
+    except prompt_service.VersionNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Version not found")
+    except prompt_service.PromptError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+    return PromptResponse.model_validate(updated)
+
+
+@router.post("/prompts/{prompt_id}/labels/{label}/rollback", response_model=PromptResponse)
+async def rollback_prompt_label(
+    label: str,
+    prompt: dict = Depends(require_prompt_edit_permission),
+    current_user: UserRow = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Roll a label back to its previous version (Member+)."""
+    check_api_key_scope("write")
+    try:
+        updated = await prompt_service.rollback_prompt_label(
+            db, prompt, label, by=str(current_user.get("id") or ""),
+        )
+    except prompt_service.PromptError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+    return PromptResponse.model_validate(updated)
 
 
 # ─── Draft / publish review ─────────────────────────

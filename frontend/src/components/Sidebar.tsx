@@ -1,7 +1,7 @@
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useEffect, useRef, useState } from 'react'
 import { cn } from '@/utils/cn'
-import { ActivityIcon, ArchiveIcon, BarChart3Icon, BotIcon, BrainIcon, CompassIcon, LayersIcon, LockIcon, MessageSquareIcon, RouteIcon, ShieldCheckIcon, UserCogIcon, ChevronLeftIcon, ChevronRightIcon, CpuIcon, DashboardIcon, GaugeIcon, GlobeIcon, InfoIcon, KeyIcon, LinkIcon, LogInIcon, LogoIcon, LogOutIcon, NetworkIcon, PlayIcon, PlusIcon, SearchIcon, ServerIcon, ScrollTextIcon, SettingsIcon, TrashIcon, TrendingUpIcon, UserPlusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon, CheckIcon, ChevronDownIcon, WalletIcon, WebhookIcon } from '@/components/Icons'
+import { ActivityIcon, ArchiveIcon, BarChart3Icon, BotIcon, ClipboardCheckIcon, BrainIcon, CompassIcon, LayersIcon, LockIcon, MessageSquareIcon, RouteIcon, ShieldCheckIcon, UserCogIcon, ChevronLeftIcon, ChevronRightIcon, CpuIcon, DashboardIcon, GaugeIcon, GlobeIcon, InfoIcon, KeyIcon, LinkIcon, LogInIcon, LogoIcon, LogOutIcon, NetworkIcon, PlayIcon, PlusIcon, SearchIcon, ServerIcon, ScrollTextIcon, SettingsIcon, TrashIcon, TrendingUpIcon, UserPlusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon, CheckIcon, ChevronDownIcon, WalletIcon, WebhookIcon } from '@/components/Icons'
 import type { IconProps } from '@/components/Icons'
 import { useAuthStore } from '@/stores/authStore'
 import { useUIStore } from '@/stores/uiStore'
@@ -87,6 +87,7 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
       // Sign-in-only pages: guests would only bounce to login after the
       // click, so the entries stay hidden for them instead.
       { label: 'Evaluations', path: '/evaluations', icon: BarChart3Icon, signedInOnly: true },
+      { label: 'Review Queue', path: '/quality', icon: ClipboardCheckIcon, signedInOnly: true },
       { label: 'A/B Testing', path: '/ab-testing', icon: TrendingUpIcon, signedInOnly: true, advanced: true },
       { label: 'Infrastructure', path: '/iac', icon: ServerIcon, signedInOnly: true, advanced: true },
       { label: 'Webhook Debugger', path: '/webhook-debugger', icon: WebhookIcon, signedInOnly: true, advanced: true },

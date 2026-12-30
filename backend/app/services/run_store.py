@@ -874,6 +874,7 @@ def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict
         "agent_version": run.get("agent_version"),
         "prompt_id": run.get("prompt_id"),
         "prompt_version": run.get("prompt_version"),
+        "prompt_label": run.get("prompt_label"),
         "system_prompt_version": run.get("system_prompt_version"),
         "ab_variant_id": run.get("ab_variant_id"),
         "ab_test_id": run.get("ab_test_id"),
@@ -893,6 +894,10 @@ def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict
         # Human verdict on the result, the denominator of cost per
         # accepted outcome. None until someone marks it.
         "outcome": run.get("outcome"),
+        # Batch 15 (#502): human annotation and online judge score
+        # ride on the run row, so the trace shows both.
+        "annotation": run.get("annotation"),
+        "online_eval": run.get("online_eval"),
         "outcome_at": run.get("outcome_at"),
         "outcome_note": run.get("outcome_note"),
         "outcome_by": run.get("outcome_by"),

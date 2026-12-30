@@ -24,6 +24,7 @@ SNAPSHOT_FIELDS = (
     "system_prompt",
     "prompt_id",
     "prompt_version",
+    "prompt_label",
     "model_provider",
     "model_name",
     "temperature",
@@ -152,7 +153,8 @@ async def agent_provider_warnings(
 
 
 async def _validate_prompt_binding(
-    db: AnyDB, workspace_id: str, prompt_id: str | None, prompt_version: int | None
+    db: AnyDB, workspace_id: str, prompt_id: str | None,
+    prompt_version: int | None, prompt_label: str | None = None,
 ) -> None:
     """Check a prompt binding points at a real prompt + version.
 
@@ -178,6 +180,18 @@ async def _validate_prompt_binding(
         if version is None:
             raise AgentError(
                 f"prompt '{prompt_id}' has no version {prompt_version}",
+                status_code=400,
+            )
+    if prompt_label is not None:
+        if prompt_label not in prompt_service.PROMPT_LABELS:
+            raise AgentError(
+                f"prompt_label must be one of {', '.join(prompt_service.PROMPT_LABELS)}",
+                status_code=400,
+            )
+        if prompt_label not in prompt_service.prompt_labels(prompt):
+            raise AgentError(
+                f"prompt '{prompt_id}' has no {prompt_label} version yet. "
+                f"Promote a version to {prompt_label} first.",
                 status_code=400,
             )
 
@@ -295,7 +309,8 @@ async def create_agent(db: AnyDB, workspace_id: str, agent_in: AgentCreate) -> d
     _validate_guardrail_config(agent_in.config)
     _validate_model_provider(agent_in.model_provider)
     await _validate_prompt_binding(
-        db, str(workspace_id), agent_in.prompt_id, agent_in.prompt_version
+        db, str(workspace_id), agent_in.prompt_id, agent_in.prompt_version,
+        agent_in.prompt_label,
     )
     await _validate_tool_secret_refs(db, str(workspace_id), agent_in.tool_ids)
     agent = stamp({
@@ -305,6 +320,7 @@ async def create_agent(db: AnyDB, workspace_id: str, agent_in: AgentCreate) -> d
         "system_prompt": agent_in.system_prompt,
         "prompt_id": agent_in.prompt_id,
         "prompt_version": agent_in.prompt_version,
+        "prompt_label": agent_in.prompt_label,
         "model_provider": agent_in.model_provider,
         "model_name": agent_in.model_name,
         "temperature": agent_in.temperature,
@@ -379,17 +395,24 @@ async def update_agent(db: AnyDB, agent: dict, agent_in: AgentUpdate) -> dict:
         _validate_guardrail_config(update_data.get("config"))
     if "model_provider" in update_data and update_data.get("model_provider"):
         _validate_model_provider(update_data["model_provider"])
-    if "prompt_id" in update_data or "prompt_version" in update_data:
+    if (
+        "prompt_id" in update_data or "prompt_version" in update_data
+        or "prompt_label" in update_data
+    ):
         # Validate the binding as a whole: the prompt id may come
         # from this update or from the stored agent, same for the
         # pinned version. Clearing the prompt id clears the pin too.
         prompt_id = update_data.get("prompt_id", agent.get("prompt_id"))
         prompt_version = update_data.get("prompt_version", agent.get("prompt_version"))
+        prompt_label = update_data.get("prompt_label", agent.get("prompt_label"))
         if prompt_id is None:
             prompt_version = None
+            prompt_label = None
             update_data["prompt_version"] = None
+            update_data["prompt_label"] = None
         await _validate_prompt_binding(
-            db, str(agent.get("workspace_id") or ""), prompt_id, prompt_version
+            db, str(agent.get("workspace_id") or ""), prompt_id,
+            prompt_version, prompt_label,
         )
     if "tool_ids" in update_data:
         # The new list replaces the old one, so the new bindings are
@@ -410,7 +433,7 @@ async def update_agent(db: AnyDB, agent: dict, agent_in: AgentUpdate) -> dict:
             cfg.pop("mcp_tools_enabled", None)
             update_data["config"] = cfg
 
-    config_fields = {"system_prompt", "prompt_id", "prompt_version", "model_provider", "model_name", "temperature", "max_tokens", "config", "tool_ids", "save_output_as_artifact"}
+    config_fields = {"system_prompt", "prompt_id", "prompt_version", "prompt_label", "model_provider", "model_name", "temperature", "max_tokens", "config", "tool_ids", "save_output_as_artifact"}
     changed = [
         f for f in sorted(config_fields & set(update_data.keys()))
         if update_data.get(f) != agent.get(f)

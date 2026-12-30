@@ -88,6 +88,7 @@ class Agent:
     system_prompt: str | None
     prompt_id: str | None
     prompt_version: int | None
+    prompt_label: str | None
     model_provider: str
     model_name: str
     temperature: float
@@ -126,6 +127,7 @@ class Agent:
             system_prompt=row.get("system_prompt"),
             prompt_id=row.get("prompt_id"),
             prompt_version=row.get("prompt_version"),
+            prompt_label=row.get("prompt_label"),
             model_provider=str(row.get("model_provider") or "openai"),
             model_name=str(row.get("model_name") or deployment.resolve_default_model()),
             temperature=float(row.get("temperature") or 0.7),

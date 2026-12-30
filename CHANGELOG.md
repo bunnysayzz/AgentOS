@@ -2,6 +2,27 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.75 - 2026-12-30
+
+- Batch 15 quality loops (#502), all five items. Review Queue page:
+  annotation queue assigns completed runs to a reviewer with thumbs
+  up/down plus note and a pending count, stored on the run and shown
+  in the trace; guests and viewers cannot annotate. Prompt
+  promotion: staging and production labels on prompt versions,
+  promote and rollback in one click, agents can bind to a label and
+  the run records the label and version that served it. Trace to
+  dataset: Add to dataset on a completed or failed run opens an
+  editable input and expected output prefill with secrets stripped,
+  saved as an eval case. Online eval sampling: workspace setting
+  samples a percent of live runs for background LLM judge scoring
+  under a daily budget cap, scores on the run and dashboard, off by
+  default, guest demo never spends. Alert rules: cost per day,
+  error rate and failed run thresholds notify via the Slack Notify
+  tool or a webhook, deduped to one alert per incident day, with a
+  test alert button.
+- Dependabot: merged #508, #509, #510, #511, #483, #485. Held #512
+  (typescript 7) and #482 (vitest 5) with CI red, reasons commented.
+
 ## v0.4.74 - 2026-12-30
 
 - Sidebar scroll fixes (#526): the "More below" pill is removed, so

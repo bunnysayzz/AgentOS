@@ -212,7 +212,7 @@ export const ROUTE_TITLES: Record<string, string> = {
   keys: 'Keys & Secrets', connectors: 'Connectors',
   mcp: 'MCP', providers: 'Providers', 'api-keys': 'API Keys',
   playground: 'Playground', budget: 'Budget', 'webhook-debugger': 'Webhook Debugger',
-  evaluations: 'Evaluations', 'ab-testing': 'A/B Testing', iac: 'Infrastructure',
+  evaluations: 'Evaluations', quality: 'Review Queue', 'ab-testing': 'A/B Testing', iac: 'Infrastructure',
   profile: 'Profile', teams: 'Agent Teams', orchestrators: 'Orchestrators',
   settings: 'Settings', admin: 'Admin',
   invites: 'Invites', members: 'Members', invite: 'Accept invite', setup: 'Setup',
