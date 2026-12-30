@@ -64,6 +64,9 @@ class Prompt:
     is_public: bool
     tags: list[str] | None
     current_version: int
+    # Promotion labels (#502): version each label points at.
+    staging_version: int | None
+    production_version: int | None
     created_at: datetime
     updated_at: datetime | None
 
@@ -81,6 +84,8 @@ class Prompt:
             is_public=bool(row.get("is_public", False)),
             tags=row.get("tags"),
             current_version=int(row.get("current_version") or 0),
+            staging_version=(row.get("labels") or {}).get("staging"),
+            production_version=(row.get("labels") or {}).get("production"),
             created_at=parse_datetime(row.get("created_at"))
             or datetime.now(timezone.utc),
             updated_at=parse_datetime(row.get("updated_at")),

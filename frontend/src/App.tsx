@@ -103,6 +103,7 @@ const Gallery = lazyWithRetry(pageImporters.gallery)
 const Budget = lazyWithRetry(pageImporters.budget)
 const WebhookDebugger = lazyWithRetry(pageImporters.webhookDebugger)
 const Evaluations = lazyWithRetry(pageImporters.evaluations)
+const Quality = lazyWithRetry(pageImporters.quality)
 const ABTesting = lazyWithRetry(pageImporters.abTesting)
 const Admin = lazyWithRetry(pageImporters.admin)
 const IaC = lazyWithRetry(pageImporters.iac)
@@ -149,6 +150,8 @@ const ACCOUNT_ROUTES: { path: string; element: ReactNode }[] = [
   { path: '/webhook-debugger', element: <WebhookDebugger /> },
   { path: '/evaluations', element: <Evaluations /> },
   { path: '/workspaces/:workspaceId/evaluations', element: <Evaluations /> },
+  { path: '/quality', element: <Quality /> },
+  { path: '/workspaces/:workspaceId/quality', element: <Quality /> },
   { path: '/ab-testing', element: <ABTesting /> },
   { path: '/workspaces/:workspaceId/ab-testing', element: <ABTesting /> },
   { path: '/iac', element: <IaC /> },

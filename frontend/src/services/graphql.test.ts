@@ -448,7 +448,7 @@ describe('PR 9 list fetchers', () => {
           {
             node: {
               id: 'p1', name: 'Review', slug: 'review', description: null,
-              currentVersion: 3, createdAt: '2026-01-01T00:00:00Z',
+              currentVersion: 3, stagingVersion: 3, productionVersion: 2, createdAt: '2026-01-01T00:00:00Z',
             },
           },
         ],
@@ -456,7 +456,7 @@ describe('PR 9 list fetchers', () => {
     })
 
     expect(await fetchPrompts({ workspaceId: 'ws-1' })).toEqual([
-      { id: 'p1', name: 'Review', slug: 'review', description: undefined, current_version: 3, created_at: '2026-01-01T00:00:00Z' },
+      { id: 'p1', name: 'Review', slug: 'review', description: undefined, current_version: 3, labels: { staging: 3, production: 2 }, created_at: '2026-01-01T00:00:00Z' },
     ])
   })
 

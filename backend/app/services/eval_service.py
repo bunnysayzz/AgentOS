@@ -158,6 +158,7 @@ def create_case_from_run(
     run: dict,
     suite_id: str | None = None,
     expected_output: str | None = None,
+    input_text: str | None = None,
 ) -> dict:
     """Failure-to-test: turn a real run into a permanent eval case.
 
@@ -188,10 +189,21 @@ def create_case_from_run(
         for c in (run.get("tool_calls") or [])
         if c.get("tool") and c.get("ok")
     ]
+    # Trace to dataset (#502): the caller may edit the prefilled
+    # input and expected output first, and secrets are stripped from
+    # both either way, so a key pasted into a run input never lands
+    # in a permanent dataset case.
+    from app.services.quality_service import strip_secrets_from_text
+
     case = add_test_case(
         db, str(suite["id"]),
-        input_text=str(run.get("input") or ""),
-        expected_output=expected_output,
+        input_text=strip_secrets_from_text(
+            input_text if input_text is not None else str(run.get("input") or "")
+        ),
+        expected_output=(
+            strip_secrets_from_text(expected_output)
+            if expected_output is not None else None
+        ),
         criteria=(
             f"Regression case from run {run.get('id')} "
             f"(status {run.get('status')})."

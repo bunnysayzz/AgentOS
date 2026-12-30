@@ -11,7 +11,7 @@ import {
   SearchIcon, UsersIcon, BotIcon, WorkflowIcon, BrainIcon, WrenchIcon,
   CpuIcon, FileTextIcon, KeyIcon, ArchiveIcon, GitBranchIcon, ActivityIcon,
   GlobeIcon, DashboardIcon, PlusIcon, ArrowRightIcon, LayersIcon, LinkIcon,
-  BarChart3Icon, TrendingUpIcon, ServerIcon, WalletIcon, WebhookIcon, UserIcon, UserPlusIcon, PlayIcon, ShieldCheckIcon,
+  BarChart3Icon, ClipboardCheckIcon, TrendingUpIcon, ServerIcon, WalletIcon, WebhookIcon, UserIcon, UserPlusIcon, PlayIcon, ShieldCheckIcon,
   ScrollTextIcon, TrashIcon,
 } from '@/components/Icons'
 import type { IconProps } from '@/components/Icons'
@@ -85,6 +85,7 @@ const NAV: { group: string; items: { label: string; path: string; icon: React.FC
     items: [
       { label: 'Playground', path: '/playground', icon: PlayIcon, keywords: 'playground test agent team chat run trace' },
       { label: 'Evaluations', path: '/evaluations', icon: BarChart3Icon, keywords: 'eval suites test cases regression scoring' },
+      { label: 'Review Queue', path: '/quality', icon: ClipboardCheckIcon, keywords: 'annotation queue review thumbs online eval alert rules quality' },
       { label: 'A/B Testing', path: '/ab-testing', icon: TrendingUpIcon, keywords: 'split test variants experiment prompts' },
       { label: 'Infrastructure', path: '/iac', icon: ServerIcon, keywords: 'iac manifest yaml import export infrastructure' },
       { label: 'Webhook Debugger', path: '/webhook-debugger', icon: WebhookIcon, keywords: 'webhook debug test logs retry' },

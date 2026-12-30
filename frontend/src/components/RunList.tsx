@@ -51,6 +51,21 @@ export interface PublicRun {
   prompt_id?: string | null
   prompt_version?: number | null
   system_prompt_version?: number | null
+  prompt_label?: string | null
+  workspace_id?: string
+  annotation?: {
+    status?: string
+    verdict?: 'up' | 'down' | null
+    note?: string | null
+    assignee_name?: string | null
+    annotated_by_name?: string | null
+  } | null
+  online_eval?: {
+    score?: number | null
+    passed?: boolean
+    reasoning?: string
+    model?: string | null
+  } | null
   team_id?: string | null
   status: string
   trigger_source?: string | null
@@ -344,7 +359,20 @@ export default function RunList({
                 )}
                 {full.prompt_id && (
                   <span className="chip text-[10px]" title="Prompt version that ran">
-                    Prompt · {full.prompt_version != null ? `v${full.prompt_version}` : 'latest'}
+                    Prompt{full.prompt_label ? ` ${full.prompt_label}` : ''} · {full.prompt_version != null ? `v${full.prompt_version}` : 'latest'}
+                  </span>
+                )}
+                {full.annotation?.status === 'done' && (
+                  <span className="chip text-[10px]" title={full.annotation.note || undefined}>
+                    {full.annotation.verdict === 'up' ? 'Thumbs up' : 'Thumbs down'}
+                  </span>
+                )}
+                {full.annotation?.status === 'pending' && (
+                  <span className="chip text-[10px] text-amber-400">In review queue</span>
+                )}
+                {full.online_eval?.score != null && (
+                  <span className="chip text-[10px]" title={full.online_eval.reasoning || undefined}>
+                    Judge {Number(full.online_eval.score).toFixed(2)}
                   </span>
                 )}
                 {usage && (

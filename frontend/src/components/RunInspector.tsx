@@ -4,7 +4,12 @@ import { Link } from 'react-router-dom'
 import type { RunEvent } from '@/components/ChatInterface'
 import { ContextBudgetMeter, HandoffView, RunOutcomeButtons, type PublicRun, type PublicRunStep, type RunOutcome } from '@/components/RunList'
 import { cn } from '@/utils/cn'
-import { CopyIcon, CheckIcon, SparklesIcon } from '@/components/Icons'
+import { CopyIcon, CheckIcon, SparklesIcon, ClipboardCheckIcon } from '@/components/Icons'
+import api from '@/services/api'
+import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
+import { useIsGuest } from '@/utils/guest'
+import { toast } from '@/stores/toastStore'
+import { apiErrorMessage } from '@/types/api'
 import RunReceipts from '@/components/RunReceipts'
 import { formatCostUsd } from '../utils/cost'
 
@@ -285,6 +290,39 @@ export default function RunInspector({
         />
       )}
 
+      {(trace?.annotation || trace?.online_eval?.score != null || trace?.prompt_label) && (
+        <div className="rounded-xl border border-surface-700/40 bg-surface-900/40 p-3 text-sm space-y-1" data-testid="run-quality">
+          {trace.prompt_label && (
+            <p className="text-surface-300">
+              Prompt <strong>{trace.prompt_label}</strong>
+              {trace.prompt_version != null ? ` v${trace.prompt_version}` : ''} served this run.
+            </p>
+          )}
+          {trace.annotation?.status === 'done' && (
+            <p className="text-surface-300">
+              {trace.annotation.verdict === 'up' ? 'Thumbs up' : 'Thumbs down'}
+              {trace.annotation.annotated_by_name ? ` by ${trace.annotation.annotated_by_name}` : ''}
+              {trace.annotation.note ? `: ${trace.annotation.note}` : ''}
+            </p>
+          )}
+          {trace.annotation?.status === 'pending' && (
+            <p className="text-amber-300">
+              In the review queue{trace.annotation.assignee_name ? `, assigned to ${trace.annotation.assignee_name}` : ''}.
+            </p>
+          )}
+          {trace.online_eval?.score != null && (
+            <p className="text-surface-300">
+              Online judge score <strong>{Number(trace.online_eval.score).toFixed(2)}</strong>
+              {trace.online_eval.reasoning ? `: ${trace.online_eval.reasoning}` : ''}
+            </p>
+          )}
+        </div>
+      )}
+
+      {runId && trace?.workspace_id && (status === 'completed' || status === 'failed') && (
+        <DatasetCaseButton workspaceId={trace.workspace_id} runId={runId} />
+      )}
+
       {/* Paused run: approve or reject here, where you are watching
           it, instead of only on the canvas banner or the workflow
           executions list. */}
@@ -491,6 +529,85 @@ export default function RunInspector({
       )}
       {trace && traceSteps.length === 0 && !(trace.child_runs || []).length && (
         <p className="text-xs text-surface-500">No trace steps stored for this run.</p>
+      )}
+    </div>
+  )
+}
+
+
+/** Trace to dataset (#502): one click opens an editable prefill of
+ * the run input and expected output, secrets already stripped by
+ * the preview endpoint. Member+ only, same gate as the server. */
+function DatasetCaseButton({ workspaceId, runId }: { workspaceId: string; runId: string }) {
+  const isGuest = useIsGuest()
+  const { canWrite } = useWorkspaceRole(workspaceId)
+  const [open, setOpen] = useState(false)
+  const [input, setInput] = useState('')
+  const [expected, setExpected] = useState('')
+  const [pending, setPending] = useState(false)
+  const [saved, setSaved] = useState(false)
+  if (isGuest || !canWrite) return null
+  const base = `/workspaces/${workspaceId}/quality/runs/${runId}`
+  const openDialog = async () => {
+    try {
+      const preview = await api.get(`${base}/dataset-preview`).then((r) => r.data)
+      setInput(preview.input || '')
+      setExpected(preview.expected_output || '')
+      setOpen(true)
+    } catch (err) {
+      toast.error('Could not load dataset preview', apiErrorMessage(err))
+    }
+  }
+  const save = async () => {
+    setPending(true)
+    try {
+      const result = await api.post(`${base}/dataset-case`, {
+        input, expected_output: expected || null,
+      }).then((r) => r.data)
+      setSaved(true)
+      setOpen(false)
+      toast.success('Added to dataset', `Case saved in ${result.suite_name || 'the eval suite'}.`)
+    } catch (err) {
+      toast.error('Could not add dataset case', apiErrorMessage(err))
+    } finally {
+      setPending(false)
+    }
+  }
+  return (
+    <div className="space-y-2">
+      <button
+        type="button"
+        className="btn-secondary inline-flex items-center gap-2 text-xs py-1.5 px-3 disabled:opacity-50"
+        data-testid="add-to-dataset"
+        disabled={saved}
+        onClick={openDialog}
+      >
+        <ClipboardCheckIcon size={14} />
+        {saved ? 'Added to dataset' : 'Add to dataset'}
+      </button>
+      {open && (
+        <div className="rounded-xl border border-surface-700/40 bg-surface-900/40 p-3 space-y-2" data-testid="dataset-case-form">
+          <label className="block text-xs text-surface-400">
+            Input
+            <textarea className="input-field w-full text-sm mt-1 min-h-[72px]" value={input}
+              onChange={(e) => setInput(e.target.value)} />
+          </label>
+          <label className="block text-xs text-surface-400">
+            Expected output
+            <textarea className="input-field w-full text-sm mt-1 min-h-[72px]" value={expected}
+              onChange={(e) => setExpected(e.target.value)} />
+          </label>
+          <p className="text-[11px] text-surface-500">Secrets are stripped before saving.</p>
+          <div className="flex items-center gap-2">
+            <button type="button" className="btn-primary text-xs py-1.5 px-3" disabled={pending || !input.trim()}
+              onClick={save}>
+              {pending ? 'Saving…' : 'Save dataset case'}
+            </button>
+            <button type="button" className="btn-secondary text-xs py-1.5 px-3" onClick={() => setOpen(false)}>
+              Cancel
+            </button>
+          </div>
+        </div>
       )}
     </div>
   )

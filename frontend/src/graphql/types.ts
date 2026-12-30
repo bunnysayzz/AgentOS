@@ -188,6 +188,7 @@ export type Agent = {
   modelProvider: Scalars['String']['output'];
   name: Scalars['String']['output'];
   promptId?: Maybe<Scalars['String']['output']>;
+  promptLabel?: Maybe<Scalars['String']['output']>;
   promptVersion?: Maybe<Scalars['Int']['output']>;
   published: Scalars['Boolean']['output'];
   publishedAt?: Maybe<Scalars['DateTime']['output']>;
@@ -2597,8 +2598,10 @@ export type Prompt = {
   id: Scalars['ID']['output'];
   isPublic: Scalars['Boolean']['output'];
   name: Scalars['String']['output'];
+  productionVersion?: Maybe<Scalars['Int']['output']>;
   promptType: Scalars['String']['output'];
   slug?: Maybe<Scalars['String']['output']>;
+  stagingVersion?: Maybe<Scalars['Int']['output']>;
   tags?: Maybe<Array<Scalars['String']['output']>>;
   updatedAt?: Maybe<Scalars['DateTime']['output']>;
   versions: PromptVersionCountedConnection;
@@ -3585,6 +3588,8 @@ export type Run = {
   agent?: Maybe<Agent>;
   agentId: Scalars['ID']['output'];
   agentName?: Maybe<Scalars['String']['output']>;
+  annotationNote?: Maybe<Scalars['String']['output']>;
+  annotationVerdict?: Maybe<Scalars['String']['output']>;
   childRunIds: Array<Scalars['ID']['output']>;
   childRuns: RunCountedConnection;
   completedAt?: Maybe<Scalars['DateTime']['output']>;
@@ -3595,10 +3600,12 @@ export type Run = {
   id: Scalars['ID']['output'];
   input?: Maybe<Scalars['String']['output']>;
   mode: Scalars['String']['output'];
+  onlineEvalScore?: Maybe<Scalars['Float']['output']>;
   output?: Maybe<Scalars['String']['output']>;
   parentRun?: Maybe<Run>;
   parentRunId?: Maybe<Scalars['ID']['output']>;
   promptId?: Maybe<Scalars['String']['output']>;
+  promptLabel?: Maybe<Scalars['String']['output']>;
   promptTokens: Scalars['Int']['output'];
   promptVersion?: Maybe<Scalars['Int']['output']>;
   sessionId?: Maybe<Scalars['String']['output']>;

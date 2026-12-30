@@ -43,6 +43,11 @@ export const keys = {
   starterPack: (wsId: QueryKeyId) => ['starter-pack', wsId] as const,
   workspaceRole: (wsId: QueryKeyId) => ['workspace-role', wsId] as const,
   trash: (wsId: QueryKeyId) => ['trash', wsId] as const,
+  qualitySummary: (wsId: QueryKeyId) => ['quality-summary', wsId] as const,
+  qualityAnnotations: (wsId: QueryKeyId, includeDone?: boolean) =>
+    ['quality-annotations', wsId, includeDone ?? false] as const,
+  qualityOnlineEval: (wsId: QueryKeyId) => ['quality-online-eval', wsId] as const,
+  qualityAlertRules: (wsId: QueryKeyId) => ['quality-alert-rules', wsId] as const,
   workspaceProviders: (wsId: QueryKeyId) => ['workspace-providers', wsId] as const,
   demoWorkspace: ['demo-workspace'] as const,
 

@@ -21,6 +21,9 @@ class AgentBase(BaseModel):
     # prompt's current version; a number pins that exact version.
     prompt_id: str | None = Field(None, max_length=64)
     prompt_version: int | None = Field(None, ge=1)
+    # Promotion label binding (#502): when set, the agent serves
+    # whichever version the label points at, ahead of the pin.
+    prompt_label: str | None = Field(None, pattern="^(staging|production)$")
     model_provider: str = Field("openai", max_length=64)
     model_name: str = Field(DEFAULT_MODEL, max_length=128)
     temperature: float = Field(0.7, ge=0.0, le=2.0)
@@ -62,6 +65,9 @@ class AgentUpdate(BaseModel):
     system_prompt: str | None = None
     prompt_id: str | None = Field(None, max_length=64)
     prompt_version: int | None = Field(None, ge=1)
+    # Promotion label binding (#502): when set, the agent serves
+    # whichever version the label points at, ahead of the pin.
+    prompt_label: str | None = Field(None, pattern="^(staging|production)$")
     model_provider: str | None = Field(None, max_length=64)
     model_name: str | None = Field(None, max_length=128)
     temperature: float | None = Field(None, ge=0.0, le=2.0)

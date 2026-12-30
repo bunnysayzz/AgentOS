@@ -206,6 +206,12 @@ class Run:
     prompt_id: str | None
     prompt_version: int | None
     system_prompt_version: int | None
+    # Batch 15 (#502): label that served the run, human annotation
+    # verdict, and online judge score. Null until recorded.
+    prompt_label: str | None
+    annotation_verdict: str | None
+    annotation_note: str | None
+    online_eval_score: float | None
     prompt_tokens: int
     completion_tokens: int
     total_tokens: int
@@ -246,6 +252,16 @@ class Run:
             prompt_id=row.get("prompt_id"),
             prompt_version=row.get("prompt_version"),
             system_prompt_version=row.get("system_prompt_version"),
+            prompt_label=row.get("prompt_label"),
+            annotation_verdict=(
+                None if redact_content
+                else (row.get("annotation") or {}).get("verdict")
+            ),
+            annotation_note=(
+                None if redact_content
+                else (row.get("annotation") or {}).get("note")
+            ),
+            online_eval_score=(row.get("online_eval") or {}).get("score"),
             prompt_tokens=int(row.get("prompt_tokens") or 0),
             completion_tokens=int(row.get("completion_tokens") or 0),
             total_tokens=int(row.get("total_tokens") or 0),
