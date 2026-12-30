@@ -41,6 +41,16 @@ describe('RouteSkeleton', () => {
     expect(container.querySelectorAll('.card').length).toBe(4)
   })
 
+  it.each([
+    ['/agents', 'Agents'],
+    ['/workflows', 'Workflows'],
+  ])('loading text for %s keeps the space after Loading (#519)', (path, label) => {
+    const { container } = render(<RouteSkeleton pathname={path} />)
+    expect(screen.getByText(`Loading ${label}…`)).toBeInTheDocument()
+    expect(container.textContent).toContain(`Loading ${label}`)
+    expect(container.textContent).not.toContain(`Loading${label}`)
+  })
+
   it('names Knowledge, Connectors and Keys routes correctly', () => {
     render(<RouteSkeleton pathname="/knowledge" />)
     expect(screen.getByText('Loading Knowledge…')).toBeInTheDocument()

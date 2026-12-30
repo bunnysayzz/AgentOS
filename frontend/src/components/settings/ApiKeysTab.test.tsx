@@ -400,6 +400,90 @@ describe('ApiKeys page layout', () => {
     expect(screen.getByText(/Grace ended/)).toBeInTheDocument()
   })
 
+  it('a revoked key shows no grace chip, an active one still does (#522)', async () => {
+    const future = new Date(Date.now() + 86400000).toISOString()
+    ;(fetchApiKeys as any).mockResolvedValue([
+      {
+        id: '1', name: 'Revoked in grace', key_prefix: 'agos_1111', is_active: false,
+        scopes: 'read', last_used_at: null, expires_at: null,
+        created_at: '2026-12-06T00:00:00Z', grace_expires_at: future,
+        rotated_to: '2',
+      },
+      {
+        id: '3', name: 'Active in grace', key_prefix: 'agos_3333', is_active: true,
+        scopes: 'read', last_used_at: null, expires_at: null,
+        created_at: '2026-12-06T00:00:00Z', grace_expires_at: future,
+        rotated_to: '4',
+      },
+    ])
+    renderPage()
+    expect(await screen.findByText('Revoked in grace')).toBeInTheDocument()
+    expect(screen.getByText('Revoked')).toBeInTheDocument()
+    // Only the active key is in grace; revoke beats the grace date
+    // the row still carries.
+    expect(screen.getAllByText(/Grace until/)).toHaveLength(1)
+  })
+
+  it('revoking the just-created key clears the show-once reveal (#522)', async () => {
+    ;(fetchApiKeys as any)
+      .mockResolvedValueOnce([])
+      .mockImplementation(() => new Promise(() => {}))
+    ;(api.post as any).mockResolvedValue({
+      data: {
+        id: '9', name: 'CI key', key_prefix: 'agos_ab12', is_active: true,
+        scopes: 'read,write', last_used_at: null, expires_at: null,
+        created_at: '2026-12-06T00:00:00Z', full_key: 'agos_ab12_secret',
+      },
+    })
+    ;(api.delete as any).mockResolvedValue({ data: {} })
+    renderPage()
+    await waitFor(() => expect(screen.getByText(/Manage API keys/)).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /Create key/ }))
+    fireEvent.change(await screen.findByPlaceholderText('e.g., Production CI'), {
+      target: { value: 'CI key' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    expect(await screen.findByText('Save your key')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
+    await waitFor(() => expect(screen.queryByText('Save your key')).not.toBeInTheDocument())
+    expect(screen.getByText('Revoked keys')).toBeInTheDocument()
+  })
+
+  it('rotate then revoke the new key clears its reveal too (#522)', async () => {
+    ;(fetchApiKeys as any)
+      .mockResolvedValueOnce([
+        {
+          id: '1', name: 'Old key', key_prefix: 'agos_1111', is_active: true,
+          scopes: 'read', last_used_at: null, expires_at: null,
+          created_at: '2026-12-06T00:00:00Z',
+        },
+      ])
+      .mockImplementation(() => new Promise(() => {}))
+    ;(api.post as any).mockResolvedValue({
+      data: {
+        id: '2', name: 'Old key', key_prefix: 'agos_2222', is_active: true,
+        scopes: 'read', last_used_at: null, expires_at: null,
+        created_at: '2026-12-07T00:00:00Z', full_key: 'agos_2222_secret',
+        rotated_from: '1',
+      },
+    })
+    ;(api.delete as any).mockResolvedValue({ data: {} })
+    renderPage()
+    expect(await screen.findByText('Old key')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Rotate' }))
+    expect(await screen.findByText('Save your key')).toBeInTheDocument()
+    // The rotated-in key has its own row and Revoke button at once,
+    // ahead of the old key still in grace.
+    const revokeButtons = screen.getAllByRole('button', { name: 'Revoke' })
+    expect(revokeButtons).toHaveLength(2)
+
+    fireEvent.click(revokeButtons[0])
+    await waitFor(() => expect(screen.queryByText('Save your key')).not.toBeInTheDocument())
+    expect(api.delete).toHaveBeenCalledWith('/api-keys/2')
+    expect(screen.getByText('Revoked keys')).toBeInTheDocument()
+  })
+
   it('empty state points at the one create button instead of adding another', async () => {
     ;(fetchApiKeys as any).mockResolvedValue([])
     renderPage()

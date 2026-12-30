@@ -86,6 +86,66 @@ describe('DraftReview', () => {
     )
   })
 
+  it('save, publish, and a second save update the panel from the mutation responses (#518)', async () => {
+    // Refetches after the first load hang, so only the mutation
+    // responses can move the panel. Invalidating alone used to
+    // leave "No draft" and a disabled Publish after a save, and
+    // revert the editor to the old live text after a publish.
+    const user = userEvent.setup()
+    const noDraft = {
+      has_draft: false,
+      draft: null,
+      live: { name: 'Live name', system_prompt: 'Live prompt' },
+      changes: [],
+      live_version: 1,
+      stale_base: false,
+    }
+    ;(api.get as any)
+      .mockResolvedValueOnce({ data: noDraft })
+      .mockImplementation(() => new Promise(() => {}))
+    let saves = 0
+    ;(api.put as any).mockImplementation((_path: string, body: any) => {
+      saves += 1
+      return Promise.resolve({
+        data: {
+          ...noDraft,
+          has_draft: true,
+          draft: { fields: body.fields, updated_at: `2026-12-30T10:0${saves}:00Z` },
+          changes: [{ field: 'name', before: 'Live name', after: body.fields.name }],
+          live_version: saves === 1 ? 1 : 2,
+        },
+      })
+    })
+    // Prompts answer publish with current_version, not version.
+    ;(api.post as any).mockResolvedValue({ data: { id: 'p1', current_version: 2 } })
+    renderPanel()
+
+    const name = await screen.findByTestId('draft-field-name')
+    expect(name).toHaveValue('Live name')
+    expect(screen.getByTestId('draft-publish')).toBeDisabled()
+
+    await user.clear(name)
+    await user.type(name, 'Second version name')
+    await user.click(screen.getByTestId('draft-save'))
+    expect(await screen.findByText('Unpublished draft')).toBeInTheDocument()
+    expect(screen.getByTestId('draft-publish')).toBeEnabled()
+
+    await user.click(screen.getByTestId('draft-publish'))
+    expect(await screen.findByText('Live version v2')).toBeInTheDocument()
+    expect(screen.getByText('No draft')).toBeInTheDocument()
+    // The editor keeps the published text, not the old live text.
+    expect(screen.getByTestId('draft-field-name')).toHaveValue('Second version name')
+    expect(screen.getByTestId('draft-publish')).toBeDisabled()
+
+    // A second save after publishing enables Publish again.
+    await user.clear(screen.getByTestId('draft-field-name'))
+    await user.type(screen.getByTestId('draft-field-name'), 'Third version name')
+    await user.click(screen.getByTestId('draft-save'))
+    expect(await screen.findByText('Unpublished draft')).toBeInTheDocument()
+    expect(screen.getByTestId('draft-publish')).toBeEnabled()
+    expect(screen.getByTestId('draft-field-name')).toHaveValue('Third version name')
+  })
+
   it('blocked eval gate needs an override reason and sends it', async () => {
     const user = userEvent.setup()
     ;(api.get as any).mockResolvedValue({

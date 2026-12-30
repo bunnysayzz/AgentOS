@@ -156,14 +156,47 @@ function PromptsContent({ wsId }: { wsId: string }) {
     },
   })
 
+  // A publish, a direct new version, and a rollback all move the
+  // current version. Write that into the list cache from the
+  // mutation response at once (#518): the header reads
+  // current_version from the list, and invalidating alone left it
+  // on the old version until the list refetch landed, while the
+  // version history already showed the new one. Callers still
+  // invalidate so the server stays the source of truth.
+  const noteCurrentVersion = (promptId: string, version: unknown, row?: Version) => {
+    if (typeof version !== 'number') return
+    qc.setQueryData<Prompt[]>(keys.prompts(wsId), (old) =>
+      Array.isArray(old)
+        ? old.map((x) => (x.id === promptId ? { ...x, current_version: version } : x))
+        : old,
+    )
+    if (row && typeof row.version === 'number') {
+      qc.setQueryData<Version[]>(keys.promptVersions(promptId), (old) => {
+        const list = Array.isArray(old) ? old : []
+        return list.some((v) => v.version === row.version) ? list : [row, ...list]
+      })
+    }
+  }
+
   const { mutate: createVersion } = useMutation({
     mutationFn: (content: string) => api.post(`/prompts/${detailId}/versions`, { content }).then((r) => r.data),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.promptVersions(detailId) }); setViewVersion(null) },
+    onSuccess: (created) => {
+      if (detailId) noteCurrentVersion(detailId, created?.version, created)
+      qc.invalidateQueries({ queryKey: keys.promptVersions(detailId) })
+      qc.invalidateQueries({ queryKey: keys.prompts(wsId) })
+      setViewVersion(null)
+    },
   })
 
   const { mutate: rollback } = useMutation({
     mutationFn: (version: number) => api.post(`/prompts/${detailId}/rollback/${version}`).then((r) => r.data),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.promptVersions(detailId) }); qc.invalidateQueries({ queryKey: keys.prompts(wsId) }) },
+    onSuccess: (created) => {
+      // Rollback creates a new version with the old content, so the
+      // response version is the new current one.
+      if (detailId) noteCurrentVersion(detailId, created?.version, created)
+      qc.invalidateQueries({ queryKey: keys.promptVersions(detailId) })
+      qc.invalidateQueries({ queryKey: keys.prompts(wsId) })
+    },
   })
 
   // Delete to Trash (#490): the endpoint existed, the page never
@@ -283,7 +316,8 @@ function PromptsContent({ wsId }: { wsId: string }) {
             { key: 'content', label: 'Prompt content', type: 'textarea' },
             { key: 'commit_message', label: 'Version note' },
           ]}
-          onPublished={() => {
+          onPublished={(published) => {
+            noteCurrentVersion(p.id, published?.current_version ?? published?.version)
             qc.invalidateQueries({ queryKey: keys.prompts(wsId) })
             qc.invalidateQueries({ queryKey: keys.promptVersions(p.id) })
           }}
@@ -404,7 +438,6 @@ function PromptsContent({ wsId }: { wsId: string }) {
       <PageHeader
         title="Prompt Registry"
         subtitle={isError ? undefined : isLoading ? 'Loading prompts…' : `${list.length} prompt${list.length !== 1 ? 's' : ''}`}
-        workspacePicker
         actions={isGuest ? (<Link to="/login?next=/prompts&reason=Creating+prompts+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating prompts needs an account"><PlusIcon size={16} />Sign in to create</Link>) : canWrite ? (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Prompt</button>) : undefined}
       />
       {isError && list.length > 0 && <StaleBadge onRetry={refetch} />}

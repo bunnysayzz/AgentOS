@@ -223,7 +223,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
   const budgetStatus = budget?.blocked
     ? 'BLOCKED'
     : isLoading
-      ? '—'
+      ? 'Loading…'
       : budgetIsError && !budget
         ? 'Error'
         : hasBudget
@@ -440,22 +440,22 @@ function BudgetContent({ wsId }: { wsId: string }) {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="card">
           <DollarSignIcon size={18} className="text-emerald-400 mb-2" />
-          <p className="text-2xl font-bold">{isLoading || (budgetIsError && !monthly) ? '—' : formatSpend(monthly?.total_cost_usd ?? 0)}</p>
+          <p className="text-2xl font-bold" aria-busy={isLoading}>{isLoading ? <span className="text-base text-surface-500">Loading…</span> : (budgetIsError && !monthly) ? '—' : formatSpend(monthly?.total_cost_usd ?? 0)}</p>
           <p className="text-xs text-surface-500">This Month</p>
         </div>
         <div className="card">
           <DollarSignIcon size={18} className="text-amber-400 mb-2" />
-          <p className="text-2xl font-bold">{isLoading || (budgetIsError && !daily) ? '—' : formatSpend(daily?.total_cost_usd ?? 0)}</p>
+          <p className="text-2xl font-bold" aria-busy={isLoading}>{isLoading ? <span className="text-base text-surface-500">Loading…</span> : (budgetIsError && !daily) ? '—' : formatSpend(daily?.total_cost_usd ?? 0)}</p>
           <p className="text-xs text-surface-500">Today (UTC)</p>
         </div>
         <div className="card">
           <TrendingUpIcon size={18} className="text-blue-400 mb-2" />
-          <p className="text-2xl font-bold">{isLoading || (budgetIsError && !monthly) ? '—' : (monthly?.total_calls || 0)}</p>
+          <p className="text-2xl font-bold" aria-busy={isLoading}>{isLoading ? <span className="text-base text-surface-500">Loading…</span> : (budgetIsError && !monthly) ? '—' : (monthly?.total_calls || 0)}</p>
           <p className="text-xs text-surface-500">Calls This Month</p>
         </div>
         <div className="card">
           <ShieldIcon size={18} className={budget?.blocked ? 'text-red-400 mb-2' : hasBudget ? 'text-emerald-400 mb-2' : 'text-surface-500 mb-2'} />
-          <p className="text-2xl font-bold">{budgetStatus}</p>
+          <p className="text-2xl font-bold" aria-busy={isLoading}>{isLoading ? <span className="text-base text-surface-500">{budgetStatus}</span> : budgetStatus}</p>
           <p className="text-xs text-surface-500">Budget Status</p>
         </div>
       </div>

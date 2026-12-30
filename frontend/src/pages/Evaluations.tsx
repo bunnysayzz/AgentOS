@@ -290,12 +290,13 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
             <select
               value={suiteAgentId}
               onChange={(e) => setSuiteAgentId(e.target.value)}
-              className="select-field"
+              className="select-field w-full min-w-0"
               aria-label="Linked agent for new suite"
+              title={agentList.find((a) => a.id === suiteAgentId)?.name || 'No linked agent'}
             >
               <option value="">No linked agent</option>
               {agentList.map((a) => (
-                <option key={a.id} value={a.id}>{a.name}</option>
+                <option key={a.id} value={a.id} title={a.name}>{a.name}</option>
               ))}
             </select>
             <p className="text-[11px] text-surface-500 mt-1">Runs preselect the linked agent, so the suite tests the agent it was written for.</p>

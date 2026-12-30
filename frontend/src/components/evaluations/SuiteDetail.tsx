@@ -165,10 +165,18 @@ export default function SuiteDetail({
               <p className="text-xs text-surface-500 mb-2" data-testid="eval-new-run-hint">{runHint}</p>
             )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
-              <select value={runAgentId} onChange={(e) => setRunAgentId(e.target.value)} className="select-field text-sm" aria-label="Agent for new run">
-                <option value="">{linkedAgent ? `Agent: ${linkedAgent.name} (linked)` : 'Agent: none'}</option>
+              <select
+                value={runAgentId}
+                onChange={(e) => setRunAgentId(e.target.value)}
+                className="select-field text-sm w-full min-w-0 sm:col-span-2"
+                aria-label="Agent for new run"
+                title={agents.find((a) => a.id === runAgentId)?.name || 'No agent (use default)'}
+              >
+                <option value="">No agent (use default)</option>
                 {agents.map((a) => (
-                  <option key={a.id} value={a.id}>{a.name}</option>
+                  <option key={a.id} value={a.id} title={a.name}>
+                    {a.id === suite.agent_id ? `${a.name} (linked)` : a.name}
+                  </option>
                 ))}
               </select>
               <input
@@ -190,7 +198,7 @@ export default function SuiteDetail({
                   ))}
                 </select>
               </label>
-              <p className="text-[11px] text-surface-500 self-end pb-1">
+              <p className="text-[11px] text-surface-500 self-end pb-1 sm:col-span-2">
                 Repeating shows consistency (pass^k), not just one lucky pass. Cost grows with k.
               </p>
             </div>

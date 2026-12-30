@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -401,4 +401,48 @@ describe('Sidebar brand link', () => {
     await screen.findByText('Dashboard')
     expect(screen.queryByRole('link', { name: 'Approvals' })).not.toBeInTheDocument()
   })
+  it('Agents, Agent Teams, Orchestrators and Admin have distinct icons (#519)', async () => {
+    useAuthStore.setState({
+      user: { id: 'u-1', email: 'u@example.com', username: 'user', fullName: 'User', isSuperuser: true } as never,
+    })
+    renderSidebar()
+    const glyph = async (name: string) =>
+      (await screen.findByRole('link', { name })).querySelector('svg')?.innerHTML
+    const glyphs = [
+      await glyph('Agents'),
+      await glyph('Agent Teams'),
+      await glyph('Orchestrators'),
+      await glyph('Approvals'),
+      await glyph('Admin'),
+    ]
+    expect(glyphs.every(Boolean)).toBe(true)
+    expect(new Set(glyphs).size).toBe(glyphs.length)
+  })
+
+  it('More below pill sits in a fixed slot below the nav, never over it (#519)', async () => {
+    renderSidebar()
+    const agents = await screen.findByRole('link', { name: 'Agents' })
+    const nav = agents.closest('nav')!
+    const slot = screen.getByTestId('sidebar-scroll-hint-slot')
+    // Reserved height whether or not the pill shows, so the nav never
+    // shrinks under the pill and clips its bottom label/active bar.
+    expect(slot).toHaveClass('h-7')
+    expect(slot).toHaveClass('flex-none')
+    expect(slot.className).not.toContain('absolute')
+    expect(nav.contains(slot)).toBe(false)
+    expect(slot.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+  })
+
+  it('restores the nav scroll position after a remount (#519)', async () => {
+    const first = renderSidebar()
+    const agents = await screen.findByRole('link', { name: 'Agents' })
+    const nav = agents.closest('nav')!
+    nav.scrollTop = 120
+    fireEvent.scroll(nav)
+    first.unmount()
+    renderSidebar()
+    const agentsAgain = await screen.findByRole('link', { name: 'Agents' })
+    expect(agentsAgain.closest('nav')!.scrollTop).toBe(120)
+  })
+
 })

@@ -2,6 +2,29 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.73 - 2026-12-30
+
+- Deep UI Dec 30 fixes (#518-#523, #498 partial): prompt save and
+  publish update the header, editor and draft state at once instead
+  of waiting on a refetch, so no reload is needed to see v2. Sidebar
+  "More below" hint sits in a reserved slot and never clips labels or
+  the active bar, sidebar scroll is kept across pages, loading text
+  reads "Loading Agents..." with its space, dashboard skeleton says
+  what is loading, Orchestrators and Admin get distinct icons, and
+  the duplicated workspace picker on Prompts and agent picker on
+  Evaluations are gone. Agent create blocks submit until providers
+  load, so a fast click cannot save the placeholder model. Guest
+  Knowledge and Memory show "Sign in to create" like other creates,
+  /trash redirects guests to sign in like budget and settings, and
+  backend tests prove guest writes are refused. Revoked API keys no
+  longer show a grace label and the reveal box clears on revoke.
+  IaC, Artifacts and Budget show loading instead of empty or zero
+  first paint, executions refresh after a chat run, memory session
+  names are kept as typed, and the tools type filter covers every
+  tool type including python. Dashboard provider card says plainly
+  when no usable provider key is configured instead of implying the
+  catalog models can run (#498 stays open for the demo key itself).
+
 ## v0.4.72 - 2026-12-30
 
 - Dynamic email: Settings, Email admin page with provider presets

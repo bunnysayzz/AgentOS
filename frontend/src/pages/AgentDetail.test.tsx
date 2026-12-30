@@ -384,3 +384,76 @@ describe('AgentDetail - activate, pause and the delete race', () => {
     expect(screen.queryByText('Agent not found in this workspace.')).not.toBeInTheDocument()
   })
 })
+
+describe('AgentDetail - executions refetch after chat (#523)', () => {
+  beforeEach(() => {
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A' } as never })
+    queryClient.clear()
+    vi.clearAllMocks()
+    ;(fetchOrchestrators as any).mockResolvedValue([])
+  })
+
+  it('opening Executions refetches instead of serving the pre-chat empty cache', async () => {
+    const user = userEvent.setup()
+    let executionCalls = 0
+    let runCalls = 0
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws1/agents/') return Promise.resolve({ data: agents })
+      if (url === '/workspaces/ws1/tools') return Promise.resolve({ data: registeredTools })
+      if (url === '/workspaces/ws1/mcp-tools') return Promise.resolve({ data: [] })
+      if (url === '/workspaces/ws1/agents/agent-1/executions') {
+        executionCalls += 1
+        // First read (Chat tab mount, before the chat run): empty.
+        // The tab-open refetch sees the run the chat just made.
+        return Promise.resolve({
+          data: executionCalls === 1
+            ? []
+            : [{ id: 'exec-1', status: 'completed', total_tokens: 12, cost_usd: 0.0001, created_at: '2026-12-30T10:00:00Z', output_data: { response: 'chat answer' } }],
+        })
+      }
+      if (url === '/workspaces/ws1/agents/agent-1/runs') {
+        runCalls += 1
+        return Promise.resolve({
+          data: {
+            runs: [{
+              run_id: 'run-1', status: 'completed', trigger_source: 'manual',
+              input: 'hello from chat', created_at: '2026-12-30T10:00:00Z',
+              usage: { prompt_tokens: 5, completion_tokens: 7, total_tokens: 12, cost_usd: 0.0001 },
+            }],
+          },
+        })
+      }
+      if (url.endsWith('/trifecta')) {
+        return Promise.resolve({ data: { verdict: 'none', advice: '', mitigations: [], legs: { private_data: { tools: [] }, untrusted_content: { tools: [] }, egress_or_state_change: { tools: [] } } } })
+      }
+      if (url.endsWith('/lessons')) return Promise.resolve({ data: { lessons: [] } })
+      if (url.endsWith('/self-review')) return Promise.resolve({ data: { items: [] } })
+      return Promise.resolve({ data: [] })
+    })
+    ;(api.post as any).mockResolvedValue({ data: {} })
+    render(
+      <MemoryRouter initialEntries={['/workspaces/ws1/agents/agent-1']}>
+        <Routes>
+          <Route
+            path="/workspaces/:workspaceId/agents/:id"
+            element={
+              <QueryClientProvider client={queryClient}>
+                <AgentDetail />
+              </QueryClientProvider>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('chat-stub')).toBeInTheDocument()
+    await waitFor(() => expect(executionCalls).toBe(1))
+    await user.click(screen.getByRole('tab', { name: /Executions/ }))
+    expect(await screen.findByText('hello from chat')).toBeInTheDocument()
+    expect(screen.getByText('chat answer')).toBeInTheDocument()
+    expect(screen.queryByText(/No executions or runs yet/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/No runs yet/)).not.toBeInTheDocument()
+    expect(executionCalls).toBeGreaterThan(1)
+    expect(runCalls).toBeGreaterThan(0)
+  })
+})

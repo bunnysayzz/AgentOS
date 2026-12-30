@@ -219,4 +219,26 @@ describe('Tools - batch 14 (#495)', () => {
     const details = screen.getByText('Raw result JSON').closest('details')
     expect(details).not.toHaveAttribute('open')
   })
+
+  it('type filter offers every backend tool type and finds a disabled python tool (#523)', async () => {
+    const user = userEvent.setup()
+    ;(fetchTools as any).mockResolvedValue([
+      { id: 'tool-1', name: 'Calculator', slug: 'calculator', description: 'Do math', tool_type: 'builtin', source: 'builtin', is_active: true, created_at: '2026-12-06T00:00:00Z' },
+      { id: 'tool-3', name: 'Fetcher', slug: 'fetcher', description: 'Fetch a URL', tool_type: 'http', is_active: true, created_at: '2026-12-06T00:00:00Z' },
+      { id: 'tool-4', name: 'Orders Summary (Python)', slug: 'starter-orders-summary', description: 'Summarize orders', tool_type: 'python', source: 'python', is_active: false, created_at: '2026-12-06T00:00:00Z' },
+    ])
+    renderTools()
+    await screen.findByText('Calculator')
+    const select = screen.getByLabelText('Filter by type') as HTMLSelectElement
+    expect(Array.from(select.options).map((o) => o.value)).toEqual([
+      'all', 'builtin', 'connector', 'custom', 'http', 'mcp', 'python', 'webhook',
+    ])
+    // Disabled python tool is hidden unfiltered, found by its type.
+    expect(screen.queryByText('Orders Summary (Python)')).not.toBeInTheDocument()
+    await user.selectOptions(select, 'python')
+    expect(screen.getByText('Orders Summary (Python)')).toBeInTheDocument()
+    expect(screen.getByText('disabled')).toBeInTheDocument()
+    expect(screen.queryByText('Calculator')).not.toBeInTheDocument()
+    expect(screen.queryByText('Fetcher')).not.toBeInTheDocument()
+  })
 })

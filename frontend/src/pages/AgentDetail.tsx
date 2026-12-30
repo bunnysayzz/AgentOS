@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
@@ -113,10 +113,16 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
     enabled: !!wsId,
   })
 
-  const { data: executions, isLoading: executionsLoading } = useQuery({
+  const { data: executions, isLoading: executionsLoading, refetch: refetchExecutions } = useQuery({
     queryKey: keys.agentExecutions(agentId),
     queryFn: () => api.get<AgentExecution[]>(`/workspaces/${wsId}/agents/${agentId}/executions`).then((r) => r.data),
     enabled: !!agentId && !!wsId,
+    // A chat run lands here without anything invalidating this
+    // cache (ChatInterface does not), and the global 60s staleTime
+    // then served the pre-chat empty list as "No runs yet" (#523).
+    // Executions are cheap and must read current: never stale.
+    staleTime: 0,
+    refetchOnMount: 'always',
     // Poll while any execution is still in flight so the background engine's
     // result (output/tokens/status) shows up automatically. 5s interval
     // (was 2s) - still live for run feedback, far gentler on the API.
@@ -127,11 +133,24 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
   })
 
   // ── Runs from the external runs API (manual, schedule, API) ──
-  const { data: agentRunsData, isLoading: agentRunsLoading } = useQuery({
+  const { data: agentRunsData, isLoading: agentRunsLoading, refetch: refetchAgentRuns } = useQuery({
     queryKey: keys.agentRuns(wsId, agentId),
     queryFn: () => api.get(`/workspaces/${wsId}/agents/${agentId}/runs`).then((r) => r.data),
     enabled: !!agentId && !!wsId && agentDetailTab === 'executions',
+    staleTime: 0,
+    refetchOnMount: 'always',
   })
+  // Opening the Executions tab is the moment the list must be
+  // current, including a chat run that finished seconds ago on the
+  // Chat tab of this same page: the component never remounts on a
+  // tab switch, so refetch explicitly instead of trusting cache age.
+  useEffect(() => {
+    if (agentDetailTab !== 'executions' || !agentId || !wsId) return
+    void refetchExecutions()
+    void refetchAgentRuns()
+    // refetch identities are stable per query; tab/agent/workspace
+    // are the triggers.
+  }, [agentDetailTab, agentId, wsId])
   const agentRuns: PublicRun[] = Array.isArray(agentRunsData?.runs) ? agentRunsData.runs : []
 
   // ── Available tools for binding ──
@@ -685,7 +704,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
           <div className="flex items-center justify-between mb-3">
             <h3 className="font-medium">Execution History</h3>
             <div className="flex items-center gap-2">
-              <button onClick={() => qc.invalidateQueries({ queryKey: keys.agentExecutions(agentId) })}
+              <button onClick={() => { qc.invalidateQueries({ queryKey: keys.agentExecutions(agentId) }); qc.invalidateQueries({ queryKey: keys.agentRuns(wsId, agentId) }) }}
                 className="p-1.5 rounded-lg text-surface-500 hover:text-surface-300 hover:bg-surface-800 transition-all" title="Refresh">
                 <RefreshCwIcon size={14} />
               </button>

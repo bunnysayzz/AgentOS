@@ -117,7 +117,7 @@ describe('Memory', () => {
 
   it('saves a manual entry into a named session and opens it', async () => {
     const user = userEvent.setup()
-    const saved = { id: 'e-new', session_id: 'launch-notes', role: 'user', content: 'Remember the launch date', memory_type: 'conversation', created_at: '2026-12-09T10:00:00Z' }
+    const saved = { id: 'e-new', session_id: 'Launch notes', role: 'user', content: 'Remember the launch date', memory_type: 'conversation', created_at: '2026-12-09T10:00:00Z' }
     ;(fetchMemorySessions as any).mockResolvedValue([])
     ;(fetchMemorySessionEntries as any).mockResolvedValue([saved])
     ;(api.get as any).mockImplementation((url: string) => {
@@ -134,7 +134,7 @@ describe('Memory', () => {
 
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith('/workspaces/ws1/memory', {
-        session_id: 'launch-notes', role: 'user', content: 'Remember the launch date', memory_type: 'conversation',
+        session_id: 'Launch notes', role: 'user', content: 'Remember the launch date', memory_type: 'conversation',
       }),
     )
     // The new session opens at once, showing the entry just saved.
@@ -156,5 +156,50 @@ describe('Memory', () => {
     expect(screen.queryByPlaceholderText(/Jump to a session by ID/)).not.toBeInTheDocument()
     expect(screen.queryByText(/Session IDs are created by agent chats/)).not.toBeInTheDocument()
   })
-})
 
+  it('guest sees Sign in to create and no save-entry form (#521)', async () => {
+    useAuthStore.setState({ isAuthenticated: false, user: null })
+    ;(fetchMemorySessions as any).mockResolvedValue(sessionSummaries)
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url.endsWith('/agents/')) return Promise.resolve({ data: agents })
+      return Promise.resolve({ data: [] })
+    })
+    renderMemory()
+    expect(await screen.findByText(/Read-only demo memory/)).toBeInTheDocument()
+    const links = screen.getAllByRole('link', { name: 'Sign in to create' })
+    expect(links[0]).toHaveAttribute(
+      'href',
+      '/login?next=/memory&reason=Saving+memory+needs+an+account',
+    )
+    expect(screen.queryByText('New memory entry')).not.toBeInTheDocument()
+    expect(screen.queryByPlaceholderText(/Write something to remember/)).not.toBeInTheDocument()
+    expect(screen.queryByPlaceholderText(/Session name/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Save entry/ })).not.toBeInTheDocument()
+  })
+
+  it('keeps a typed session name exactly as typed, case and dashes included (#523)', async () => {
+    const user = userEvent.setup()
+    const saved = { id: 'e-qa', session_id: 'QA-20261230-memory', role: 'user', content: 'QA fact', memory_type: 'conversation', created_at: '2026-12-30T10:00:00Z' }
+    ;(fetchMemorySessions as any).mockResolvedValue([
+      { session_id: 'QA-20261230-memory', entry_count: 1, first_created_at: '2026-12-30T10:00:00Z', last_created_at: '2026-12-30T10:00:00Z', agent_ids: [], preview: 'QA fact' },
+    ])
+    ;(fetchMemorySessionEntries as any).mockResolvedValue([saved])
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url.endsWith('/agents/')) return Promise.resolve({ data: [] })
+      return Promise.resolve({ data: [] })
+    })
+    ;(api.post as any).mockResolvedValue({ data: saved })
+    renderMemory()
+    // The stored name renders verbatim, never de-slugified.
+    expect(await screen.findByText('QA-20261230-memory')).toBeInTheDocument()
+    expect(screen.queryByText('qa 20261230 memory')).not.toBeInTheDocument()
+    await user.type(screen.getByPlaceholderText(/Session name/), 'QA-20261230-memory')
+    await user.type(screen.getByPlaceholderText(/Write something to remember/), 'QA fact')
+    await user.click(screen.getByRole('button', { name: /Save entry/ }))
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/workspaces/ws1/memory', {
+        session_id: 'QA-20261230-memory', role: 'user', content: 'QA fact', memory_type: 'conversation',
+      }),
+    )
+  })
+})

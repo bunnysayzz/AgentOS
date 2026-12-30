@@ -81,9 +81,12 @@ function isExpired(key: ApiKey): boolean {
 
 // A rotated-away key keeps working until its grace expiry, then
 // stops even though it still reads active. Say which side of that
-// line it is on, with the date.
+// line it is on, with the date. Revoked wins over grace (#522):
+// revoke only flips is_active and leaves grace_expires_at on the
+// row, and the backend rejects an inactive key before it ever
+// looks at grace, so a revoked key is not in grace at all.
 function graceChip(key: ApiKey): string | null {
-  if (!key.grace_expires_at) return null
+  if (!key.is_active || !key.grace_expires_at) return null
   const until = new Date(key.grace_expires_at).getTime()
   if (Number.isNaN(until)) return null
   return until > Date.now()
@@ -161,6 +164,12 @@ export default function ApiKeysTab() {
           ? prev.map((k) => (k.id === id ? { ...k, is_active: false } : k))
           : prev,
       )
+      // The show-once box must not outlive its key (#522): revoking
+      // the revealed key, created or rotated in, clears the reveal
+      // instead of leaving a dead secret on screen to copy.
+      setCreatedKey((prev) => (prev?.id === id ? null : prev))
+      setShowKey(false)
+      setCopied(false)
       toast.success('API key revoked', 'The key has been deactivated.')
       qc.invalidateQueries({ queryKey: queryKeys.apiKeys })
       qc.invalidateQueries({ queryKey: queryKeys.dashboardStats() })
@@ -174,6 +183,21 @@ export default function ApiKeysTab() {
     mutationFn: (id: string) => api.post(`/api-keys/${id}/rotate`, { grace_hours: 24 }),
     onSuccess: (res) => {
       setCreatedKey(res.data as ApiKeyCreated)
+      // A rotated-in key starts hidden like a created one, even if
+      // the previous reveal was left showing.
+      setShowKey(false)
+      setCopied(false)
+      // Same cache insert as create, so the new key has its row
+      // (and its Revoke button) before the refetch lands. The full
+      // key never goes in the list cache.
+      const row = { ...(res.data as ApiKeyCreated) } as ApiKey & { full_key?: string }
+      delete row.full_key
+      if (row.id) {
+        qc.setQueryData<ApiKey[]>(queryKeys.apiKeys, (prev) => {
+          const list = Array.isArray(prev) ? prev : []
+          return [row, ...list.filter((k) => k.id !== row.id)]
+        })
+      }
       toast.success('Key rotated', 'New key shown once. The old key works for 24 more hours, then stops.')
       qc.invalidateQueries({ queryKey: queryKeys.apiKeys })
     },

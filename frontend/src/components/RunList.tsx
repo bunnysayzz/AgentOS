@@ -298,7 +298,7 @@ export default function RunList({
   if (runs.length === 0) {
     return (
       <p className="text-sm text-[var(--hatch-widget-muted)]">
-        No runs yet. Manual, scheduled and API runs will show up here with their trigger source.
+        No runs yet. Chat, manual, scheduled and API runs will show up here with their trigger source.
       </p>
     )
   }

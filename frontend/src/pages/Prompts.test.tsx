@@ -265,6 +265,98 @@ describe('Prompts workspace gate', () => {
   })
 })
 
+describe('Prompts draft publish (#518, #519)', () => {
+  beforeEach(() => {
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: false, is_superuser: false, email_verified: true } as never })
+    queryClient.clear()
+    vi.clearAllMocks()
+    // The list refetch after publish hangs: only the publish
+    // response can move the header off v1.
+    ;(fetchPrompts as any)
+      .mockResolvedValueOnce(promptList)
+      .mockImplementation(() => new Promise(() => {}))
+    let draftLoads = 0
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'owner' } })
+      if (url === '/prompts/p1/draft') {
+        draftLoads += 1
+        // Draft refetches hang too, like a slow backend.
+        if (draftLoads > 1) return new Promise(() => {})
+        return Promise.resolve({ data: {
+          has_draft: false, draft: null,
+          live: { content: 'Review this diff: {{diff}}' },
+          changes: [], live_version: 1, stale_base: false,
+        } })
+      }
+      if (url === '/prompts/p1/versions') return Promise.resolve({ data: [{ id: 'v1', version: 1, content: 'Review this diff: {{diff}}', commit_message: 'Initial version', created_at: '2026-08-02T10:00:00Z' }] })
+      if (url === '/prompts/p1/versions/1') return Promise.resolve({ data: { id: 'v1', version: 1, content: 'Review this diff: {{diff}}', commit_message: 'Initial version', created_at: '2026-08-02T10:00:00Z' } })
+      if (url === '/prompts/p1/versions/2') return Promise.resolve({ data: { id: 'v2', version: 2, content: 'Review this diff strictly: {{diff}}', commit_message: 'Published from draft', created_at: '2026-08-03T10:00:00Z' } })
+      return Promise.resolve({ data: [] })
+    })
+    let saves = 0
+    ;(api.put as any).mockImplementation((_url: string, body: any) => {
+      saves += 1
+      return Promise.resolve({ data: {
+        has_draft: true,
+        draft: { fields: body.fields, updated_at: `2026-08-03T10:0${saves}:00Z` },
+        live: { content: saves === 1 ? 'Review this diff: {{diff}}' : 'Review this diff strictly: {{diff}}' },
+        changes: [{ field: 'content', before: 'old', after: body.fields.content }],
+        live_version: saves === 1 ? 1 : 2,
+        stale_base: false,
+      } })
+    })
+    ;(api.post as any).mockImplementation((url: string) => {
+      if (url === '/prompts/p1/draft/publish') {
+        return Promise.resolve({ data: { id: 'p1', name: 'Code Review Notes', slug: 'code-review', current_version: 2, created_at: '2026-08-02T10:00:00Z' } })
+      }
+      return Promise.resolve({ data: {} })
+    })
+  })
+
+  it('publish moves the header, editor, and draft state to v2 without a reload, and a second save re-enables Publish', async () => {
+    const user = userEvent.setup()
+    renderPrompts()
+
+    await user.click(await screen.findByText('Code Review Notes'))
+    expect(await screen.findByText('Current Version (v1)')).toBeInTheDocument()
+    const editor = await screen.findByTestId('draft-field-content')
+    expect(editor).toHaveValue('Review this diff: {{diff}}')
+    expect(screen.getByTestId('draft-publish')).toBeDisabled()
+
+    await user.clear(editor)
+    await user.type(editor, 'Review this diff strictly.')
+    await user.click(screen.getByTestId('draft-save'))
+    expect(await screen.findByText('Unpublished draft')).toBeInTheDocument()
+    expect(screen.getByTestId('draft-publish')).toBeEnabled()
+
+    await user.click(screen.getByTestId('draft-publish'))
+    // Header, live label, and editor all move to v2 at once, even
+    // though every refetch is still hanging.
+    expect(await screen.findByText('Current Version (v2)')).toBeInTheDocument()
+    expect(screen.getByText('Live version v2')).toBeInTheDocument()
+    expect(screen.getByTestId('draft-field-content')).toHaveValue('Review this diff strictly.')
+    expect(screen.getByText('No draft')).toBeInTheDocument()
+    expect(screen.getByTestId('draft-publish')).toBeDisabled()
+
+    // Second save after publishing: draft state and Publish come back.
+    await user.clear(screen.getByTestId('draft-field-content'))
+    await user.type(screen.getByTestId('draft-field-content'), 'Review this diff kindly.')
+    await user.click(screen.getByTestId('draft-save'))
+    expect(await screen.findByText('Unpublished draft')).toBeInTheDocument()
+    expect(screen.getByTestId('draft-publish')).toBeEnabled()
+  }, 15000)
+
+  it('the list page has no second workspace picker next to New Prompt (#519)', async () => {
+    renderPrompts()
+    expect(await screen.findByRole('button', { name: /new prompt/i })).toBeInTheDocument()
+    // The sidebar owns the workspace picker; the page header must
+    // not render another one.
+    expect(screen.queryByRole('button', { name: /select workspace/i })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Workspace members & details')).not.toBeInTheDocument()
+  })
+})
+
 describe('Prompts list fallback', () => {
   beforeEach(() => {
     useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
@@ -299,6 +391,9 @@ describe('Prompts list fallback', () => {
     // B2 retest: the list took 25s+ on a cold backend because the REST
     // twin only started after GraphQL aborted at 10s. The twin starts
     // once GraphQL is proven slow (4s) and whichever answers first wins.
+    // Advance 5s, not exactly 4s: the query mount is itself scheduled,
+    // so the stagger timer starts a beat after render. 5s is still
+    // well under the 10s GraphQL timeout this guards against.
     ;(fetchPrompts as any).mockImplementation(() => new Promise(() => {}))
     ;(api.get as any).mockImplementation((url: string) => {
       if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'owner' } })
@@ -310,7 +405,11 @@ describe('Prompts list fallback', () => {
       renderPrompts()
       expect(screen.queryByText('Code Review Notes')).not.toBeInTheDocument()
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(4000)
+        await vi.advanceTimersByTimeAsync(5000)
+        // Let the winning REST promise and the query cache update
+        // flush through React before asserting.
+        await Promise.resolve()
+        await Promise.resolve()
       })
       expect(screen.getByText('Code Review Notes')).toBeInTheDocument()
       expect(fetchPrompts).toHaveBeenCalledTimes(1)

@@ -384,11 +384,23 @@ function ToolsContent({ wsId }: { wsId: string }) {
   // re-enable them (#452); the list hides them unless toggled on.
   const allTools: Tool[] = showDisabled ? rawTools : rawTools.filter((t) => t.is_active !== false)
 
+  // Every type the backend can store (ToolType in
+  // backend/app/core/enums.py), not just the types of the active
+  // tools on screen: deriving the options from active rows hid
+  // python (and custom/webhook/connector) whenever the only tool of
+  // that kind was disabled, so the filter offered builtin/http only
+  // while Python tools existed (#523). Present types outside the
+  // enum still show, so a new backend type is never unfilterable.
   const toolTypes = Array.from(new Set([
-    ...allTools.map((t) => t.tool_type),
+    'builtin', 'connector', 'custom', 'http', 'mcp', 'python', 'webhook',
+    ...rawTools.map((t) => t.tool_type),
     ...(tab === 'workspace' ? mcpTools.map(() => 'mcp') : []),
-  ])).sort()
-  const filtered = allTools.filter((t) =>
+  ].filter(Boolean))).sort()
+  // An explicit type filter searches every fetched tool, disabled
+  // included (they render labelled disabled): filtering to python
+  // must find the Python tool even while it is switched off. The
+  // unfiltered list still hides disabled tools unless toggled on.
+  const filtered = (typeFilter === 'all' ? allTools : rawTools).filter((t) =>
     (typeFilter === 'all' || t.tool_type === typeFilter) &&
     (!search || t.name.toLowerCase().includes(search.toLowerCase()) ||
     t.slug.toLowerCase().includes(search.toLowerCase()) ||
@@ -608,9 +620,9 @@ function ToolsContent({ wsId }: { wsId: string }) {
       ) : shownCount === 0 ? (
         <EmptyState
           icon={<WrenchIcon size={24} />}
-          title={search ? 'No matching tools' : 'No tools found'}
-          description={search ? `No tools match "${search}". Try a different search.` : 'Create your first tool to extend agent capabilities.'}
-          action={!search && canAdmin ? <button onClick={() => setShowCreate(true)} className="btn-primary">Create Tool</button> : undefined}
+          title={search || typeFilter !== 'all' ? 'No matching tools' : 'No tools found'}
+          description={search ? `No tools match "${search}". Try a different search.` : typeFilter !== 'all' ? `No ${typeFilter} tools in this workspace yet.` : 'Create your first tool to extend agent capabilities.'}
+          action={!search && typeFilter === 'all' && canAdmin ? <button onClick={() => setShowCreate(true)} className="btn-primary">Create Tool</button> : undefined}
         />
       ) : (
         <div className="grid gap-3">

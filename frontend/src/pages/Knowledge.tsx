@@ -275,13 +275,20 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
         title="Knowledge"
         subtitle="Documents agents can cite, chunk by chunk"
         workspacePicker
-        actions={<Link to="/memory" className="btn-secondary inline-flex items-center gap-2 text-sm"><BrainIcon size={14} />Memory</Link>}
+        actions={(
+          <span className="inline-flex items-center gap-2">
+            {isGuest && (
+              <Link to="/login?next=/knowledge&reason=Adding+knowledge+needs+an+account" className="btn-primary inline-flex items-center gap-2 text-sm" title="Adding knowledge needs an account">Sign in to create</Link>
+            )}
+            <Link to="/memory" className="btn-secondary inline-flex items-center gap-2 text-sm"><BrainIcon size={14} />Memory</Link>
+          </span>
+        )}
       />
       {isGuest && (
         <p className="text-sm text-surface-400 rounded-xl border border-surface-700/30 bg-surface-800/40 px-4 py-3">
           Read-only demo knowledge. Search works here.{' '}
-          <Link to="/login?next=/knowledge&reason=Adding+knowledge+needs+an+account" className="text-primary-400 hover:underline">Sign in</Link>{' '}
-          to add your own documents.
+          <Link to="/login?next=/knowledge&reason=Adding+knowledge+needs+an+account" className="text-primary-400 hover:underline">Sign in to create</Link>{' '}
+          your own documents.
         </p>
       )}
 
