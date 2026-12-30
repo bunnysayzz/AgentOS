@@ -17,6 +17,7 @@ import { fetchSetupStatus } from '@/services/demo'
 import { instanceName } from '@/utils/setupFlags'
 import { keys } from '@/api/keys'
 import { preloadPage } from '@/utils/preloadPage'
+import { nextNavScrollTop } from '@/utils/navScroll'
 import GithubLink from '@/components/GithubLink'
 
 // ─── Navigation, grouped like industry tools (Overview / Build / …) ──
@@ -490,46 +491,35 @@ export default function Sidebar() {
     const nav = navRef.current
     const el = nav?.querySelector('.nav-active')
     if (!nav || !el) return
-    const navRect = nav.getBoundingClientRect()
-    const elRect = el.getBoundingClientRect()
-    // Only when actually out of view, and land with 8px to spare so
-    // the row and its active bar are never flush-clipped at an edge.
-    if (elRect.top < navRect.top) {
-      nav.scrollTop -= navRect.top + 8 - elRect.top
-    } else if (elRect.bottom > navRect.bottom) {
-      nav.scrollTop += elRect.bottom - (navRect.bottom - 8)
-    }
+    // #526: preserve the scroll position across navigation. Only a
+    // fully off-screen active entry moves the nav, by the minimum
+    // amount. A partially visible entry counts as on-screen:
+    // nudging for it made the sidebar jump between pages depending
+    // on where the clicked row sat at the fold.
+    nav.scrollTop = nextNavScrollTop(
+      nav.scrollTop,
+      nav.getBoundingClientRect(),
+      el.getBoundingClientRect(),
+    )
     savedNavScrollTop = nav.scrollTop
   }, [location.pathname])
 
-  // Scroll hint (#458): in a short window the nav scrolls with no
-  // visible cue, so entries below the fold look like they do not
-  // exist. A bottom fade plus chevron shows while more sits below
-  // and hides once the nav is scrolled to the end.
-  const [navHasMoreBelow, setNavHasMoreBelow] = useState(false)
+  // Keep the saved position current as the user scrolls, so a
+  // remount restores where they left the nav (#519). No "More
+  // below" pill (#526): even in a reserved slot below the nav it
+  // sat flush against the half-clipped bottom label mid-scroll and
+  // read as covering it. The always-visible thin scrollbar with a
+  // reserved gutter is the scroll cue now, and it can never cover
+  // a label.
   useEffect(() => {
     const nav = navRef.current
     if (!nav) return
     const update = () => {
       savedNavScrollTop = nav.scrollTop
-      setNavHasMoreBelow(
-        nav.scrollHeight - nav.scrollTop - nav.clientHeight > 8,
-      )
     }
-    update()
     nav.addEventListener('scroll', update, { passive: true })
-    window.addEventListener('resize', update)
-    const observer = typeof ResizeObserver !== 'undefined'
-      ? new ResizeObserver(update)
-      : null
-    observer?.observe(nav)
-    return () => {
-      nav.removeEventListener('scroll', update)
-      window.removeEventListener('resize', update)
-      observer?.disconnect()
-    }
-    // moreOpen/collapsed change the nav content height.
-  }, [moreOpen, collapsed, location.pathname])
+    return () => nav.removeEventListener('scroll', update)
+  }, [])
 
   useEffect(() => {
     if (!mobileSidebarOpen) return
@@ -633,7 +623,12 @@ export default function Sidebar() {
 
         {/* Navigation */}
         <div className="relative flex-1 min-h-0 flex flex-col">
-        <nav ref={navRef} className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain py-3 px-2 pb-6 space-y-4 [scrollbar-gutter:stable]">
+        {/* overflow-anchor none (#526): nav content height changes
+            as queries resolve (advanced entries move out of More,
+            the approvals badge appears), and browser scroll
+            anchoring answered by shifting scrollTop, so the nav
+            jumped between pages. Position is ours to keep. */}
+        <nav ref={navRef} className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain py-3 px-2 pb-6 space-y-4 [scrollbar-gutter:stable] [overflow-anchor:none]">
           {shownSections.map((section) => (
             <div key={section.label}>
               {/* Label stays in the DOM when collapsed, just
@@ -676,20 +671,6 @@ export default function Sidebar() {
             </div>
           )}
         </nav>
-        <div
-          aria-hidden="true"
-          data-testid="sidebar-scroll-hint-slot"
-          className="pointer-events-none flex h-7 flex-none items-center justify-center text-surface-400"
-        >
-          {navHasMoreBelow && (
-            <span
-              data-testid="sidebar-scroll-hint"
-              className="flex items-center gap-1 rounded-full border border-surface-700/60 bg-surface-900 px-2 py-0.5 text-[10px] shadow"
-            >
-              <ChevronDownIcon size={12} className="animate-bounce" /> More below
-            </span>
-          )}
-        </div>
         </div>
 
         {/* Footer */}

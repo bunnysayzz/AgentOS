@@ -419,18 +419,20 @@ describe('Sidebar brand link', () => {
     expect(new Set(glyphs).size).toBe(glyphs.length)
   })
 
-  it('More below pill sits in a fixed slot below the nav, never over it (#519)', async () => {
+  it('no More below pill anywhere near the nav labels (#526)', async () => {
     renderSidebar()
     const agents = await screen.findByRole('link', { name: 'Agents' })
     const nav = agents.closest('nav')!
-    const slot = screen.getByTestId('sidebar-scroll-hint-slot')
-    // Reserved height whether or not the pill shows, so the nav never
-    // shrinks under the pill and clips its bottom label/active bar.
-    expect(slot).toHaveClass('h-7')
-    expect(slot).toHaveClass('flex-none')
-    expect(slot.className).not.toContain('absolute')
-    expect(nav.contains(slot)).toBe(false)
-    expect(slot.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+    // The pill is gone entirely: even in a reserved slot it sat
+    // flush against the half-clipped bottom label mid-scroll and
+    // read as covering it. The visible scrollbar is the cue.
+    expect(screen.queryByTestId('sidebar-scroll-hint')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('sidebar-scroll-hint-slot')).not.toBeInTheDocument()
+    expect(screen.queryByText('More below')).not.toBeInTheDocument()
+    // Scroll anchoring off, so content height changes as queries
+    // resolve cannot shift the nav between pages.
+    expect(nav.className).toContain('[overflow-anchor:none]')
+    expect(nav.className).toContain('[scrollbar-gutter:stable]')
   })
 
   it('restores the nav scroll position after a remount (#519)', async () => {
