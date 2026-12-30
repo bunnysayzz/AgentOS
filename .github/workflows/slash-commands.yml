@@ -46,6 +46,12 @@ jobs:
         run: |
           set -euo pipefail
           CMD=$(printf '%s' "$BODY" | head -1 | tr -d '\r')
+          # Fail closed: association alone does not prove write access.
+          PERM=$(gh api "repos/$REPO/collaborators/$ACTOR/permission" --jq .permission 2>/dev/null || echo none)
+          case "$PERM" in
+            admin|maintain|write) ;;
+            *) echo "::error::$ACTOR has no write permission ($PERM)"; exit 1 ;;
+          esac
           react() {
             gh api -X POST "repos/$REPO/issues/comments/$COMMENT_ID/reactions" \
               -f content="$1" >/dev/null || true
@@ -92,7 +98,12 @@ jobs:
                 -f commit_id="$HEAD_SHA" -f event=APPROVE -f body="Approved via $CMD" >/dev/null ;;
             /hold)
               gh api -X POST "repos/$REPO/issues/$NUMBER/labels" -f 'labels[]=hold' >/dev/null ;;
-            "/hold cancel")
+            "/hold cancel"|/unhold)
+              gh api -X DELETE "repos/$REPO/issues/$NUMBER/labels/hold" >/dev/null || true ;;
+            /needs-info)
+              gh api -X POST "repos/$REPO/issues/$NUMBER/labels" -f 'labels[]=needs-info' >/dev/null ;;
+            /ready)
+              gh api -X DELETE "repos/$REPO/issues/$NUMBER/labels/needs-info" >/dev/null || true
               gh api -X DELETE "repos/$REPO/issues/$NUMBER/labels/hold" >/dev/null || true ;;
             /assign)
               gh api -X POST "repos/$REPO/issues/$NUMBER/assignees" -f "assignees[]=$ACTOR" >/dev/null ;;
@@ -100,6 +111,10 @@ jobs:
               gh api -X DELETE "repos/$REPO/issues/$NUMBER/assignees" -f "assignees[]=$ACTOR" >/dev/null ;;
             /label\ *)
               LABEL=${CMD#/label }
+              case "$LABEL" in
+                bug|enhancement|documentation|good-first-issue|help-wanted|hold|needs-info|backend|frontend|ci|security|dependencies) ;;
+                *) echo "::error::Label not in allowlist: $LABEL"; react '-1'; exit 1 ;;
+              esac
               gh api -X POST "repos/$REPO/issues/$NUMBER/labels" -f "labels[]=$LABEL" >/dev/null ;;
             /remove-label\ *)
               LABEL=${CMD#/remove-label }

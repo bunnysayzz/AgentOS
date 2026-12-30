@@ -1,0 +1,25 @@
+name: Path labeler
+
+# Labels PRs by changed paths. Runs on pull_request with a read-only
+# token for forks, so labelling fork PRs may fail there; that is
+# accepted, the alternative trigger is blocked by default on public
+# repos and is not worth an event policy for labels.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+jobs:
+  label:
+    name: Label by path
+    permissions:
+      contents: read
+      pull-requests: write
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}

@@ -35,6 +35,18 @@ export default defineConfig({
     // browserName chromium: CI installs chromium only, and the iPhone
     // device defaults to webkit; viewport/touch/UA still come from the
     // device descriptor.
+    // Nightly only (e2e-nightly.yml): engine coverage without
+    // slowing every PR. Per-PR CI runs the chromium project only.
+    {
+      name: 'firefox',
+      use: { ...devices['Desktop Firefox'] },
+      grepInvert: /@mobile/,
+    },
+    {
+      name: 'webkit',
+      use: { ...devices['Desktop Safari'] },
+      grepInvert: /@mobile/,
+    },
     {
       name: 'mobile-iphone-15',
       use: { ...devices['iPhone 15'], browserName: 'chromium' },

@@ -64,7 +64,7 @@ describe('Sidebar brand link', () => {
     const user = userEvent.setup()
     renderSidebar()
 
-    const brandLink = await screen.findByRole('link', { name: 'AgentOS - home' })
+    const brandLink = await screen.findByRole('link', { name: /AgentOS studio/ })
     expect(brandLink).toHaveAttribute('href', '/')
     expect(screen.getByTestId('location')).toHaveTextContent('/agents')
 
