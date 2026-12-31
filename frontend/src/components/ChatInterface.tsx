@@ -422,7 +422,6 @@ export default function ChatInterface({
     sessionIdRef.current = restored.sessionId
     setMessages(restored.messages.length > 0 ? restored.messages : [welcomeMessage()])
     // welcomeMessage reads systemPrompt only; the key change is the trigger.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [historyKey])
   const [selectedProvider, setSelectedProvider] = useState<string>('')
   const [selectedModel, setSelectedModel] = useState(defaultModel)
