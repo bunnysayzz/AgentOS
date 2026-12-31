@@ -459,6 +459,49 @@ describe('ChatInterface receipt (#431)', () => {
     const receipt = await screen.findByTestId('chat-receipt')
     expect(receipt.textContent).toBe('Receipt · 850 ms · 8 tokens · $0.02 · run abcdef12')
   })
+  it('receipt links to its trace, Retry resends, and history survives a reload (#533)', async () => {
+    ;(api.post as any).mockResolvedValue({
+      data: {
+        run_id: 'abcdef12-3456', session_id: 'sess-1', status: 'completed',
+        output: 'Ran it!', duration_ms: 850,
+        usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8, cost_usd: 0.02, duration_ms: 850 },
+      },
+    })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, body: null }))
+    const user = userEvent.setup()
+    const first = render(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <ChatInterface title="Agent Chat" placeholder="Type a message..." workspaceId="ws-1" agentId="agent-1" showProviderSelector={false} />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+    await user.type(await screen.findByPlaceholderText('Type a message...'), 'do it{enter}')
+    expect(await screen.findByTestId('chat-receipt')).toBeInTheDocument()
+    const trace = screen.getByTestId('chat-view-trace')
+    expect(trace).toHaveAttribute('href', '/graphs?execution=abcdef12-3456')
+    expect(trace).toHaveTextContent('View trace')
+    // Retry resends the last user message as a new run.
+    await user.click(screen.getByTestId('chat-retry'))
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2))
+    expect((api.post as any).mock.calls[1][1]).toMatchObject({ input: 'do it' })
+    await waitFor(() => expect(screen.getAllByTestId('chat-receipt')).toHaveLength(2))
+    // Reload: a fresh mount for the same workspace and agent
+    // restores the transcript instead of the welcome message.
+    first.unmount()
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <ChatInterface title="Agent Chat" placeholder="Type a message..." workspaceId="ws-1" agentId="agent-1" showProviderSelector={false} />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+    expect(await screen.findAllByText('Ran it!')).toHaveLength(2)
+    expect(screen.getAllByText('do it')).toHaveLength(2)
+    expect(screen.queryByText(/hello! i'm an ai assistant/i)).not.toBeInTheDocument()
+    vi.unstubAllGlobals()
+  })
+
   it('a paused agent reads Paused, not green Ready (#441)', async () => {
     render(
       <MemoryRouter>

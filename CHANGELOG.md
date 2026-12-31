@@ -2,6 +2,27 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.76 - 2026-12-31
+
+- Deep UI Dec 31 fixes (#531 to #538). Settings Email tab visible to
+  signed-in users, unknown tab shows a notice instead of silent
+  fallback. Stale states fixed: workflow executions, dashboard usage
+  badge, Review Queue counts agree with rows, deleted rows leave at
+  once, prompt publish seeds content and history. Chat receipt has
+  View trace and Retry, history persists across reload per workspace
+  and agent. Sidebar footer and guest box no longer hide nav.
+  Workflow canvas fits on open, run drawer no longer overlaps the
+  inspector, read-only wording is honest, minimap clears attribution.
+  Copy and spacing fixes, normal size Connect button, team labels
+  wrap. Silent actions now give feedback: prompt rollback, alert
+  disable, invite email validation, knowledge search progress.
+  Budget, telemetry and dashboard windows are labelled so totals
+  reconcile, graphs include workflow runs and agent runs show real
+  nodes with tokens and cost.
+- Batch 16 raised (#539): pairwise review, code evaluators, thread
+  level online eval, prompt experiments, score analytics.
+- Dependabot: #512 typescript 7 and #482 vitest 5 still held, CI red.
+
 ## v0.4.75 - 2026-12-30
 
 - Batch 15 quality loops (#502), all five items. Review Queue page:

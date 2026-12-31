@@ -12,6 +12,10 @@ interface PaletteProps {
   /** Run mode: palette stays mounted (so the canvas pane never shifts
       width) but nothing in it can be picked or dragged. */
   disabled?: boolean
+  /** Guest/viewer read-only canvas (#535): the footer must not tell
+      them to click or drag to edit. Distinct from run-mode disabled,
+      where the same user can edit again once the run ends. */
+  readOnly?: boolean
   /** Below lg the palette floats over the canvas instead of sitting
       beside it (otherwise palette + inspector leave the canvas pane
       zero width). The parent toggles this; it only applies below lg. */
@@ -31,7 +35,7 @@ interface PaletteProps {
  * C4 types flip to available when their runners land. Click adds the
  * node at the canvas centre; drag it onto the canvas to place it.
  */
-export default function Palette({ nodeTypes, onPick, disabled = false, overlayOpen = true, onCloseOverlay, loading = false, error = false, onRetry }: PaletteProps) {
+export default function Palette({ nodeTypes, onPick, disabled = false, readOnly = false, overlayOpen = true, onCloseOverlay, loading = false, error = false, onRetry }: PaletteProps) {
   const [query, setQuery] = useState('')
   // Typing stays urgent, filtering is deferred: the input never lags
   // behind keystrokes while the list re-filters.
@@ -170,8 +174,10 @@ export default function Palette({ nodeTypes, onPick, disabled = false, overlayOp
           </div>
         ))}
       </div>
-      <p className="p-3 text-[11px] leading-relaxed text-surface-400 border-t border-surface-800">
-        Drag a node onto the canvas, or click to add it. Drag from an output dot to an input dot to connect.
+      <p className="p-3 text-[11px] leading-relaxed text-surface-400 border-t border-surface-800" data-testid="palette-footer">
+        {readOnly
+          ? 'Read-only: you can look at every node, but only an editing role can change this workflow.'
+          : 'Drag a node onto the canvas, or click to add it. Drag from an output dot to an input dot to connect.'}
       </p>
     </div>
   )

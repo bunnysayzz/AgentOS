@@ -14,6 +14,16 @@ import { keys } from '@/api/keys'
 import { invalidateSpend as invalidateSpendQueries } from '@/api/invalidateSpend'
 import { formatCostUsd } from '../utils/cost'
 
+// Message ids must be unique even for two sends in the same
+// millisecond (#533): a fast Retry reused the pending bubble's
+// resp-<ms> id, and the sync-fallback cleanup filtered the new
+// reply out with the pending one.
+let messageSeq = 0
+function messageId(prefix: string): string {
+  messageSeq += 1
+  return `${prefix}-${Date.now()}-${messageSeq}`
+}
+
 interface RunUsage {
   prompt_tokens?: number
   completion_tokens?: number
@@ -66,6 +76,55 @@ function receiptText(msg: Message): string | null {
   if (usage?.cost_usd != null) parts.push(formatReceiptCost(usage.cost_usd))
   if (msg.runId) parts.push(`run ${msg.runId.slice(0, 8)}`)
   return parts.length ? `Receipt · ${parts.join(' · ')}` : null
+}
+
+// Chat history persistence (#533): there is no server transcript
+// API for a chat, so the transcript (and the run session id, so the
+// next turn continues the same session) is kept in localStorage
+// keyed by workspace and chat target, same keying as the draft.
+// Reloading or switching back to the agent restores it; Clear chat
+// removes it. Capped so a long chat cannot fill storage.
+export const CHAT_HISTORY_MAX_MESSAGES = 100
+
+interface StoredChatHistory {
+  messages: Message[]
+  sessionId: string | null
+}
+
+export function readChatHistory(key: string): StoredChatHistory {
+  try {
+    const raw = window.localStorage.getItem(key)
+    if (!raw) return { messages: [], sessionId: null }
+    const parsed = JSON.parse(raw) as Partial<StoredChatHistory>
+    const messages = Array.isArray(parsed.messages)
+      ? parsed.messages.filter(
+          (m): m is Message =>
+            !!m && typeof m.id === 'string' && typeof m.content === 'string' &&
+            (m.role === 'user' || m.role === 'assistant' || m.role === 'system'),
+        )
+      : []
+    return {
+      messages: messages.slice(-CHAT_HISTORY_MAX_MESSAGES),
+      sessionId: typeof parsed.sessionId === 'string' ? parsed.sessionId : null,
+    }
+  } catch {
+    return { messages: [], sessionId: null }
+  }
+}
+
+export function writeChatHistory(key: string, history: StoredChatHistory): void {
+  try {
+    const messages = history.messages
+      .filter((m) => m.id !== 'welcome')
+      .slice(-CHAT_HISTORY_MAX_MESSAGES)
+    if (messages.length === 0) {
+      window.localStorage.removeItem(key)
+      return
+    }
+    window.localStorage.setItem(key, JSON.stringify({ messages, sessionId: history.sessionId }))
+  } catch {
+    // Storage full or blocked: history just does not persist.
+  }
 }
 
 interface ProviderConfig {
@@ -305,19 +364,10 @@ export default function ChatInterface({
   title = 'Chat',
   placeholder = 'Type a message...',
 }: ChatInterfaceProps) {
-  const [messages, setMessages] = useState<Message[]>([
-    {
-      id: 'welcome',
-      role: 'assistant',
-      content: systemPrompt
-        ? `Ready! I'll use the system prompt you configured. Ask me anything.`
-        : `Hello! I'm an AI assistant. Send me a message and I'll respond using the configured model.`,
-    },
-  ])
   // Draft persistence (#451): unsent text survives tab switches and
   // reloads, keyed per workspace and chat target so one agent's
   // half-typed message never lands in another agent's box. Cleared
-  // on send and on clearChat.
+  // on send and on clearChat. History (#533) shares the keying.
   const draftTarget = agentId
     ? `agent:${agentId}`
     : teamId
@@ -326,6 +376,18 @@ export default function ChatInterface({
         ? `orchestrator:${orchestratorId}`
         : 'plain'
   const draftKey = `agentos:chat-draft:${workspaceId ?? 'no-workspace'}:${draftTarget}`
+  const historyKey = `agentos:chat-history:${workspaceId ?? 'no-workspace'}:${draftTarget}`
+  const welcomeMessage = (): Message => ({
+    id: 'welcome',
+    role: 'assistant',
+    content: systemPrompt
+      ? `Ready! I'll use the system prompt you configured. Ask me anything.`
+      : `Hello! I'm an AI assistant. Send me a message and I'll respond using the configured model.`,
+  })
+  const [restoredHistory] = useState(() => readChatHistory(historyKey))
+  const [messages, setMessages] = useState<Message[]>(() =>
+    restoredHistory.messages.length > 0 ? restoredHistory.messages : [welcomeMessage()],
+  )
   const readDraft = (key: string): string => {
     try {
       return window.localStorage.getItem(key) ?? ''
@@ -350,6 +412,18 @@ export default function ChatInterface({
     draftKeyRef.current = draftKey
     setInput(readDraft(draftKey))
   }, [draftKey])
+  // Target switched under a mounted chat: load that target's
+  // history and session, never the previous agent's (#533).
+  const historyKeyRef = useRef(historyKey)
+  useEffect(() => {
+    if (historyKeyRef.current === historyKey) return
+    historyKeyRef.current = historyKey
+    const restored = readChatHistory(historyKey)
+    sessionIdRef.current = restored.sessionId
+    setMessages(restored.messages.length > 0 ? restored.messages : [welcomeMessage()])
+    // welcomeMessage reads systemPrompt only; the key change is the trigger.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [historyKey])
   const [selectedProvider, setSelectedProvider] = useState<string>('')
   const [selectedModel, setSelectedModel] = useState(defaultModel)
   // The reader picked a model by hand (select or free text): the
@@ -372,6 +446,15 @@ export default function ChatInterface({
   const pendingRef = useRef<string | null>(null)
   const controllerRef = useRef<AbortController | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  // Persist the transcript as it settles (#533): the pending bubble
+  // is not history yet, everything else is, receipt included, so a
+  // reload shows the same conversation with its View trace links.
+  useEffect(() => {
+    writeChatHistory(historyKey, {
+      messages: messages.filter((m) => m.id !== pendingId),
+      sessionId: sessionIdRef.current,
+    })
+  }, [messages, pendingId, historyKey])
   // Agent chat goes through the runs API (same runner + trace store as the
   // execute endpoint), not the MCP gateway: one code path for every run.
   // The session id carries over between turns so history stays continuous.
@@ -390,7 +473,7 @@ export default function ChatInterface({
     ? 'orchestrator'
     : null
   const runTargetId = isAgentChat ? agentId : isTeamChat ? teamId : orchestratorId
-  const sessionIdRef = useRef<string | null>(null)
+  const sessionIdRef = useRef<string | null>(restoredHistory.sessionId)
   // The run currently streaming (or sync-falling-back) in this chat:
   // Stop posts its cancel, so the server run ends instead of the UI
   // only going quiet while the run keeps spending. Set on run_started
@@ -443,10 +526,10 @@ export default function ChatInterface({
         setPaused(null)
       }
       if (result?.output) {
-        setMessages((prev) => [...prev, { id: `resp-${Date.now()}`, role: 'assistant', content: result.output as string, created_at: new Date().toISOString(), runId, usage: result.usage, durationMs: result.duration_ms ?? result.usage?.duration_ms }])
+        setMessages((prev) => [...prev, { id: messageId('resp'), role: 'assistant', content: result.output as string, created_at: new Date().toISOString(), runId, usage: result.usage, durationMs: result.duration_ms ?? result.usage?.duration_ms }])
         onRunEvent?.({ type: 'run_completed', run_id: runId, status: result.status || 'completed', output: result.output, usage: result.usage, duration_ms: result.duration_ms })
       } else if (result?.error) {
-        setMessages((prev) => [...prev, { id: `err-${Date.now()}`, role: 'assistant', content: `Error: ${result.error}`, is_error: true, runId, usage: result.usage, durationMs: result.duration_ms ?? result.usage?.duration_ms }])
+        setMessages((prev) => [...prev, { id: messageId('err'), role: 'assistant', content: `Error: ${result.error}`, is_error: true, runId, usage: result.usage, durationMs: result.duration_ms ?? result.usage?.duration_ms }])
         onRunEvent?.({ type: 'run_failed', run_id: runId, status: result.status || 'failed', error: result.error, usage: result.usage, duration_ms: result.duration_ms })
       } else if (result?.status) {
         onRunEvent?.({
@@ -611,7 +694,7 @@ export default function ChatInterface({
         ...(workspaceId ? { workspace_id: workspaceId } : {}),
       }
 
-      const assistantId = `resp-${Date.now()}`
+      const assistantId = messageId('resp')
       pendingRef.current = assistantId
       setPendingId(assistantId)
       setMessages((prev) => [...prev, { id: assistantId, role: 'assistant', content: '' }])
@@ -660,7 +743,7 @@ export default function ChatInterface({
                 output: data.output, error: data.error, usage: data.usage,
               })
             }
-            const respId = `resp-${Date.now()}`
+            const respId = messageId('resp')
             const responseContent = isPaused
               ? 'Run paused — waiting for your approval.'
               : data.output || (data.error ? `Error: ${data.error}` : '(empty response)')
@@ -670,7 +753,7 @@ export default function ChatInterface({
             const fallback = await api.post('/mcp/chat/completions', { ...body, stream: false })
             const data = fallback.data
             const responseContent = data.choices?.[0]?.message?.content || '(empty response)'
-            setMessages((prev) => [...prev, { id: `resp-${Date.now()}`, role: 'assistant', content: responseContent, created_at: new Date().toISOString(), usage: data.usage }])
+            setMessages((prev) => [...prev, { id: messageId('resp'), role: 'assistant', content: responseContent, created_at: new Date().toISOString(), usage: data.usage }])
           }
           invalidateSpend()
           setMessages((prev) => prev.filter((m) => m.id !== assistantId))
@@ -932,7 +1015,7 @@ export default function ChatInterface({
       if (pid) {
         setMessages((prev) => prev.map((m) => m.id === pid ? { ...m, content: m.content || `Error: ${errorMsg}`, is_error: true, retryContent: content } : m))
       } else {
-        setMessages((prev) => [...prev, { id: `err-${Date.now()}`, role: 'assistant', content: `Error: ${errorMsg}`, is_error: true, retryContent: content }])
+        setMessages((prev) => [...prev, { id: messageId('err'), role: 'assistant', content: `Error: ${errorMsg}`, is_error: true, retryContent: content }])
       }
       toast.error('Chat error', errorMsg)
     },
@@ -941,7 +1024,7 @@ export default function ChatInterface({
   const sendContent = (content: string) => {
     if (!content || sendMutation.isPending) return
     stickRef.current = true
-    setMessages((prev) => [...prev, { id: `user-${Date.now()}`, role: 'user', content }])
+    setMessages((prev) => [...prev, { id: messageId('user'), role: 'user', content }])
     sendMutation.mutate(content)
   }
 
@@ -1014,6 +1097,8 @@ export default function ChatInterface({
     setMessages([{ id: 'welcome', role: 'assistant', content: systemPrompt ? `Chat cleared! I'll still use your system prompt.` : `Chat cleared! Send a new message to start.` }])
     setInput('')
     writeDraft(draftKey, '')
+    sessionIdRef.current = null
+    writeChatHistory(historyKey, { messages: [], sessionId: null })
   }
 
   const handleCopy = (msgId: string, content: string) => {
@@ -1126,7 +1211,7 @@ export default function ChatInterface({
         data-testid="chat-messages"
         className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y px-4 sm:px-5 py-4 space-y-4"
       >
-        {messages.map((msg) => (
+        {messages.map((msg, msgIndex) => (
           <div key={msg.id} className={cn('flex gap-3', msg.role === 'user' ? 'justify-end' : 'justify-start')}>
             {msg.role !== 'user' && (
               <div className={cn(
@@ -1239,6 +1324,37 @@ export default function ChatInterface({
               >
                 {receiptText(msg)}
               </p>
+            )}
+            {/* Receipt actions (#533): every finished reply links to
+                its trace and can resend the message that produced
+                it, not only stopped or failed ones. Copy stays on
+                the bubble. */}
+            {msg.role === 'assistant' && msg.id !== 'welcome' && pendingId !== msg.id && !msg.stopped && !msg.is_error && (msg.runId || messages.slice(0, msgIndex).some((m) => m.role === 'user')) && (
+              <div className="mt-1 flex items-center gap-2" data-testid="chat-receipt-actions">
+                {msg.runId && (
+                  <a
+                    href={`/graphs?execution=${encodeURIComponent(msg.runId)}`}
+                    className="text-[11px] font-medium text-primary-400 hover:text-primary-300 underline underline-offset-2"
+                    data-testid="chat-view-trace"
+                  >
+                    View trace
+                  </a>
+                )}
+                {(() => {
+                  const lastUser = [...messages.slice(0, msgIndex)].reverse().find((m) => m.role === 'user')
+                  return lastUser ? (
+                    <button
+                      type="button"
+                      onClick={() => sendContent(lastUser.content)}
+                      disabled={sendMutation.isPending || isResponding}
+                      className="text-[11px] font-medium text-surface-400 hover:text-surface-200 underline underline-offset-2 disabled:opacity-40"
+                      data-testid="chat-retry"
+                    >
+                      Retry
+                    </button>
+                  ) : null
+                })()}
+              </div>
             )}
             </div>
             {msg.role === 'user' && (

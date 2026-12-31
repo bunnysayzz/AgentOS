@@ -74,6 +74,7 @@ function PromptsContent({ wsId }: { wsId: string }) {
   const [showNewVersion, setShowNewVersion] = useState(false)
   const [newVersionContent, setNewVersionContent] = useState('')
   const [form, setForm] = useState({ name: '', slug: '', description: '', initial_content: '' })
+  const [labelError, setLabelError] = useState('')
 
   // Same shape as the Dashboard stats query: GraphQL first (10s cap),
   // REST twin on a transport failure, no react-query retry. The list
@@ -120,7 +121,7 @@ function PromptsContent({ wsId }: { wsId: string }) {
   // Current version body: the detail page never showed it before, only the
   // version list (commit messages) and the render box. Fetch the current
   // version explicitly so the template itself is visible.
-  const { data: currentVersion, isError: currentVersionError } = useQuery({
+  const { data: currentVersion, isError: currentVersionError, isFetching: currentVersionFetching } = useQuery({
     queryKey: keys.promptVersionCurrent(detailId, detailPrompt?.current_version),
     queryFn: () => api.get(`/prompts/${detailId}/versions/${detailPrompt?.current_version}`).then((r) => r.data),
     enabled: !!detailId && !!detailPrompt,
@@ -173,19 +174,46 @@ function PromptsContent({ wsId }: { wsId: string }) {
     if (row && typeof row.version === 'number') {
       qc.setQueryData<Version[]>(keys.promptVersions(promptId), (old) => {
         const list = Array.isArray(old) ? old : []
-        return list.some((v) => v.version === row.version) ? list : [row, ...list]
+        return list.some((v) => v.version === row.version)
+          ? list.map((v) => (v.version === row.version ? { ...v, ...row } : v))
+          : [row, ...list]
       })
+      // Seed the version body caches too (#532): moving the header
+      // to v2 while its content query was still in flight rendered
+      // "no content yet" over a version that had content.
+      if (typeof row.content === 'string') {
+        qc.setQueryData(keys.promptVersionCurrent(promptId, row.version), row)
+        qc.setQueryData(keys.promptVersion(promptId, row.version), row)
+      }
     }
+  }
+
+  // Mark stale without refetching (#532): the caches above already
+  // hold the new version, and an immediate refetch that lands
+  // before the server list catches up overwrites the seeded row,
+  // which is exactly the history lag. Next mount reconciles.
+  const markPromptStale = (promptId: string | null) => {
+    qc.invalidateQueries({ queryKey: keys.promptVersions(promptId), refetchType: 'none' })
+    qc.invalidateQueries({ queryKey: keys.prompts(wsId), refetchType: 'none' })
   }
 
   const { mutate: createVersion } = useMutation({
     mutationFn: (content: string) => api.post(`/prompts/${detailId}/versions`, { content }).then((r) => r.data),
-    onSuccess: (created) => {
-      if (detailId) noteCurrentVersion(detailId, created?.version, created)
-      qc.invalidateQueries({ queryKey: keys.promptVersions(detailId) })
-      qc.invalidateQueries({ queryKey: keys.prompts(wsId) })
+    onSuccess: (created, content) => {
+      if (detailId) {
+        noteCurrentVersion(detailId, created?.version, {
+          id: String(created?.id ?? `v${created?.version}`),
+          version: created?.version,
+          content: typeof created?.content === 'string' ? created.content : content,
+          commit_message: created?.commit_message,
+          created_at: created?.created_at ?? new Date().toISOString(),
+        })
+      }
+      markPromptStale(detailId)
       setViewVersion(null)
+      toast.success('New version created', created?.version ? `v${created.version} is now current.` : undefined)
     },
+    onError: (err: unknown) => toast.error('Could not create version', apiErrorMessage(err)),
   })
 
   // Promotion labels (#502): one click moves staging/production to a
@@ -193,41 +221,89 @@ function PromptsContent({ wsId }: { wsId: string }) {
   const { mutate: promoteLabel, isPending: promotingLabel } = useMutation({
     mutationFn: (d: { label: 'staging' | 'production'; version: number }) =>
       api.post(`/prompts/${detailId}/labels`, d).then((r) => r.data),
-    onSuccess: (_data, d) => {
+    onSuccess: (data, d) => {
+      setLabelError('')
+      if (detailId) {
+        qc.setQueryData<Prompt[]>(keys.prompts(wsId), (old) =>
+          Array.isArray(old)
+            ? old.map((x) => (x.id === detailId
+              ? { ...x, labels: data?.labels ?? { ...(x.labels || {}), [d.label]: d.version } }
+              : x))
+            : old,
+        )
+      }
       qc.invalidateQueries({ queryKey: keys.prompts(wsId) })
       toast.success(`Promoted to ${d.label}`, `v${d.version} now serves ${d.label}.`)
     },
-    onError: (err: unknown) => toast.error('Could not promote version', apiErrorMessage(err)),
+    onError: (err: unknown) => {
+      const message = apiErrorMessage(err)
+      setLabelError(message)
+      toast.error('Could not promote version', message)
+    },
   })
   const { mutate: rollbackLabel, isPending: rollingBackLabel } = useMutation({
     mutationFn: (label: 'staging' | 'production') =>
       api.post(`/prompts/${detailId}/labels/${label}/rollback`).then((r) => r.data),
-    onSuccess: (_data, label) => {
+    onSuccess: (data, label) => {
+      setLabelError('')
+      if (detailId && data?.labels) {
+        qc.setQueryData<Prompt[]>(keys.prompts(wsId), (old) =>
+          Array.isArray(old)
+            ? old.map((x) => (x.id === detailId ? { ...x, labels: data.labels } : x))
+            : old,
+        )
+      }
       qc.invalidateQueries({ queryKey: keys.prompts(wsId) })
-      toast.success(`Rolled back ${label}`)
+      const target = data?.labels?.[label]
+      toast.success(`Rolled back ${label}`, target != null ? `${label} now serves v${target}.` : undefined)
     },
-    onError: (err: unknown) => toast.error('Could not roll back label', apiErrorMessage(err)),
+    // No previous version is a real answer, not a silent no-op
+    // (#537): say it inline by the label chips and in a toast.
+    onError: (err: unknown, label) => {
+      const message = apiErrorMessage(err, `No previous ${label} version to roll back to.`)
+      setLabelError(message)
+      toast.error('Could not roll back label', message)
+    },
   })
 
-  const { mutate: rollback } = useMutation({
+  const { mutate: rollback, isPending: rollingBack } = useMutation({
     mutationFn: (version: number) => api.post(`/prompts/${detailId}/rollback/${version}`).then((r) => r.data),
-    onSuccess: (created) => {
+    onSuccess: (created, version) => {
       // Rollback creates a new version with the old content, so the
-      // response version is the new current one.
-      if (detailId) noteCurrentVersion(detailId, created?.version, created)
-      qc.invalidateQueries({ queryKey: keys.promptVersions(detailId) })
-      qc.invalidateQueries({ queryKey: keys.prompts(wsId) })
+      // response version is the new current one. Seed its content
+      // from the restored row when the response omits it.
+      if (detailId) {
+        const restored = vers.find((v) => v.version === version)
+        noteCurrentVersion(detailId, created?.version, {
+          id: String(created?.id ?? `v${created?.version}`),
+          version: created?.version,
+          content: typeof created?.content === 'string' ? created.content : restored?.content ?? '',
+          commit_message: created?.commit_message ?? `Restored v${version}`,
+          created_at: created?.created_at ?? new Date().toISOString(),
+        })
+      }
+      markPromptStale(detailId)
+      setViewVersion(null)
+      toast.success('Version restored', created?.version ? `v${version} is live again as v${created.version}.` : undefined)
     },
+    onError: (err: unknown) => toast.error('Could not restore version', apiErrorMessage(err)),
   })
 
   // Delete to Trash (#490): the endpoint existed, the page never
   // called it, so a prompt could not be cleaned up anywhere.
   const { mutate: deletePrompt, isPending: deletingPrompt } = useMutation({
     mutationFn: (prompt: Prompt) => api.delete(`/prompts/${prompt.id}`).then((r) => r.data),
-    onSuccess: (_data, prompt) => {
+    // Optimistic (#532): the row leaves at once, not when the
+    // delete and its refetch both land on a slow backend.
+    onMutate: async (prompt) => {
+      await qc.cancelQueries({ queryKey: keys.prompts(wsId) })
+      const previous = qc.getQueryData<Prompt[]>(keys.prompts(wsId))
       qc.setQueryData<Prompt[]>(keys.prompts(wsId), (old) =>
         Array.isArray(old) ? old.filter((x) => x.id !== prompt.id) : old,
       )
+      return { previous }
+    },
+    onSuccess: (_data, prompt) => {
       qc.invalidateQueries({ queryKey: keys.prompts(wsId) })
       qc.invalidateQueries({ queryKey: keys.dashboardStats() })
       if (detailId === prompt.id) setDetailId(null)
@@ -241,7 +317,10 @@ function PromptsContent({ wsId }: { wsId: string }) {
         },
       })
     },
-    onError: (err: unknown) => toast.error('Could not delete prompt', apiErrorMessage(err)),
+    onError: (err: unknown, _prompt, context) => {
+      if (context?.previous) qc.setQueryData(keys.prompts(wsId), context.previous)
+      toast.error('Could not delete prompt', apiErrorMessage(err))
+    },
   })
   const confirmDeletePrompt = (prompt: Prompt) =>
     confirm.danger(
@@ -290,7 +369,7 @@ function PromptsContent({ wsId }: { wsId: string }) {
             <pre className="text-sm text-surface-300 whitespace-pre-wrap font-mono">{versionContent.content || '(empty)'}</pre>
           </div>
           {!isGuest && canWrite && viewVersion !== p.current_version && (
-            <button onClick={() => rollback(viewVersion)} className="btn-secondary flex items-center gap-2 text-sm"><RotateCcwIcon size={14} />Restore this version</button>
+            <button onClick={() => rollback(viewVersion)} disabled={rollingBack} className="btn-secondary flex items-center gap-2 text-sm"><RotateCcwIcon size={14} />{rollingBack ? 'Restoring...' : 'Restore this version'}</button>
           )}
         </div>
       )
@@ -305,7 +384,7 @@ function PromptsContent({ wsId }: { wsId: string }) {
             <span className="chip">v{p.current_version}</span>
             {(['staging', 'production'] as const).map((label) => (
               <span key={label} className="chip" data-testid={`prompt-label-${label}`}>
-                {label}: {p.labels?.[label] != null ? `v${p.labels[label]}` : 'not set'}
+                {`${label}: ${p.labels?.[label] != null ? `v${p.labels[label]}` : 'not set'}`}
                 {!isGuest && canWrite && p.labels?.[label] != null && (
                   <button
                     type="button"
@@ -331,6 +410,9 @@ function PromptsContent({ wsId }: { wsId: string }) {
             )}
           </div>
         </div>
+        {labelError && (
+          <p role="alert" data-testid="prompt-label-error" className="text-sm text-red-300 rounded-xl border border-red-500/30 bg-red-500/5 px-4 py-3">{labelError}</p>
+        )}
         <div className="glass-panel p-5">
           <div className="flex items-center justify-between mb-3">
             <h3 className="font-medium flex items-center gap-2"><FileTextIcon size={16} /> Current Version (v{p.current_version})</h3>
@@ -339,6 +421,8 @@ function PromptsContent({ wsId }: { wsId: string }) {
             <pre className="text-sm text-surface-200 whitespace-pre-wrap font-mono">{currentVersion?.content || vers.find((v) => v.version === p.current_version)?.content}</pre>
           ) : currentVersionError && vers.length === 0 ? (
             <p className="text-sm text-red-400">Could not load the prompt content. Try going back and opening it again.</p>
+          ) : currentVersionFetching || !vers.some((v) => v.version === p.current_version) ? (
+            <p className="text-sm text-surface-400" aria-busy="true">Loading v{p.current_version} content...</p>
           ) : currentVersion || vers.length > 0 ? (
             <p className="text-sm text-surface-400">This prompt version has no content yet.</p>
           ) : (
@@ -352,10 +436,18 @@ function PromptsContent({ wsId }: { wsId: string }) {
             { key: 'content', label: 'Prompt content', type: 'textarea' },
             { key: 'commit_message', label: 'Version note' },
           ]}
-          onPublished={(published) => {
-            noteCurrentVersion(p.id, published?.current_version ?? published?.version)
-            qc.invalidateQueries({ queryKey: keys.prompts(wsId) })
-            qc.invalidateQueries({ queryKey: keys.promptVersions(p.id) })
+          onPublished={(published, publishedFields) => {
+            const version = published?.current_version ?? published?.version
+            noteCurrentVersion(p.id, version, typeof version === 'number' ? {
+              id: `v${version}`,
+              version,
+              content: typeof publishedFields?.content === 'string' ? publishedFields.content : '',
+              commit_message: typeof publishedFields?.commit_message === 'string' && publishedFields.commit_message
+                ? publishedFields.commit_message
+                : 'Published from draft',
+              created_at: new Date().toISOString(),
+            } : undefined)
+            markPromptStale(p.id)
           }}
         />}
         <div className="glass-panel p-5">

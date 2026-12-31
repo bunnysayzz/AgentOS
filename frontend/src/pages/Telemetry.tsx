@@ -231,7 +231,7 @@ function TelemetryContent({ wsId }: { wsId: string }) {
     <div className="space-y-6">
       <PageHeader
         title="Telemetry & Observability"
-        subtitle="Events, audit logs and platform stats, last 7 days."
+        subtitle="Events, audit logs and platform stats, last 7 days. Budget counts the calendar month in UTC, so its call total differs."
       />
 
       <TabBar
@@ -295,7 +295,7 @@ function TelemetryContent({ wsId }: { wsId: string }) {
                   <p className="text-2xl font-bold">Budget</p>
                   <p className="text-xs text-surface-500">Spend, limits &amp; alerts</p>
                 </Link>
-                <div className="card"><ClockIcon size={18} className="text-amber-400 mb-2" /><p className="text-2xl font-bold">{formatDurationMs(stats.avg_duration_ms ?? 0)}</p><p className="text-xs text-surface-500">Avg Duration</p></div>
+                <div className="card"><ClockIcon size={18} className="text-amber-400 mb-2" /><p className="text-2xl font-bold">{formatDurationMs(stats.avg_duration_ms ?? 0)}</p><p className="text-xs text-surface-500">Avg Duration (7d)</p></div>
                 <div className="card"><ListOrderedIcon size={18} className="text-sky-400 mb-2" /><p className="text-2xl font-bold">{stats.agent_runs ?? 0}</p><p className="text-xs text-surface-500">Agent Runs (7d)</p></div>
                 <div className="card"><ActivityIcon size={18} className="text-violet-400 mb-2" /><p className="text-2xl font-bold">{(stats.llm_calls ?? 0).toLocaleString()}</p><p className="text-xs text-surface-500">LLM Calls · {(stats.total_tokens ?? 0).toLocaleString()} tokens (7d)</p></div>
               </div>

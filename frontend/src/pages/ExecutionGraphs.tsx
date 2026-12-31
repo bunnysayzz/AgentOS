@@ -79,7 +79,7 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
 
   const { data: recent = [], isLoading: recentLoading, isError: recentError, refetch: refetchRecent } = useQuery({
     queryKey: keys.recentExecutions(wsId),
-    queryFn: () => api.get<RecentExecution[]>(`/workspaces/${wsId}/executions`).then((r) => r.data),
+    queryFn: () => api.get<RecentExecution[]>(`/workspaces/${wsId}/executions`, { params: { page_size: 50 } }).then((r) => r.data),
     enabled: !!wsId,
   })
 
@@ -120,7 +120,7 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
 
       {/* Recent executions picker - the list the page was missing. */}
       <div className="glass-panel p-5">
-        <p className="microlabel mb-3">Recent executions{recent.length > 0 ? ` (${recent.length})` : ''}</p>
+        <p className="microlabel mb-3">Recent executions{recent.length > 0 ? ` (${recent.length} newest workflow, agent, team and orchestrator runs)` : ''}</p>
         {recentLoading && <p className="text-sm text-surface-500">Loading recent runs…</p>}
         {recentError && (
           <p className="text-sm text-surface-500">
@@ -144,7 +144,7 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
                 >
                   <span className={cn('chip', EXECUTION_STATUS_COLORS[ex.status] || 'text-surface-400')}>{ex.status}</span>
                   <span className="chip text-surface-400">{KIND_LABELS[ex.kind] || ex.kind}</span>
-                  <span className="font-medium text-surface-100 truncate">{ex.name || ex.workflow_name || KIND_LABELS[ex.kind] || 'Run'}</span>
+                  <span className="font-medium text-surface-100 truncate" title={ex.name || ex.workflow_name || KIND_LABELS[ex.kind] || 'Run'}>{ex.name || ex.workflow_name || KIND_LABELS[ex.kind] || 'Run'}</span>
                   <span className="text-xs text-surface-500 font-mono truncate">{ex.id.slice(0, 8)}</span>
                   <span className="text-xs text-surface-500 ml-auto">
                     {new Date(ex.created_at).toLocaleString()}
@@ -187,7 +187,7 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
               <p className="text-surface-500 text-xs">LLM calls</p>
               <p className="text-surface-100">{trace.llm_calls.length} {trace.llm_calls.length === 1 ? 'call' : 'calls'}</p>
               {trace.llm_calls.map((c) => (
-                <p key={c.id} className="text-xs text-surface-400 truncate">
+                <p key={c.id} className="text-xs text-surface-400 truncate" title={`${c.model_name} · ${c.total_tokens} tokens · ${formatCostUsd(c.cost_usd)}${c.is_error ? ' · failed, not counted in totals' : ''}${c.cost_known === false ? ' · cost unknown' : ''}`}>
                   {c.model_name} · {c.total_tokens} tokens · {formatCostUsd(c.cost_usd)}
                   {c.is_error ? ' · failed, not counted in totals' : ''}
                   {c.cost_known === false ? ' · cost unknown' : ''}
@@ -198,7 +198,7 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
               <p className="text-surface-500 text-xs">Runs and tool steps</p>
               <p className="text-surface-100">{trace.runs.length} {trace.runs.length === 1 ? 'run' : 'runs'} · {trace.steps.filter((s) => s.kind === 'tool').length} tool {trace.steps.filter((s) => s.kind === 'tool').length === 1 ? 'step' : 'steps'}</p>
               {trace.steps.filter((s) => s.kind === 'tool').map((s, i) => (
-                <p key={i} className="text-xs text-surface-400 truncate">
+                <p key={i} className="text-xs text-surface-400 truncate" title={`${s.tool_name || s.name} · ${s.status}`}>
                   {s.tool_name || s.name} {s.tool_version != null ? `(v${s.tool_version})` : ''} · {s.status}
                 </p>
               ))}
@@ -207,7 +207,7 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
               <p className="text-surface-500 text-xs">Telemetry events</p>
               <p className="text-surface-100">{trace.telemetry_events.length} {trace.telemetry_events.length === 1 ? 'event' : 'events'}</p>
               {trace.telemetry_events.map((e) => (
-                <p key={e.id} className="text-xs text-surface-400 truncate">{e.event_name}</p>
+                <p key={e.id} className="text-xs text-surface-400 truncate" title={e.event_name}>{e.event_name}</p>
               ))}
             </div>
           </div>

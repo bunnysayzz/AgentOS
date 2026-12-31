@@ -359,7 +359,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
           {capText}
         </p>
       )}
-      {budgetIsFetching && budget && <UpdatingBadge />}
+      {budgetIsFetching && budget && <UpdatingBadge onRetry={() => { void refetchBudget(); void refetchBreakdown() }} />}
 
       {/* Whose numbers these are and since when (#431): a healed or
           switched selection must never read as another workspace's
@@ -373,6 +373,15 @@ function BudgetContent({ wsId }: { wsId: string }) {
             : ''}
         </p>
       )}
+      {/* Window definitions (#538): every number on this page is
+          calendar month or today in UTC. Telemetry counts the last
+          7 days and the dashboard the last 30 days, so those totals
+          differ on purpose, not by error. */}
+      <p className="text-xs text-surface-500" data-testid="budget-window-definitions">
+        Windows: This Month is the calendar month in UTC from the 1st. Today is the current UTC day.
+        Telemetry shows the last 7 days and the dashboard the last 30 days, so their call counts will not match this page.
+        Failed provider attempts are excluded from every count here.
+      </p>
 
       {/* #424: a failed budget query used to flip the page to a fake
           $0.00 / 0 calls / Not set. Error is its own state with a
@@ -536,18 +545,28 @@ function BudgetContent({ wsId }: { wsId: string }) {
             <DollarSignIcon size={16} className="text-emerald-400" />
             Cost by Model (This Month)
           </h3>
+          <p className="text-xs text-surface-500 mb-3" data-testid="budget-model-reconciliation">
+            {(() => {
+              const rows = Object.values(monthly.by_model || {})
+              const rowCalls = rows.reduce((sum, r) => sum + r.calls, 0)
+              const rowCost = rows.reduce((sum, r) => sum + r.cost_usd, 0)
+              return rowCalls === monthly.total_calls
+                ? `Model rows total ${rowCalls} calls and ${formatSpend(rowCost)}, the same calendar-month window as the headline above.`
+                : `Model rows total ${rowCalls} calls and ${formatSpend(rowCost)} in the calendar-month window. The headline counts ${monthly.total_calls} calls; the difference is calls with no model recorded.`
+            })()}
+          </p>
           <div className="space-y-2">
             {Object.entries(monthly.by_model)
               .sort((a, b) => b[1].cost_usd - a[1].cost_usd)
               .map(([model, data]) => (
-                <div key={model} className="flex items-center justify-between py-2 px-3 rounded-xl bg-surface-800/50">
-                  <div className="flex items-center gap-3">
-                    <span className="text-sm font-medium">{model}</span>
-                    <span className="chip text-[10px]">{data.calls} calls</span>
+                <div key={model} className="flex items-center justify-between gap-3 py-2 px-3 rounded-xl bg-surface-800/50">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="text-sm font-medium truncate" title={model}>{model}</span>
+                    <span className="chip text-[10px] shrink-0">{data.calls} calls</span>
                   </div>
                   <div className="text-right">
                     <p className="text-sm font-medium">{formatSpend(data.cost_usd)}</p>
-                    <p className="text-xs text-surface-500">{data.tokens.toLocaleString()} tokens</p>
+                    <p className="text-xs text-surface-500">{`${data.tokens.toLocaleString()} tokens`}</p>
                   </div>
                 </div>
               ))}
@@ -556,6 +575,16 @@ function BudgetContent({ wsId }: { wsId: string }) {
       )}
 
       {/* Cost by Agent and User */}
+      {costBreakdown && monthly && (
+        <p className="text-xs text-surface-500" data-testid="budget-breakdown-reconciliation">
+          Breakdown window: calendar month in UTC, same as the headline.
+          Breakdown totals {costBreakdown.total_calls} calls and {formatSpend(costBreakdown.total_cost_usd)};
+          headline totals {monthly.total_calls} calls and {formatSpend(monthly.total_cost_usd)}.
+          {costBreakdown.total_calls === monthly.total_calls
+            ? ' They agree.'
+            : ' They were read moments apart, so a run finishing between the two reads moves one first.'}
+        </p>
+      )}
       {costBreakdown && ((costBreakdown.by_agent?.length ?? 0) > 0 || (costBreakdown.by_user?.length ?? 0) > 0) && (
         <div className="grid md:grid-cols-2 gap-6">
           <div className="glass-panel p-5">
@@ -567,12 +596,12 @@ function BudgetContent({ wsId }: { wsId: string }) {
               {(costBreakdown.by_agent ?? []).map((row) => (
                 <div key={row.agent_id} className="flex items-center justify-between py-2 px-3 rounded-xl bg-surface-800/50">
                   <div className="flex items-center gap-3">
-                    <span className="text-sm font-medium">{row.name || row.agent_id}</span>
+                    <span className="text-sm font-medium truncate" title={row.name || row.agent_id}>{row.name || row.agent_id}</span>
                     <span className="chip text-[10px]">{row.calls} calls</span>
                   </div>
                   <div className="text-right">
                     <p className="text-sm font-medium">{formatSpend(row.cost_usd)}</p>
-                    <p className="text-xs text-surface-500">{row.tokens.toLocaleString()} tokens</p>
+                    <p className="text-xs text-surface-500">{`${row.tokens.toLocaleString()} tokens`}</p>
                     <p className="text-xs text-surface-500">
                       {row.accepted_runs ?? 0} accepted ·{' '}
                       {row.cost_per_accepted_outcome_usd != null
@@ -593,12 +622,12 @@ function BudgetContent({ wsId }: { wsId: string }) {
               {(costBreakdown.by_user ?? []).map((row) => (
                 <div key={row.user_id} className="flex items-center justify-between py-2 px-3 rounded-xl bg-surface-800/50">
                   <div className="flex items-center gap-3">
-                    <span className="text-sm font-medium">{row.name || row.user_id}</span>
+                    <span className="text-sm font-medium truncate" title={row.name || row.user_id}>{row.name || row.user_id}</span>
                     <span className="chip text-[10px]">{row.calls} calls</span>
                   </div>
                   <div className="text-right">
                     <p className="text-sm font-medium">{formatSpend(row.cost_usd)}</p>
-                    <p className="text-xs text-surface-500">{row.tokens.toLocaleString()} tokens</p>
+                    <p className="text-xs text-surface-500">{`${row.tokens.toLocaleString()} tokens`}</p>
                   </div>
                 </div>
               ))}
@@ -633,12 +662,12 @@ function BudgetContent({ wsId }: { wsId: string }) {
                   {rows.map((row) => (
                     <div key={row.label} className="flex items-center justify-between py-2 px-3 rounded-xl bg-surface-800/50">
                       <div className="flex items-center gap-3 min-w-0">
-                        <span className="text-sm font-medium truncate">{row.name || row.label}</span>
+                        <span className="text-sm font-medium truncate" title={row.name || row.label}>{row.name || row.label}</span>
                         <span className="chip text-[10px]">{row.calls} calls</span>
                       </div>
                       <div className="text-right">
                         <p className="text-sm font-medium">{formatSpend(row.cost_usd)}</p>
-                        <p className="text-xs text-surface-500">{row.tokens.toLocaleString()} tokens</p>
+                        <p className="text-xs text-surface-500">{`${row.tokens.toLocaleString()} tokens`}</p>
                       </div>
                     </div>
                   ))}
@@ -676,8 +705,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
                     {cap.blocked && <span className="chip text-[10px] !text-red-300 !border-red-500/30">blocked</span>}
                   </div>
                   <div className="text-right">
-                    <p className="text-sm font-medium">{formatSpend(cap.spent)} / ${cap.limit}</p>
-                    <p className="text-xs text-surface-500">spent / limit</p>
+                    <p className="text-sm font-medium">{`${formatSpend(cap.spent)} spent / $${cap.limit} limit`}</p>
                   </div>
                 </div>
               ))}
@@ -699,8 +727,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
                     {cap.blocked && <span className="chip text-[10px] !text-red-300 !border-red-500/30">blocked</span>}
                   </div>
                   <div className="text-right">
-                    <p className="text-sm font-medium">{formatSpend(cap.spent)} / ${cap.limit}</p>
-                    <p className="text-xs text-surface-500">spent / limit</p>
+                    <p className="text-sm font-medium">{`${formatSpend(cap.spent)} spent / $${cap.limit} limit`}</p>
                   </div>
                 </div>
               ))}

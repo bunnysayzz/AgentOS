@@ -119,10 +119,18 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
   const { mutate: deleteSuite } = useMutation({
     mutationFn: (suiteId: string) =>
       api.delete(`/workspaces/${wsId}/evaluations/suites/${suiteId}`).then((r) => r.data),
-    onSuccess: (data, suiteId) => {
+    // Optimistic (#532): the suite row leaves at once instead of
+    // lingering until the delete plus refetch land; it returns if
+    // the delete fails.
+    onMutate: async (suiteId) => {
+      await qc.cancelQueries({ queryKey: keys.evalSuites(wsId) })
+      const previous = qc.getQueryData<EvalSuite[]>(keys.evalSuites(wsId))
       qc.setQueryData<EvalSuite[]>(keys.evalSuites(wsId), (old) =>
         (Array.isArray(old) ? old : []).filter((s) => s.id !== suiteId),
       )
+      return { previous }
+    },
+    onSuccess: (data, suiteId) => {
       qc.invalidateQueries({ queryKey: keys.evalSuites(wsId) })
       qc.invalidateQueries({ queryKey: keys.evalRuns(wsId, suiteId) })
       if (selectedSuiteId === suiteId) {
@@ -133,7 +141,10 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
       const runs = Number(data?.deleted_runs ?? 0)
       toast.success('Suite deleted', runs ? `Deleted with ${runs} run${runs === 1 ? '' : 's'}.` : 'The suite was deleted.')
     },
-    onError: (err: unknown) => toast.error('Failed to delete suite', apiErrorMessage(err)),
+    onError: (err: unknown, _suiteId, context) => {
+      if (context?.previous) qc.setQueryData(keys.evalSuites(wsId), context.previous)
+      toast.error('Failed to delete suite', apiErrorMessage(err))
+    },
   })
 
   const { mutateAsync: addTestCase, isPending: addingTc } = useMutation({

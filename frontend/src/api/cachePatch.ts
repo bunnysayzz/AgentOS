@@ -51,3 +51,20 @@ export function patchListCachesByPrefix<T>(
     Array.isArray(old) ? updater(old) : old,
   )
 }
+
+/** Prepend a just-started run to a cached executions list (#532).
+ * Invalidating alone left "No executions yet" on screen until the
+ * refetch landed, and forever when it failed: the run the user just
+ * started must be a row at once. Newest first, deduped by id. */
+export function prependRunToListCache<T extends { id: string }>(
+  qc: QueryClient,
+  queryKey: QueryKey,
+  row: T,
+): void {
+  qc.setQueryData<T[]>(queryKey, (old) => {
+    const list = Array.isArray(old) ? old : []
+    return list.some((r) => r.id === row.id)
+      ? list.map((r) => (r.id === row.id ? { ...r, ...row } : r))
+      : [row, ...list]
+  })
+}

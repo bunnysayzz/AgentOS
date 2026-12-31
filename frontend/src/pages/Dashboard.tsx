@@ -1001,7 +1001,7 @@ export default function Dashboard() {
           has gone stale, say so in the header so the totals never
           read as current when they are not (#455). */}
       {globalStatsQuery.isFetching && !isLoading ? (
-        <UpdatingBadge />
+        <UpdatingBadge onRetry={() => void globalStatsQuery.refetch()} />
       ) : globalStatsQuery.isStale ? (
         <button
           type="button"
@@ -1263,7 +1263,7 @@ export default function Dashboard() {
         <div className="space-y-6">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <p className="microlabel mb-1.5">demo workspace · {todayLong}</p>
+              <p className="microlabel mb-1.5">{`demo workspace · ${todayLong}`}</p>
               <h1 className="text-2xl font-bold tracking-tight text-surface-100">Try the demo workspace</h1>
               <p className="text-surface-400 text-sm mt-0.5">
                 {registrationClosed
@@ -1386,7 +1386,7 @@ export default function Dashboard() {
       {isAuthenticated && !showWelcome && (
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <p className="microlabel mb-1.5">dashboard · {todayLong}</p>
+            <p className="microlabel mb-1.5">{`dashboard · ${todayLong}`}</p>
             <h1 className="text-[32px] font-extrabold tracking-tight text-surface-100">Overview</h1>
             <p className="text-surface-400 text-sm mt-0.5">
               {established ? 'Here\'s what\'s happening across your studio.' : 'Finish setting up your studio.'}

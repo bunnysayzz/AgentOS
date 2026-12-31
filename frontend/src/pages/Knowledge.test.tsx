@@ -154,6 +154,29 @@ describe('Knowledge', () => {
     )
   })
 
+  it('long search shows progress, then results (#537)', async () => {
+    const user = userEvent.setup()
+    let resolveSearch: (value: unknown) => void = () => {}
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url.endsWith('/knowledge/search')) {
+        return new Promise((resolve) => { resolveSearch = resolve })
+      }
+      if (url.endsWith('/knowledge/documents')) return Promise.resolve({ data: { documents: [] } })
+      if (url.endsWith('/knowledge/embeddings')) {
+        return Promise.resolve({ data: { configured: false, available_providers: [], embedded_chunks: 0, total_chunks: 0 } })
+      }
+      return Promise.resolve({ data: {} })
+    })
+    renderKnowledge()
+    await user.type(screen.getByTestId('knowledge-search-input'), 'refund')
+    await user.click(screen.getByTestId('knowledge-search'))
+    expect(await screen.findByTestId('knowledge-search-progress')).toHaveTextContent(/Searching your documents/)
+    expect(screen.getByTestId('knowledge-search')).toHaveTextContent('Searching...')
+    resolveSearch({ data: { citations: [], sufficient: false } })
+    expect(await screen.findByTestId('knowledge-no-citations')).toBeInTheDocument()
+    expect(screen.queryByTestId('knowledge-search-progress')).not.toBeInTheDocument()
+  })
+
   it('clears search citations when a document is deleted (#455)', async () => {
     const user = userEvent.setup()
     ;(api.get as any).mockImplementation((url: string) => {

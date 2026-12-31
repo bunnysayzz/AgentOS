@@ -1665,7 +1665,11 @@ async def list_workspace_executions(
     Each row carries its workflow name so the Execution Graphs picker can
     show what ran without a second lookup per row.
     """
-    workflows, _ = await list_workspace_workflows(db, workspace_id, page=1, page_size=100)
+    # Every workflow, not the first 100 by updated_at (#538): a run
+    # of an older workflow was omitted from the graphs picker even
+    # though it was the newest execution in the workspace. The list
+    # helper already loads all rows before slicing.
+    workflows, _ = await list_workspace_workflows(db, workspace_id, page=1, page_size=100000)
     rows: list[dict] = []
     for wf in workflows:
         wf_rows, _ = await list_executions(db, str(wf["id"]), page=1, page_size=page_size)

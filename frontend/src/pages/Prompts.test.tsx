@@ -336,6 +336,11 @@ describe('Prompts draft publish (#518, #519)', () => {
     expect(await screen.findByText('Current Version (v2)')).toBeInTheDocument()
     expect(screen.getByText('Live version v2')).toBeInTheDocument()
     expect(screen.getByTestId('draft-field-content')).toHaveValue('Review this diff strictly.')
+    // Content and history move with the header (#532): v2 must not
+    // read as empty, and its history row must not lag the publish.
+    expect(screen.getByText('Review this diff strictly.')).toBeInTheDocument()
+    expect(screen.queryByText(/no content yet/)).not.toBeInTheDocument()
+    expect(screen.getByText('Published from draft')).toBeInTheDocument()
     expect(screen.getByText('No draft')).toBeInTheDocument()
     expect(screen.getByTestId('draft-publish')).toBeDisabled()
 
@@ -431,4 +436,41 @@ describe('Prompts list fallback', () => {
     expect(screen.getByRole('button', { name: /try again/i })).toBeInTheDocument()
     expect(fetchPrompts).toHaveBeenCalledTimes(1)
   }, 15000)
+})
+
+describe('Prompts label rollback feedback (#537)', () => {
+  beforeEach(() => {
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: false, is_superuser: false, email_verified: true } as never })
+    queryClient.clear()
+    vi.clearAllMocks()
+    ;(fetchPrompts as any).mockResolvedValue([
+      { ...promptList[0], labels: { production: 1 } },
+    ])
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'owner' } })
+      if (url === '/prompts/p1/versions') return Promise.resolve({ data: [{ id: 'v1', version: 1, content: 'Review this diff: {{diff}}', commit_message: 'Initial version', created_at: '2026-08-02T10:00:00Z' }] })
+      if (url === '/prompts/p1/versions/1') return Promise.resolve({ data: { id: 'v1', version: 1, content: 'Review this diff: {{diff}}', commit_message: 'Initial version', created_at: '2026-08-02T10:00:00Z' } })
+      if (url === '/prompts/p1/draft') return Promise.resolve({ data: { has_draft: false, draft: null, live: { content: 'Review this diff: {{diff}}' }, changes: [], live_version: 1, stale_base: false } })
+      return Promise.resolve({ data: [] })
+    })
+    ;(api.post as any).mockImplementation((url: string) => {
+      if (url === '/prompts/p1/labels/production/rollback') {
+        return Promise.reject({ response: { status: 400, data: { detail: 'No previous production version to roll back to' } } })
+      }
+      return Promise.resolve({ data: {} })
+    })
+  })
+
+  it('rollback with no previous version says so inline, not silently', async () => {
+    const user = userEvent.setup()
+    renderPrompts()
+    await user.click(await screen.findByText('Code Review Notes'))
+    const chip = await screen.findByTestId('prompt-label-production')
+    expect(chip).toHaveTextContent('production: v1')
+    await user.click(screen.getByRole('button', { name: /roll back/i }))
+    const error = await screen.findByTestId('prompt-label-error')
+    expect(error).toHaveTextContent('No previous production version to roll back to')
+    expect(screen.getByTestId('prompt-label-production')).toHaveTextContent('production: v1')
+  })
 })

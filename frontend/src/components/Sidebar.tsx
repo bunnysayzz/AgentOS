@@ -629,7 +629,7 @@ export default function Sidebar() {
             the approvals badge appears), and browser scroll
             anchoring answered by shifting scrollTop, so the nav
             jumped between pages. Position is ours to keep. */}
-        <nav ref={navRef} className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain py-3 px-2 pb-6 space-y-4 [scrollbar-gutter:stable] [overflow-anchor:none]">
+        <nav ref={navRef} aria-label="Main" data-testid="sidebar-nav" className="sidebar-nav flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain py-3 px-2 pb-6 space-y-4 [scrollbar-gutter:stable] [overflow-anchor:none] [scrollbar-width:thin]">
           {shownSections.map((section) => (
             <div key={section.label}>
               {/* Label stays in the DOM when collapsed, just
@@ -674,8 +674,11 @@ export default function Sidebar() {
         </nav>
         </div>
 
-        {/* Footer */}
-        <div className={cn('border-t border-surface-700/30 py-3 flex-shrink-0', collapsed ? 'px-2' : 'px-3')}>
+        {/* Footer: a plain flex row after the scrolling nav, never
+            positioned over it (#534). It caps its own height and
+            scrolls internally on short windows so it can never
+            squeeze the nav to nothing or interleave with it. */}
+        <div data-testid="sidebar-footer" className={cn('border-t border-surface-700/30 py-3 flex-shrink-0 max-h-[45dvh] overflow-y-auto', collapsed ? 'px-2' : 'px-3')}>
           {/* Local mode: the local user is always signed in, so the guest
               "Sign in to save your work" card and the Sign in / Create
               account buttons never render. There is also nothing to sign
@@ -718,8 +721,12 @@ export default function Sidebar() {
             </>
           ) : (
             <div className={cn('space-y-1.5', collapsed && 'flex flex-col items-center')}>
+              {/* Hide on short windows, not narrow ones (#534):
+                  max-[700px] is a width query, so the guest box
+                  stayed and ate nav height exactly when height
+                  was scarce, covering the lower sections. */}
               {!collapsed && (
-                <div className="px-3 py-2.5 rounded-xl bg-primary-500/5 border border-primary-500/15 max-[700px]:hidden">
+                <div data-testid="sidebar-guest-box" className="px-3 py-2.5 rounded-xl bg-primary-500/5 border border-primary-500/15 [@media(max-height:700px)]:hidden">
                   <p className="text-xs font-semibold text-primary-400">Guest mode</p>
                   <p className="text-[11px] text-surface-500 mt-0.5 leading-snug">
                     Explore freely. Sign in to save your work.

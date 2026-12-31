@@ -96,6 +96,28 @@ export function afterLayoutSettles(cb: () => void): () => void {
   }
 }
 
+/** Fit padding in px (#535). Percentage padding shrank with the
+ * pane, so on first open the trigger node at the left edge sat
+ * clipped under the palette edge. A fixed 64px left reserve keeps
+ * the first node fully inside at every pane width. The minimap
+ * variant also reserves its corner plus the attribution line
+ * under it, so fitted nodes never land under either. */
+export function canvasFitPadding(minimapOpen: boolean) {
+  return minimapOpen
+    ? { top: 48, left: 64, right: 212, bottom: 168 }
+    : { top: 48, left: 64, right: 64, bottom: 48 }
+}
+
+/** React Flow only fits measured nodes; fitting before measurement
+ * drops unmeasured nodes from the bounds and the viewport lands
+ * clipped (#535). The fit waits for every node to report a size. */
+export function allNodesMeasured(
+  nodes: { measured?: { width?: number; height?: number } }[],
+): boolean {
+  return nodes.length > 0 && nodes.every((n) => (n.measured?.width ?? 0) > 0 && (n.measured?.height ?? 0) > 0)
+}
+
+
 /** Where a palette click-add lands (#453): centred on the visible
  * viewport, cascading around the centre (centre, one row up, one
  * row down, ...) instead of stepping down from the centre, which
@@ -456,9 +478,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   // every fitted graph for nothing.
   const fitViewToGraph = useCallback(() => {
     reactFlow.fitView({
-      padding: minimapOpen
-        ? { top: '10%', left: '10%', right: 196, bottom: 140 }
-        : { top: '8%', left: '8%', right: '8%', bottom: '8%' },
+      padding: canvasFitPadding(minimapOpen),
       maxZoom: 1.1,
       minZoom: 0.6,
     })
@@ -557,12 +577,29 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   // reschedules it for the newer graph.
   useEffect(() => {
     if (!fitOnNextNodesRef.current) return
-    const cancel = afterLayoutSettles(() => {
-      fitOnNextNodesRef.current = false
-      fitViewToGraph()
-    })
-    return cancel
-  }, [nodes, fitViewToGraph])
+    let frames = 0
+    let raf = 0
+    let cancelled = false
+    const tryFit = () => {
+      if (cancelled) return
+      frames += 1
+      // Bounded wait for measurement (#535): fitting unmeasured
+      // nodes clipped the trigger on first open. After about a
+      // second, fit anyway rather than never fitting.
+      if (allNodesMeasured(reactFlow.getNodes()) || frames > 60) {
+        fitOnNextNodesRef.current = false
+        fitViewToGraph()
+        return
+      }
+      raf = requestAnimationFrame(tryFit)
+    }
+    const cancel = afterLayoutSettles(tryFit)
+    return () => {
+      cancelled = true
+      cancelAnimationFrame(raf)
+      cancel()
+    }
+  }, [nodes, fitViewToGraph, reactFlow])
 
   const {
     data: registry,
@@ -1107,7 +1144,9 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   // selection-change effect also opened it for palette picks, and
   // the overlay pan then pushed existing nodes under the palette
   // and minimap, so programmatic selection stays panel-free.
-  const minimapClearance = testDrawerOpen ? 336 : inspectorOverlayOpen ? 336 : 0
+  // The run drawer is a flex sibling now (#535), so only the
+  // floating inspector can cover the minimap corner.
+  const minimapClearance = inspectorOverlayOpen ? 336 : 0
   const minimapStyle = minimapClearance > 0 ? { right: minimapClearance } : undefined
 
   // When the inspector floats as an overlay (narrow canvas), a node
@@ -1238,6 +1277,17 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
     [toDag, patchPinData],
   )
 
+  // Opening the run drawer closes the inspector overlay (#535):
+  // below lg both are overlays on the right edge and stacked, the
+  // drawer covering the inspector. At lg and up the drawer is a
+  // flex sibling and the inspector overlay clears it by margin.
+  const openTestDrawer = useCallback(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setInspectorOpen(false)
+    }
+    setTestDrawerOpen(true)
+  }, [])
+
   const debugRun = useCallback(() => {
     if (!activeExecution) return
     const input =
@@ -1245,8 +1295,8 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
         ? (activeExecution.input_data as Record<string, unknown>)
         : {}
     setDebug({ executionId: activeExecution.id, input })
-    setTestDrawerOpen(true)
-  }, [activeExecution])
+    openTestDrawer()
+  }, [activeExecution, openTestDrawer])
 
   // The finished execution the inspector can re-run from: the watched
   // one, once terminal. It carries the per-node outputs the pin action
@@ -1412,7 +1462,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           )}
           <button
             type="button"
-            onClick={() => setTestDrawerOpen(true)}
+            onClick={openTestDrawer}
             disabled={readOnly || validationErrors.length > 0}
             className="btn-secondary flex items-center gap-1.5 h-9 px-3 text-[13px] disabled:opacity-50"
             title={validationErrors.length > 0 ? firstError : 'Run this workflow with test input'}
@@ -1581,6 +1631,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           nodeTypes={registry || []}
           onPick={pickFromPalette}
           disabled={runMode || readOnly}
+          readOnly={readOnly}
           overlayOpen={paletteOpen}
           onCloseOverlay={() => setPaletteOpen(false)}
           loading={registryLoading}
@@ -1605,6 +1656,12 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             nodesDraggable={!readOnly}
             nodesConnectable={!readOnly}
             onNodeClick={(_, node) => {
+              // Below lg the inspector overlay and the run drawer
+              // share the right edge (#535): picking a node swaps
+              // to the inspector instead of stacking them.
+              if (testDrawerOpen && typeof window !== 'undefined' && window.innerWidth < 1024) {
+                setTestDrawerOpen(false)
+              }
               selectNode(node.id)
               // On a narrow screen the inspector is an overlay: tapping
               // a node opens it so the selection is editable.
@@ -1623,9 +1680,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             // nodes are unreadable pills. Padding reserves the
             // minimap corner only while the minimap is open.
             fitViewOptions={{
-              padding: minimapOpen
-                ? { top: '10%', left: '10%', right: 196, bottom: 140 }
-                : { top: '8%', left: '8%', right: '8%', bottom: '8%' },
+              padding: canvasFitPadding(minimapOpen),
               maxZoom: isEmptyCanvas ? 1 : 1.1,
               minZoom: 0.6,
             }}
@@ -1671,7 +1726,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             type="button"
             onClick={() => setMinimapOpen((open) => !open)}
             aria-expanded={minimapOpen}
-            className={`absolute right-3 z-10 max-lg:hidden rounded-lg border border-surface-600 bg-surface-900/90 px-2.5 py-1.5 text-xs text-surface-300 hover:text-surface-100 ${minimapOpen ? 'bottom-[152px]' : 'bottom-3'}`}
+            className={`absolute right-3 z-10 max-lg:hidden rounded-lg border border-surface-600 bg-surface-900/90 px-2.5 py-1.5 text-xs text-surface-300 hover:text-surface-100 ${minimapOpen ? 'bottom-[176px]' : 'bottom-8'}`}
             style={minimapClearance > 0 ? { right: minimapClearance + 12 } : undefined}
           >
             {minimapOpen ? 'Hide minimap' : 'Minimap'}
@@ -1693,32 +1748,38 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
                 >
                   Start from a template
                 </button>
-                <span className="text-surface-500">or drag a node from the palette</span>
+                <span className="text-surface-500">{readOnly ? 'Sign in with an editing role to add nodes.' : 'or drag a node from the palette'}</span>
               </div>
             </div>
           )}
-          {testDrawerOpen && (
-            <TestDrawer
-              wsId={wsId}
-              workflow={workflow}
-              lastInput={
-                lastRun?.input_data && typeof lastRun.input_data === 'object' && !Array.isArray(lastRun.input_data)
-                  ? (lastRun.input_data as Record<string, unknown>)
-                  : null
-              }
-              debug={debug}
-              onClose={() => {
-                // Closing the drawer keeps the debug pin: the user closes
-                // it to fix the node, then reopens it to re-run against
-                // the same pinned input. Only "Unpin input" clears it.
-                setTestDrawerOpen(false)
-              }}
-              onRunStarted={startWatching}
-              onClearDebug={() => setDebug(null)}
-              readOnly={readOnly}
-            />
-          )}
         </div>
+        {/* Run drawer as a flex sibling of the canvas pane (#535):
+            absolutely positioned inside the pane it covered the
+            inspector overlay on narrow screens. As a sibling it
+            shrinks the pane instead of overlapping anything; the
+            lg to 1400px margin clears the floating inspector. */}
+        {testDrawerOpen && (
+          <TestDrawer
+            wsId={wsId}
+            workflow={workflow}
+            lastInput={
+              lastRun?.input_data && typeof lastRun.input_data === 'object' && !Array.isArray(lastRun.input_data)
+                ? (lastRun.input_data as Record<string, unknown>)
+                : null
+            }
+            debug={debug}
+            onClose={() => {
+              // Closing the drawer keeps the debug pin: the user closes
+              // it to fix the node, then reopens it to re-run against
+              // the same pinned input. Only "Unpin input" clears it.
+              setTestDrawerOpen(false)
+            }}
+            onRunStarted={startWatching}
+            onClearDebug={() => setDebug(null)}
+            readOnly={readOnly}
+            className={inspectorOverlayOpen ? 'lg:max-[1400px]:mr-80' : undefined}
+          />
+        )}
         {/* The inspector is wrapped on its own so a bad panel can never
             take the whole canvas down again: a crash here used to
             unmount the app and drop unsaved nodes and bindings. */}

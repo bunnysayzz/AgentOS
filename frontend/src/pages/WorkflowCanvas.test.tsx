@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
-import WorkflowCanvas, { afterLayoutSettles, canvasRunErrorMessage, paletteAddPosition } from './WorkflowCanvas'
+import WorkflowCanvas, { afterLayoutSettles, allNodesMeasured, canvasFitPadding, canvasRunErrorMessage, paletteAddPosition } from './WorkflowCanvas'
 import { jsonFieldPlaceholder } from '@/components/canvas/NodeInspector'
 import { workflowRunErrorMessage } from './WorkflowDetail'
 import ConfirmDialog from '@/components/ConfirmDialog'
@@ -717,5 +717,27 @@ describe('workflow run and placement (#453)', () => {
     expect(jsonFieldPlaceholder('switch', 'cases', 'array')).toContain('expression')
     expect(jsonFieldPlaceholder('agent', 'tools_requiring_approval', 'array')).toBe('["tool-id"]')
     expect(jsonFieldPlaceholder('loop', 'nodes', 'array')).toBe('[]')
+  })
+})
+
+
+describe('canvas fit on open (#535)', () => {
+  it('reserves fixed left padding so the trigger is not clipped', () => {
+    expect(canvasFitPadding(false).left).toBeGreaterThanOrEqual(64)
+    expect(canvasFitPadding(true).left).toBeGreaterThanOrEqual(64)
+    // Minimap corner plus attribution stay clear of fitted nodes.
+    expect(canvasFitPadding(true).right).toBeGreaterThan(168)
+    expect(canvasFitPadding(true).bottom).toBeGreaterThan(112)
+  })
+
+  it('waits for measured nodes before fitting', () => {
+    expect(allNodesMeasured([])).toBe(false)
+    expect(allNodesMeasured([{ measured: { width: 180, height: 60 } }, {}])).toBe(false)
+    expect(
+      allNodesMeasured([
+        { measured: { width: 180, height: 60 } },
+        { measured: { width: 180, height: 60 } },
+      ]),
+    ).toBe(true)
   })
 })

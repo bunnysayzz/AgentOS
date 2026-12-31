@@ -160,6 +160,7 @@ describe('Settings - one surface, tabbed', () => {
     renderSettings('/settings?tab=admin')
     expect(await screen.findByText('Danger Zone')).toBeInTheDocument()
     expect(screen.queryByRole('tab', { name: 'Admin' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('settings-tab-notice')).toBeInTheDocument()
   })
 
   it('has no Admin tab for superusers either - Admin lives on its own page now', async () => {
@@ -171,9 +172,29 @@ describe('Settings - one surface, tabbed', () => {
     expect(screen.queryByRole('tab', { name: 'Admin' })).not.toBeInTheDocument()
   })
 
-  it('falls back to Profile for an unknown tab', async () => {
+  it('falls back to Profile for an unknown tab, with a notice, never silently (#531)', async () => {
     renderSettings('/settings?tab=nope')
     expect(await screen.findByText('Danger Zone')).toBeInTheDocument()
+    expect(screen.getByTestId('settings-tab-notice')).toHaveTextContent(
+      'The "nope" settings tab is not available for your account, so Profile is shown instead.',
+    )
+  })
+
+  it('shows the Email tab for a signed-in non-superuser (#531)', async () => {
+    // The default fixture user is not a superuser: the tab used to
+    // be superuser-gated, so it vanished on live for the owner.
+    renderSettings()
+    expect(await screen.findByRole('tab', { name: 'Email' })).toBeInTheDocument()
+    expect(screen.queryByTestId('settings-tab-notice')).not.toBeInTheDocument()
+  })
+
+  it('hides the Email tab for guests and says so on a deep link (#531)', async () => {
+    useAuthStore.setState({ accessToken: '', isAuthenticated: false, user: null })
+    renderSettings('/settings?tab=email')
+    expect(await screen.findByTestId('settings-tab-notice')).toHaveTextContent(
+      'The "email" settings tab is not available for your account, so Profile is shown instead.',
+    )
+    expect(screen.queryByRole('tab', { name: 'Email' })).not.toBeInTheDocument()
   })
 
   it('switching tabs changes the panel', async () => {

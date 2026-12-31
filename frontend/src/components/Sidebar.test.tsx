@@ -435,6 +435,39 @@ describe('Sidebar brand link', () => {
     expect(nav.className).toContain('[scrollbar-gutter:stable]')
   })
 
+  it('Artifacts and Trash have distinct icons, footer in flow below nav (#534)', async () => {
+    renderSidebar()
+    const artifacts = await screen.findByRole('link', { name: 'Artifacts' })
+    const trash = await screen.findByRole('link', { name: 'Trash' })
+    const aGlyph = artifacts.querySelector('svg')?.innerHTML
+    const tGlyph = trash.querySelector('svg')?.innerHTML
+    expect(aGlyph).toBeTruthy()
+    expect(tGlyph).toBeTruthy()
+    expect(aGlyph).not.toBe(tGlyph)
+    // Footer is a sibling after the scrolling nav, never inside or
+    // over it, and caps its height on short windows.
+    const nav = screen.getByTestId('sidebar-nav')
+    const footer = screen.getByTestId('sidebar-footer')
+    expect(nav.contains(footer)).toBe(false)
+    expect(nav.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(footer.className).toContain('max-h-[45dvh]')
+    expect(nav.className).toContain('sidebar-nav')
+  })
+
+  it('guest box hides on short windows by height, not width (#534)', async () => {
+    useAuthStore.setState({
+      accessToken: null, refreshToken: null, user: null,
+      isAuthenticated: false, justSignedIn: false, signedInAt: null,
+    })
+    renderSidebar()
+    const box = await screen.findByTestId('sidebar-guest-box')
+    expect(box.className).toContain('[@media(max-height:700px)]:hidden')
+    expect(box.className).not.toContain('max-[700px]:hidden')
+    // In flow inside the footer, not overlaying the nav.
+    expect(screen.getByTestId('sidebar-footer').contains(box)).toBe(true)
+    expect(screen.getByTestId('sidebar-nav').contains(box)).toBe(false)
+  })
+
   it('restores the nav scroll position after a remount (#519)', async () => {
     const first = renderSidebar()
     const agents = await screen.findByRole('link', { name: 'Agents' })

@@ -92,6 +92,8 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
   const [preview, setPreview] = useState<Preview | null>(null)
   const [query, setQuery] = useState('')
   const [citations, setCitations] = useState<Citation[] | null>(null)
+  const [searchError, setSearchError] = useState('')
+  const [searchElapsed, setSearchElapsed] = useState(0)
   const [openDoc, setOpenDoc] = useState<string | null>(null)
   const [embedProvider, setEmbedProvider] = useState('')
   const [embedModel, setEmbedModel] = useState('')
@@ -249,9 +251,26 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
           { params: { q: query } },
         )
         .then((r) => r.data),
+    onMutate: () => { setSearchError(''); setSearchElapsed(0) },
     onSuccess: (data) => setCitations(data.citations),
-    onError: (err: unknown) => toast.error('Search failed', apiErrorMessage(err)),
+    onError: (err: unknown) => {
+      const message = apiErrorMessage(err)
+      setSearchError(message)
+      toast.error('Search failed', message)
+    },
   })
+  // Search progress (#537): a semantic search can run 10s or more
+  // with the button as the only sign anything is happening. Count
+  // the seconds out loud while it runs.
+  useEffect(() => {
+    if (!search.isPending) return
+    const started = Date.now()
+    const timer = window.setInterval(
+      () => setSearchElapsed(Math.floor((Date.now() - started) / 1000)),
+      500,
+    )
+    return () => window.clearInterval(timer)
+  }, [search.isPending])
 
   const onFile = async (file: File | undefined) => {
     if (!file) return
@@ -419,10 +438,22 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
             disabled={!query.trim() || search.isPending}
             onClick={() => search.mutate()}
             data-testid="knowledge-search"
+            aria-busy={search.isPending}
           >
-            Search
+            {search.isPending ? 'Searching...' : 'Search'}
           </button>
         </div>
+        {search.isPending && (
+          <p role="status" data-testid="knowledge-search-progress" className="flex items-center gap-2 text-sm text-surface-400">
+            <span className="w-3.5 h-3.5 border-2 border-surface-500/40 border-t-surface-300 rounded-full animate-spin" aria-hidden="true" />
+            Searching your documents{searchElapsed > 0 ? `, ${searchElapsed}s so far` : ''}. Semantic search can take a few seconds.
+          </p>
+        )}
+        {searchError && !search.isPending && (
+          <p role="alert" data-testid="knowledge-search-error" className="text-sm text-red-300">
+            Search failed: {searchError}
+          </p>
+        )}
         {citations !== null && citations.length === 0 && (
           <p className="text-sm text-surface-500" data-testid="knowledge-no-citations">
             No matching source. An agent would say the sources are insufficient
