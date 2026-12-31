@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { boundRefName, type RefOptions } from './refOptions'
+import { boundRefName, pickerPlaceholder, type RefOptions } from './refOptions'
 
 const OPTIONS: RefOptions = {
   agent: [{ id: 'a1', name: 'Web Researcher' }],
@@ -20,5 +20,14 @@ describe('boundRefName', () => {
     expect(boundRefName('agent', {}, OPTIONS)).toBeNull()
     expect(boundRefName('agent', { agent_id: 'gone' }, OPTIONS)).toBeNull()
     expect(boundRefName('condition', { expression: {} }, OPTIONS)).toBeNull()
+  })
+})
+
+describe('pickerPlaceholder (#536)', () => {
+  it('uses an before vowel kinds, a otherwise', () => {
+    expect(pickerPlaceholder('agent')).toBe('Pick an agent…')
+    expect(pickerPlaceholder('orchestrator')).toBe('Pick an orchestrator…')
+    expect(pickerPlaceholder('tool')).toBe('Pick a tool…')
+    expect(pickerPlaceholder('team')).toBe('Pick a team…')
   })
 })

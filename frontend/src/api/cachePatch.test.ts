@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { QueryClient } from '@tanstack/react-query'
-import { patchListCachesByPrefix, removeFromListCache, upsertInListCache } from './cachePatch'
+import { patchListCachesByPrefix, prependRunToListCache, removeFromListCache, upsertInListCache } from './cachePatch'
 
 describe('cachePatch (#499)', () => {
   it('removes and upserts list rows at once', () => {
@@ -14,6 +14,24 @@ describe('cachePatch (#499)', () => {
       { id: 'b', name: 'B2' },
       { id: 'c' },
     ])
+  })
+
+  it('prepends a just-started run and dedupes by id (#532)', () => {
+    const qc = new QueryClient()
+    qc.setQueryData(['wf-executions', 'w1'], [{ id: 'old', status: 'completed' }])
+    prependRunToListCache(qc, ['wf-executions', 'w1'], { id: 'new', status: 'running' })
+    expect(qc.getQueryData(['wf-executions', 'w1'])).toEqual([
+      { id: 'new', status: 'running' },
+      { id: 'old', status: 'completed' },
+    ])
+    prependRunToListCache(qc, ['wf-executions', 'w1'], { id: 'new', status: 'completed' })
+    expect(qc.getQueryData(['wf-executions', 'w1'])).toEqual([
+      { id: 'new', status: 'completed' },
+      { id: 'old', status: 'completed' },
+    ])
+    // No cache yet: the row still lands instead of fake-empty.
+    prependRunToListCache(qc, ['wf-executions', 'w2'], { id: 'only', status: 'running' })
+    expect(qc.getQueryData(['wf-executions', 'w2'])).toEqual([{ id: 'only', status: 'running' }])
   })
 
   it('patches every cached search term under a prefix', () => {

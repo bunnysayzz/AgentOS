@@ -45,8 +45,7 @@ function preflight(overrides: Record<string, unknown> = {}) {
   }
 }
 
-function renderDrawer(props: Record<string, unknown> = {}) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function renderDrawer(props: Record<string, unknown> = {}, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return render(
     <QueryClientProvider client={client}>
       <TestDrawer
@@ -180,6 +179,21 @@ describe('TestDrawer', () => {
     expect(executeCanvasWorkflow).toHaveBeenCalledWith(
       expect.any(String), expect.objectContaining({ input_data: { input: 'Customer asks for a refund' } }), expect.anything(),
     )
+  })
+
+  it('a started test run lands in the executions cache at once (#532)', async () => {
+    const user = userEvent.setup()
+    mockRunOk()
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData(['wf-executions', 'wf-1'], [])
+    renderDrawer({}, client)
+    await waitFor(() => expect(screen.getByTestId('test-drawer-preflight')).toBeInTheDocument())
+    await user.type(screen.getByTestId('test-drawer-input'), 'hello')
+    await user.click(screen.getByTestId('test-drawer-run'))
+    await waitFor(() => {
+      const rows = client.getQueryData<Array<{ id: string; status: string }>>(['wf-executions', 'wf-1'])
+      expect(rows?.[0]?.id).toBe('exec-1')
+    })
   })
 
   it('JSON mode still sends the object as-is', async () => {

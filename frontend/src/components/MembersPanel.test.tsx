@@ -3,7 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import MembersPanel from './MembersPanel'
+import MembersPanel, { inviteEmailError } from './MembersPanel'
 import { useAuthStore } from '@/stores/authStore'
 
 vi.mock('@/services/api', () => ({
@@ -48,6 +48,29 @@ describe('MembersPanel', () => {
     expect(screen.queryByText(/Pending invites \(0\)/)).not.toBeInTheDocument()
     expect(screen.queryByText(/No members yet/)).not.toBeInTheDocument()
     expect(screen.queryByText(/No pending invites/)).not.toBeInTheDocument()
+  })
+
+  it('invalid invite email gets an inline error, no silent disabled button (#537)', async () => {
+    expect(inviteEmailError('not-an-email')).toMatch(/does not look like an email/)
+    expect(inviteEmailError('a@b')).toMatch(/does not look like an email/)
+    expect(inviteEmailError('ada@example.com')).toBe('')
+    const user = userEvent.setup()
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url.endsWith('/members')) return Promise.resolve({ data: [{ user_id: 'u-owner', role: 'owner', username: 'owner', email: 'o@b.com' }] })
+      if (url.endsWith('/team/invites')) return Promise.resolve({ data: [] })
+      if (url.endsWith('/transfer')) return Promise.resolve({ data: { transfer: null } })
+      return Promise.resolve({ data: [] })
+    })
+    renderPanel()
+    const input = await screen.findByLabelText('Invite email')
+    await user.type(input, 'not-an-email')
+    const button = screen.getByRole('button', { name: /create invite link/i })
+    expect(button).toBeEnabled()
+    await user.click(button)
+    const error = await screen.findByRole('alert')
+    expect(error).toHaveTextContent(/does not look like an email address/)
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(api.post).not.toHaveBeenCalled()
   })
 
   it('clears the one-time invite link when that invite is revoked (#455)', async () => {

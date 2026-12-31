@@ -19,4 +19,8 @@ export function invalidateSpend(qc: QueryClient, wsId?: string | null): void {
   qc.invalidateQueries({ queryKey: keys.recentExecutions(wsId ?? null) })
   qc.invalidateQueries({ queryKey: keys.telemetryStats(wsId ?? null) })
   qc.invalidateQueries({ queryKey: keys.workspaceStats(wsId ?? null) })
+  // A finished run is also a new Review Queue row (#532): without
+  // this the queue kept its pre-run count until a manual refresh.
+  qc.invalidateQueries({ queryKey: keys.qualityAnnotationsPrefix(wsId ?? null) })
+  qc.invalidateQueries({ queryKey: keys.qualitySummary(wsId ?? null) })
 }

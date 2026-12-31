@@ -238,7 +238,7 @@ export default function Logs() {
             </div>
           )}
           <p className="text-xs text-surface-500">
-            Latest {events.length} matching events, newest first, with dates. The Events 24h counter above counts only the last 24 hours, so it can be smaller than this table.
+            {`Latest ${events.length} matching events, newest first, with dates. The Events 24h counter above counts only the last 24 hours, so it can be smaller than this table.`}
           </p>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">

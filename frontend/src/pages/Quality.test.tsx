@@ -78,7 +78,7 @@ describe('Quality Review Queue', () => {
   it('shows pending count, annotation controls, online eval and alert rules', async () => {
     renderPage()
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Review Queue')
-    await waitFor(() => expect(screen.getByTestId('pending-count')).toHaveTextContent('1 pending'))
+    await waitFor(() => expect(screen.getByTestId('pending-count')).toHaveTextContent('1 awaiting review (1 assigned, 0 unassigned)'))
     expect(await screen.findByText('What is the refund window?')).toBeInTheDocument()
     expect(screen.getByText(/Prompt production v2/)).toBeInTheDocument()
     expect(screen.getByText(/Judge 0.90/)).toBeInTheDocument()
@@ -99,6 +99,36 @@ describe('Quality Review Queue', () => {
         { verdict: 'down', note: 'Wrong window' },
       )
     })
+  })
+
+  it('count agrees with rows when runs are unassigned, not 0 pending above them (#532)', async () => {
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url.endsWith('/quality/annotations')) {
+        return Promise.resolve({ data: {
+          items: [{ ...queueItem, annotation: null }],
+          pending_count: 0, unassigned_count: 51,
+        } })
+      }
+      if (url.endsWith('/members')) return Promise.resolve({ data: [{ user_id: 'user-1', username: 'testuser', role: 'owner' }] })
+      if (url === '/workspaces/ws-1') return Promise.resolve({ data: { role: 'owner' } })
+      return Promise.resolve({ data: [] })
+    })
+    renderPage()
+    await waitFor(() => expect(screen.getByTestId('pending-count'))
+      .toHaveTextContent('51 awaiting review (0 assigned, 51 unassigned)'))
+  })
+
+  it('disable flips the rule to Off at once with feedback, delete removes the row at once (#532, #537)', async () => {
+    ;(api.patch as any).mockImplementation(() => new Promise(() => {}))
+    ;(api.delete as any).mockImplementation(() => new Promise(() => {}))
+    renderPage()
+    expect(await screen.findByText('Daily cost')).toBeInTheDocument()
+    expect(screen.getByText('On')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Disable' }))
+    await waitFor(() => expect(screen.getByText('Off')).toBeInTheDocument())
+    expect(screen.getByRole('button', { name: 'Enable' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /delete daily cost/i }))
+    await waitFor(() => expect(screen.queryByText('Daily cost')).not.toBeInTheDocument())
   })
 
   it('guests see the sign-in reason, not write forms', async () => {

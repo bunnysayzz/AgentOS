@@ -28,6 +28,7 @@ import { apiErrorMessage, type ExecutionGraph, type WorkflowExecution } from '@/
 import { isAbortOrTimeoutError } from '@/utils/apiError'
 import { keys } from '@/api/keys'
 import { invalidateSpend } from '@/api/invalidateSpend'
+import { prependRunToListCache } from '@/api/cachePatch'
 import { formatCostUsd } from '../utils/cost'
 
 export interface WF {
@@ -151,6 +152,20 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
   })
 
   const invalidateExecs = () => { qc.invalidateQueries({ queryKey: keys.wfExecutions(workflowId) }); invalidateSpend(qc, wsId) }
+  // The started execution is a row at once (#532), not after the
+  // refetch: Executions said "No executions yet" right after a run
+  // whenever that refetch was slow. Invalidate still reconciles.
+  const noteExecutionStarted = (execution: WorkflowExecution) => {
+    if (execution?.id) {
+      prependRunToListCache<WorkflowExecution>(qc, keys.wfExecutions(workflowId), {
+        ...execution,
+        workflow_id: execution.workflow_id ?? String(workflowId),
+        status: execution.status === 'pending' ? 'running' : execution.status,
+        created_at: execution.created_at ?? new Date().toISOString(),
+      })
+    }
+    invalidateExecs()
+  }
 
   // Async completion (#446): spend lands when the background run
   // finishes, not when it starts. Watch polled executions move into
@@ -195,7 +210,7 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
   const { mutate: testRun, isPending: testing } = useMutation({
     mutationFn: () => startExecution({ input_data: { test_run: true }, is_test: true }),
     onSuccess: (execution) => {
-      invalidateExecs()
+      noteExecutionStarted(execution)
       setTab('executions')
       setSelectedExecId(execution.id)
       toast.success('Test run started', 'Watch the live graph below as nodes complete.')
@@ -205,7 +220,7 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
 
   const { mutate: execute } = useMutation({
     mutationFn: () => startExecution({}),
-    onSuccess: () => invalidateExecs(),
+    onSuccess: (execution) => noteExecutionStarted(execution),
     onError: (err: unknown) => toast.error('Execute failed', workflowRunErrorMessage(err)),
   })
 

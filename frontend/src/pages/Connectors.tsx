@@ -852,7 +852,7 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
                   {isGuest ? (
                     <Link
                       to="/login?next=/connectors&reason=Connecting+apps+needs+an+account"
-                      className="btn-primary w-full flex items-center justify-center gap-2 text-xs py-2"
+                      className="btn-primary inline-flex items-center justify-center gap-2 text-xs py-2 px-4"
                     >
                       <PlusIcon size={13} />
                       Sign in to connect
@@ -862,7 +862,7 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
                       <button
                         onClick={() => startOAuth(connector)}
                         disabled={startingId !== null}
-                        className="btn-primary w-full flex items-center justify-center gap-2 text-xs py-2"
+                        className="btn-primary inline-flex items-center justify-center gap-2 text-xs py-2 px-4"
                       >
                         <PlusIcon size={13} />
                         {startingId === connector.id
@@ -888,7 +888,7 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
                       {canAdmin && (
                         <button
                           onClick={() => { setConnectTarget(connector); setConnectError(null) }}
-                          className="btn-primary w-full flex items-center justify-center gap-2 text-xs py-2 mt-2"
+                          className="btn-primary inline-flex items-center justify-center gap-2 text-xs py-2 px-4 mt-2"
                         >
                           <PlusIcon size={13} />
                           Connect with own key
@@ -898,7 +898,7 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
                   ) : canAdmin ? (
                     <button
                       onClick={() => { setConnectTarget(connector); setConnectError(null) }}
-                      className="btn-primary w-full flex items-center justify-center gap-2 text-xs py-2"
+                      className="btn-primary inline-flex items-center justify-center gap-2 text-xs py-2 px-4"
                     >
                       <PlusIcon size={13} />
                       {connections.length > 0 ? 'Connect another' : 'Connect'}

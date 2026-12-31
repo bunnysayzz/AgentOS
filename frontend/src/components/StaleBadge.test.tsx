@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render } from '@testing-library/react'
-import { ListErrorCard, StaleBadge } from './StaleBadge'
+import { act, fireEvent, render } from '@testing-library/react'
+import { ListErrorCard, StaleBadge, UpdatingBadge, UPDATING_SLOW_MS } from './StaleBadge'
 
 describe('StaleBadge', () => {
   it('says the data is cached and retries on click', () => {
@@ -32,5 +32,23 @@ describe('ListErrorCard', () => {
   it('renders without a retry button when no retry is offered', () => {
     const { queryByRole } = render(<ListErrorCard title="Could not load agents" />)
     expect(queryByRole('button')).toBeNull()
+  })
+})
+
+describe('UpdatingBadge (#532)', () => {
+  it('stops spinning forever: after the bound it says numbers may be old and offers refresh', () => {
+    vi.useFakeTimers()
+    try {
+      const onRetry = vi.fn()
+      const { getByText, getByRole, queryByText } = render(<UpdatingBadge onRetry={onRetry} />)
+      expect(getByText(/Updating usage/)).not.toBeNull()
+      act(() => { vi.advanceTimersByTime(UPDATING_SLOW_MS + 1) })
+      expect(queryByText(/Updating usage\.\.\./)).toBeNull()
+      expect(getByText(/taking long/)).not.toBeNull()
+      fireEvent.click(getByRole('button', { name: /Refresh usage/ }))
+      expect(onRetry).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

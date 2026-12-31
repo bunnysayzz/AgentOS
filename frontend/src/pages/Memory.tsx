@@ -184,6 +184,12 @@ function MemoryContent({ wsId }: { wsId: string }) {
       qc.setQueryData<Entry[]>(keys.sessionMemory(wsId, sessionId), (old) =>
         Array.isArray(old) ? old.filter((e) => e.id !== entryId) : old,
       )
+      // Every cached session list, not just the open one (#532): an
+      // entry deleted from search results lingered in its own
+      // session cache and reappeared when that session opened.
+      patchListCachesByPrefix<Entry>(qc, ['session-memory', wsId], (rows) =>
+        rows.filter((e) => e.id !== entryId),
+      )
       // Search rows and the session count move at once too (#499):
       // they used to wait on the settled refetch, so a deleted entry
       // stayed searchable and the session still read "1 entries".
@@ -193,11 +199,16 @@ function MemoryContent({ wsId }: { wsId: string }) {
       const ownerSession = gone?.session_id || sessionId
       qc.setQueryData<SessionSummary[]>(keys.memorySessions(wsId), (old) =>
         Array.isArray(old)
-          ? old.map((row) =>
-              row.session_id === ownerSession
-                ? { ...row, entry_count: Math.max(0, row.entry_count - 1) }
-                : row,
-            )
+          ? old
+              .map((row) =>
+                row.session_id === ownerSession
+                  ? { ...row, entry_count: Math.max(0, row.entry_count - 1) }
+                  : row,
+              )
+              // A session whose last entry just went is not a
+              // session any more (#532): the empty row lingered
+              // until the refetch.
+              .filter((row) => row.session_id !== ownerSession || row.entry_count > 0)
           : old,
       )
       return { previous, previousSessions }

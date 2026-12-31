@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { AlertTriangleIcon, RefreshCwIcon } from '@/components/Icons'
 import { QUOTA_MESSAGE, isQuotaError } from '@/utils/apiError'
 
@@ -81,7 +81,31 @@ export function ListErrorCard({ title, description, error, isQuota: isQuotaProp,
 /** Shown while a page refetches over cached data (#435): the totals
  * on screen are the previous snapshot until this clears, so they
  * never read as current while a run's spend is still syncing. */
-export function UpdatingBadge() {
+export const UPDATING_SLOW_MS = 12_000
+
+export function UpdatingBadge({ onRetry }: { onRetry?: () => void } = {}) {
+  // A refetch over a cold backend can spin for a long time (#532):
+  // after a bound, stop claiming progress and say the numbers may
+  // be old, with a way to retry, instead of "Updating usage..."
+  // forever.
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), UPDATING_SLOW_MS)
+    return () => window.clearTimeout(timer)
+  }, [])
+  if (slow) {
+    return (
+      <p role="status" className="flex flex-wrap items-center gap-1.5 text-xs text-amber-300">
+        <AlertTriangleIcon size={12} />
+        Usage update is taking long. Numbers may be out of date.
+        {onRetry && (
+          <button type="button" onClick={onRetry} className="underline underline-offset-2 font-medium">
+            Refresh usage
+          </button>
+        )}
+      </p>
+    )
+  }
   return (
     <p role="status" className="flex items-center gap-1.5 text-xs text-surface-500">
       <RefreshCwIcon size={12} className="animate-spin" />

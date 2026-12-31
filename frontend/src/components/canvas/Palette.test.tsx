@@ -17,6 +17,20 @@ describe('Palette node-types states', () => {
     expect(onRetry).toHaveBeenCalledTimes(1)
   })
 
+  it('read-only footer does not say click or drag to edit (#535)', () => {
+    render(<Palette nodeTypes={[]} onPick={vi.fn()} disabled readOnly />)
+    const footer = screen.getByTestId('palette-footer')
+    expect(footer).toHaveTextContent('Read-only')
+    expect(footer.textContent).not.toMatch(/drag|click to add/i)
+  })
+
+  it('editable footer keeps the drag and click guidance', () => {
+    render(<Palette nodeTypes={[]} onPick={vi.fn()} />)
+    expect(screen.getByTestId('palette-footer')).toHaveTextContent(
+      'Drag a node onto the canvas, or click to add it.',
+    )
+  })
+
   it('renders real node types grouped', () => {
     render(
       <Palette

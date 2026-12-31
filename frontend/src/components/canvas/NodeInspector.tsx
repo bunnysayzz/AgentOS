@@ -8,7 +8,7 @@ import { getApiBaseUrl } from '@/utils/runtimeEnv'
 import { useCanvasStore } from '@/stores/canvas'
 import { normalizeSwitchCases } from '@/utils/switchCases'
 import type { NodeTypeEntry } from '@/types/canvas'
-import { boundRefName, REF_PICKERS, useRefOptions, type RefOption } from '@/components/canvas/refOptions'
+import { boundRefName, pickerPlaceholder, REF_PICKERS, useRefOptions, type RefOption } from '@/components/canvas/refOptions'
 import CanvasHelp from '@/components/canvas/CanvasHelp'
 import FieldMapper, { buildMapSources, type MapSource } from '@/components/canvas/FieldMapper'
 import { CRON_PRESETS } from '@/components/cronPresets'
@@ -78,7 +78,7 @@ function SchemaField({
           className="input-field w-full mt-1 text-sm"
           data-testid={`inspector-field-${fieldKey}`}
         >
-          <option value="">Pick a {pickerKind}…</option>
+          <option value="">{pickerPlaceholder(pickerKind)}</option>
           {options.map((o) => (
             <option key={o.id} value={o.id}>
               {o.hint ? `${o.name} (${o.hint})` : o.name}
@@ -1110,8 +1110,8 @@ export default function NodeInspector({
           </div>
           {workflow.version != null && (
             <div className="flex justify-between gap-2">
-              <span className="text-surface-500">Version</span>
-              <span className="font-medium">v{workflow.version}</span>
+              <span className="text-surface-500">Version</span>{' '}
+              <span className="font-medium">{`v${workflow.version}`}</span>
             </div>
           )}
         </div>

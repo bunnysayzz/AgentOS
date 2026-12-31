@@ -7,6 +7,8 @@ import { toast } from '@/stores/toastStore'
 import type { WF } from '@/pages/WorkflowDetail'
 import { keys } from '@/api/keys'
 import { invalidateSpend } from '@/api/invalidateSpend'
+import { prependRunToListCache } from '@/api/cachePatch'
+import type { WorkflowExecution } from '@/types/api'
 import { formatCostUsd } from '../../utils/cost'
 
 interface FormField {
@@ -54,12 +56,16 @@ export default function TestDrawer({
   onRunStarted,
   onClearDebug,
   readOnly = false,
+  className,
 }: {
   wsId: string
   workflow: WF
   /** Guest/viewer: running and saving a sample both write, so the
       drawer body is disabled and the handlers refuse. Close stays. */
   readOnly?: boolean
+  /** Extra layout classes from the canvas shell, e.g. a right
+      margin clearing the floating inspector (#535). */
+  className?: string
   lastInput?: Record<string, unknown> | null
   debug?: { executionId: string; input: Record<string, unknown> } | null
   onClose: () => void
@@ -196,6 +202,18 @@ export default function TestDrawer({
       return execution
     },
     onSuccess: (execution) => {
+      // The Executions tab reads this cache (#532): a canvas test
+      // run never invalidated it, so it said "No executions yet"
+      // until a manual Refresh. Patch the row in and invalidate.
+      if (execution?.id) {
+        prependRunToListCache<WorkflowExecution>(qc, keys.wfExecutions(workflow.id), {
+          ...execution,
+          workflow_id: execution.workflow_id ?? workflow.id,
+          status: execution.status === 'pending' && !execution.startError ? 'running' : execution.status,
+          created_at: execution.created_at ?? new Date().toISOString(),
+        })
+      }
+      qc.invalidateQueries({ queryKey: keys.wfExecutions(workflow.id) })
       invalidateSpend(qc, wsId)
       setLastRunId(execution.id)
       if (execution.startError) {
@@ -292,7 +310,7 @@ export default function TestDrawer({
 
   return (
     <div
-      className="absolute right-0 top-0 bottom-0 w-72 max-w-full max-xl:w-72 border-l border-surface-600 bg-surface-900 shadow-xl p-4 space-y-4 overflow-y-auto z-40"
+      className={`relative shrink-0 w-72 max-w-full border-l border-surface-600 bg-surface-900 shadow-xl p-4 space-y-4 overflow-y-auto max-lg:absolute max-lg:right-0 max-lg:top-0 max-lg:bottom-0 max-lg:z-40 ${className ?? ''}`}
       data-testid="test-drawer"
     >
       <div className="flex items-center justify-between">

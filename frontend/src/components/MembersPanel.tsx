@@ -23,6 +23,18 @@ interface PendingTransfer {
   expires_at?: string | null; completes_at?: string | null; cooling_hours?: number
 }
 
+/** Invite email shape (#537): one @, a dotted domain, no spaces.
+ * The old check was includes('@'), and the submit button stayed
+ * disabled with no explanation for anything else. */
+export function inviteEmailError(email: string): string {
+  const value = email.trim()
+  if (!value) return 'Enter an email address to invite.'
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
+    return 'That does not look like an email address. Check it and try again, for example teammate@example.com.'
+  }
+  return ''
+}
+
 type ReauthAction =
   | { kind: 'role'; userId: string; role: string; label: string }
   | { kind: 'invite' }
@@ -379,9 +391,16 @@ export default function MembersPanel({
             </p>
             <form
               className="flex flex-wrap items-center gap-2 mb-3"
+              noValidate
               onSubmit={(e) => {
                 e.preventDefault()
-                if (!inviteEmail.includes('@') || sendingInvite) return
+                if (sendingInvite) return
+                const error = inviteEmailError(inviteEmail)
+                if (error) {
+                  setInviteError(error)
+                  return
+                }
+                setInviteError('')
                 if (inviteRole === 'admin') setReauthAction({ kind: 'invite' })
                 else sendInvite({ email: inviteEmail.trim(), role: inviteRole })
               }}
@@ -390,21 +409,24 @@ export default function MembersPanel({
                 type="email"
                 placeholder="teammate@example.com"
                 value={inviteEmail}
-                onChange={(e) => setInviteEmail(e.target.value)}
+                onChange={(e) => { setInviteEmail(e.target.value); if (inviteError) setInviteError('') }}
+                onBlur={() => { if (inviteEmail.trim()) setInviteError(inviteEmailError(inviteEmail)) }}
                 className="input-field flex-1 min-w-[200px] max-w-full py-2 text-sm"
                 aria-label="Invite email"
+                aria-invalid={!!inviteError}
+                aria-describedby={inviteError ? 'invite-email-error' : undefined}
               />
               <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value)} className="input-field w-40 py-2 text-sm" aria-label="Invite role">
                 <option value="viewer">Viewer</option>
                 <option value="member">Member</option>
                 <option value="admin" disabled={!isOwner}>{isOwner ? 'Admin' : 'Admin (owner only)'}</option>
               </select>
-              <button type="submit" disabled={!inviteEmail.includes('@') || sendingInvite} className="btn-primary text-xs py-2 px-3">
+              <button type="submit" disabled={sendingInvite} className="btn-primary text-xs py-2 px-3">
                 {sendingInvite ? 'Creating…' : 'Create invite link'}
               </button>
             </form>
             {inviteError && (
-              <div className="px-3 py-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm mb-3">{inviteError}</div>
+              <div id="invite-email-error" role="alert" className="px-3 py-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm mb-3">{inviteError}</div>
             )}
             {createdInviteLink && (
               <div className="px-3 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-sm mb-3">

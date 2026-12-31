@@ -12,5 +12,7 @@ describe('invalidateSpend (#435)', () => {
     expect(keys).toContainEqual(['budget-costs', 'ws-1'])
     expect(keys).toContainEqual(['recent-executions', 'ws-1'])
     expect(keys).toContainEqual(['telemetry-stats', 'ws-1'])
+    expect(keys).toContainEqual(['quality-annotations', 'ws-1'])
+    expect(keys).toContainEqual(['quality-summary', 'ws-1'])
   })
 })

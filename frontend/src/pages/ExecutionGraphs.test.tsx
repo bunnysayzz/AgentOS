@@ -99,6 +99,14 @@ describe('ExecutionGraphs back link', () => {
     expect(screen.getByText('Team')).toBeInTheDocument()
   })
 
+  it('asks for the 50 newest runs across kinds and titles clipped names (#538)', async () => {
+    renderGraphs()
+    const flow = await screen.findByText('My Flow')
+    expect(api.get).toHaveBeenCalledWith('/workspaces/ws-1/executions', { params: { page_size: 50 } })
+    expect(flow).toHaveAttribute('title', 'My Flow')
+    expect(screen.getByText(/3 newest workflow, agent, team and orchestrator runs/)).toBeInTheDocument()
+  })
+
   it('clicking a run loads its trace, with no workflow back link', async () => {
     const user = userEvent.setup()
     renderGraphs()

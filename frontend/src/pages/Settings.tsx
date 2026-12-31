@@ -32,7 +32,13 @@ const SECTIONS: SettingsSection[] = [
   { key: 'profile', label: 'Profile', icon: UserIcon, component: ProfileTab },
   { key: 'security', label: 'Security', icon: ShieldIcon, component: SecurityTab },
   { key: 'api-keys', label: 'API Keys', icon: KeyIcon, component: ApiKeysTab },
-  { key: 'email', label: 'Email', icon: MailIcon, component: EmailTab, visible: (user) => !!user?.isSuperuser },
+  // Email shows for every signed-in user (#531): gating it on
+  // isSuperuser hid the tab from the owner account on live, whose
+  // stored profile carries no superuser flag, and ?tab=email fell
+  // back to Profile with no explanation. Guests have no user, so
+  // the guest demo never sees it. The tab itself still reports
+  // honestly when the server refuses admin-only email settings.
+  { key: 'email', label: 'Email', icon: MailIcon, component: EmailTab, visible: (user) => !!user },
   { key: 'sandbox', label: 'Sandbox', icon: ScrollTextIcon, component: SandboxTab, visible: (user) => !!user?.isSuperuser },
   { key: 'logs', label: 'Logs', icon: ScrollTextIcon, component: LogsTab, visible: (user) => !!user?.isSuperuser },
   { key: 'about', label: 'About', icon: InfoIcon, component: AboutTab },
@@ -49,6 +55,12 @@ export default function Settings() {
     ? (requested as SettingsTab)
     : 'profile'
   const ActiveComponent = visible.find((s) => s.key === active)!.component
+  // A requested tab that is unknown or not visible for this user
+  // must not fail silently (#531): say so above the fallback panel.
+  const tabNotice =
+    requested && requested !== active
+      ? `The "${requested}" settings tab is not available for your account, so Profile is shown instead.`
+      : null
   // Stable identity (#436): a fresh tabs array every render re-ran
   // TabBar's scroll effect and made the pill chase the strip.
   const settingsTabs = useMemo(
@@ -66,6 +78,16 @@ export default function Settings() {
         onChange={(tab) => setSearchParams({ tab }, { replace: true })}
         ariaLabel="Settings sections"
       />
+
+      {tabNotice && (
+        <p
+          role="status"
+          data-testid="settings-tab-notice"
+          className="text-sm text-amber-300 break-words px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/20"
+        >
+          {tabNotice}
+        </p>
+      )}
 
       <ActiveComponent />
     </div>

@@ -607,7 +607,7 @@ function TeamsContent({ wsId }: { wsId: string }) {
                       disabled={a.status != null && a.status !== 'active' && !form.member_ids.includes(a.id)}
                       onChange={() => toggleMember(a.id)}
                     />
-                    <span className="w-32 truncate">{a.name}{a.status != null && a.status !== 'active' ? ` (${a.status})` : ''}</span>
+                    <span className="w-32 min-w-0 break-words" title={a.name}>{a.name}{a.status != null && a.status !== 'active' ? ` (${a.status})` : ''}</span>
                     <input
                       type="text"
                       className="input-field flex-1"

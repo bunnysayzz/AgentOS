@@ -267,6 +267,21 @@
   .no-scrollbar::-webkit-scrollbar {
     display: none;
   }
+
+  /* Sidebar nav (#534): sections below the fold need a visible
+     scroll cue. The global 6px, 14 percent thumb was easy to miss
+     against the sidebar, so the nav thumb is wider and stronger.
+     The footer stays in flow below the nav; this bar is the
+     affordance, never a pill over the labels. */
+  .sidebar-nav::-webkit-scrollbar {
+    width: 8px;
+  }
+  .sidebar-nav::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.35);
+  }
+  :root.light .sidebar-nav::-webkit-scrollbar-thumb {
+    background: rgba(17, 17, 17, 0.4);
+  }
 }
 
 @layer components {
@@ -855,7 +870,7 @@ html { scrollbar-gutter: stable; }
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
   /* Bottom margin clears the React Flow attribution in the same
      corner (#468); 12px sat the minimap right on top of it. */
-  margin: 12px 12px 32px;
+  margin: 12px 12px 44px;
 }
 .react-flow__controls {
   border: 1px solid hsl(var(--surface-600) / 0.7);

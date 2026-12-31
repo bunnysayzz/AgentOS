@@ -1,5 +1,7 @@
 """Execution Graph service - node-level execution tracing (Firestore-backed)."""
 
+import uuid
+
 from app.core.collections import NODES
 from app.core.db import AnyDB, now_iso, stamp
 from app.core.enums import NodeStatus
@@ -175,16 +177,92 @@ async def _run_totals(db: AnyDB, execution_id: str) -> tuple[int, float, int]:
     return total_duration, round(total_cost, 8), total_tokens
 
 
+_RUN_NODE_STATUS = {
+    "completed": "completed",
+    "failed": "failed",
+    "cancelled": "cancelled",
+    "running": "running",
+    "pending": "pending",
+    "paused": "awaiting_input",
+    "awaiting_approval": "awaiting_input",
+}
+
+
+async def _synthesized_run_nodes(db: AnyDB, execution_id: str) -> list[dict]:
+    """Graph nodes for a run that never wrote graph rows (#538).
+
+    Agent, team and orchestrator runs have no execution-graph rows,
+    so their graph read 0 nodes next to real tokens and cost. One
+    node per linked run, carrying that run's ledger tokens and cost,
+    is the real shape of the work. Nothing is written: the nodes are
+    derived on read, with deterministic ids, and carry no input or
+    output content.
+    """
+    from app.services import run_store
+
+    runs: list[dict] = []
+    seen: set[str] = set()
+
+    def _add(row: dict | None) -> None:
+        if row is not None and str(row["id"]) not in seen:
+            seen.add(str(row["id"]))
+            runs.append(row)
+
+    _add(await run_store.get_run(db, str(execution_id)))
+    for row in db.query(run_store.RUNS, "execution_id", str(execution_id)):
+        _add(row)
+    runs.sort(key=lambda r: r.get("created_at") or "")
+
+    nodes = []
+    for run in runs:
+        usage = run_store.ledger_usage(db, str(run["id"]))
+        if run.get("team_id"):
+            node_type = "orchestrator"
+            node_name = run.get("agent_name") or "Team run"
+        elif run.get("orchestrator_id"):
+            node_type = "orchestrator"
+            node_name = run.get("agent_name") or "Orchestrator run"
+        else:
+            node_type = "agent_call"
+            node_name = run.get("agent_name") or "Agent run"
+        nodes.append({
+            "id": str(uuid.uuid5(uuid.NAMESPACE_URL, f"agentos-run-node:{run['id']}")),
+            "execution_id": str(execution_id),
+            "node_id": str(run["id"]),
+            "parent_node_id": None,
+            "node_type": node_type,
+            "node_name": node_name,
+            "status": _RUN_NODE_STATUS.get(str(run.get("status") or ""), "pending"),
+            "input_data": None,
+            "output_data": None,
+            "error_message": run.get("error_message"),
+            "started_at": run.get("started_at"),
+            "completed_at": run.get("completed_at"),
+            "duration_ms": run.get("duration_ms"),
+            "model_provider": None,
+            "model_name": run.get("_model") or run.get("model_name"),
+            "prompt_tokens": usage["prompt_tokens"],
+            "completion_tokens": usage["completion_tokens"],
+            "cost_usd": usage["cost_usd"],
+            "checkpoint_path": None,
+            "created_at": run.get("created_at"),
+            "updated_at": run.get("updated_at") or run.get("created_at"),
+        })
+    return nodes
+
+
 async def get_execution_graph(db: AnyDB, execution_id: str) -> tuple[list[dict], dict]:
     """Get full execution graph with summary stats.
 
-    With nodes the stats are the node sums, as before. With no nodes
-    the stats fall back to the linked runs' ledger totals (see
-    :func:`_run_totals`): an agent or team run has no graph nodes,
-    and reporting zeros for it contradicted the trace, which reads
-    the same ledger. The node count stays the count of graph rows.
+    With nodes the stats are the node sums, as before. A run with
+    no graph rows gets one synthesized node per linked run (#538),
+    so its node count, tokens and cost agree with the trace. With
+    neither, the stats fall back to the linked runs' ledger totals
+    (see :func:`_run_totals`).
     """
     nodes = await list_execution_nodes(db, execution_id)
+    if not nodes:
+        nodes = await _synthesized_run_nodes(db, execution_id)
 
     if nodes:
         total_duration = sum(r.get("duration_ms") or 0 for r in nodes)

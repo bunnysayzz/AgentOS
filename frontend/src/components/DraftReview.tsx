@@ -102,7 +102,7 @@ export default function DraftReview({
   /** API path of the draft endpoint, e.g. /workspaces/x/agents/y/draft */
   draftPath: string
   fields: DraftFieldDef[]
-  onPublished?: (published: Record<string, unknown>) => void
+  onPublished?: (published: Record<string, unknown>, publishedFields?: Record<string, unknown>) => void
 }) {
   const qc = useQueryClient()
   const queryKey = keys.domainInWorkspace('draft-review', draftPath)
@@ -186,6 +186,12 @@ export default function DraftReview({
           : typeof data?.version === 'number'
             ? data.version
             : null
+      // Capture the draft fields before clearing them: the caller
+      // seeds its own caches (prompt version content and history)
+      // from what just published instead of waiting on a refetch
+      // that left the new version looking empty (#532).
+      const publishedFields =
+        qc.getQueryData<DraftReviewData>(queryKey)?.draft?.fields || {}
       qc.setQueryData<DraftReviewData>(queryKey, (old) =>
         old
           ? {
@@ -200,7 +206,7 @@ export default function DraftReview({
       )
       setSeededFor('')
       invalidate()
-      onPublished?.(data ?? {})
+      onPublished?.(data ?? {}, publishedFields)
       toast.success('Draft published', 'The live version now uses your changes.')
     },
     onError: (err: unknown) => {

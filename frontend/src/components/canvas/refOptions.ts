@@ -26,6 +26,13 @@ export const REF_PICKERS: Record<string, 'agent' | 'team' | 'tool' | 'prompt' | 
   orchestrator_id: 'orchestrator',
 }
 
+/** Placeholder for a ref picker (#536): "Pick an agent", never
+ * "Pick a agent". One shared builder so every picker agrees. */
+export function pickerPlaceholder(kind: string): string {
+  const article = /^[aeiou]/i.test(kind) ? 'an' : 'a'
+  return `Pick ${article} ${kind}…`
+}
+
 /** Which config key holds the bound ref for each node type. */
 const BOUND_REF_FIELD: Record<string, { field: string; kind: keyof RefOptions }> = {
   agent: { field: 'agent_id', kind: 'agent' },

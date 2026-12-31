@@ -57,7 +57,7 @@ export default function ExecutionGraphView({ graph }: { graph: ExecutionGraph })
       <div className="glass-panel overflow-hidden">
         <div className="px-5 pt-5 pb-3">
           <h3 className="font-medium">Node Timeline</h3>
-          <p className="text-xs text-surface-500 mt-0.5">{nodes.length} nodes traced for this execution</p>
+          <p className="text-xs text-surface-500 mt-0.5">{nodes.length} {nodes.length === 1 ? 'node' : 'nodes'} traced for this execution. Agent and team runs show one node per run, with that run's tokens and cost.</p>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[760px]">
@@ -82,7 +82,7 @@ export default function ExecutionGraphView({ graph }: { graph: ExecutionGraph })
                 <motion.tr key={n.id} variants={staggerRow} className="group hover:bg-white/[0.03] transition-colors duration-100">
                   <Td className="text-surface-600 font-mono text-xs">{i + 1}</Td>
                   <Td className="max-w-[240px]">
-                    <span className="font-medium text-surface-200 truncate block">{n.node_name || n.node_type}</span>
+                    <span className="font-medium text-surface-200 truncate block" title={n.node_name || n.node_type}>{n.node_name || n.node_type}</span>
                     {n.error_message && <span className="block text-[11px] text-red-400 truncate mt-0.5" title={n.error_message}>{n.error_message}</span>}
                   </Td>
                   <Td><span className="chip text-[10px]">{n.node_type}</span></Td>

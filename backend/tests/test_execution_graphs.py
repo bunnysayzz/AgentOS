@@ -50,7 +50,10 @@ class TestExecutionGraph:
         )
         assert resp.status_code == 200
         data = resp.json()
-        assert data["nodes"] == []
+        # A pending agent run is one real node, not 0 nodes (#538).
+        assert len(data["nodes"]) == 1
+        assert data["nodes"][0]["node_type"] == "agent_call"
+        assert data["nodes"][0]["status"] == "pending"
         assert data["total_tokens"] == 0
 
     async def test_graph_with_nodes(self, client, auth_headers, test_workspace, db_session):
@@ -230,14 +233,17 @@ class TestRecentExecutions:
         assert trace.status_code == 200, trace.text
         assert trace.json()["execution_id"] == str(run["id"])
 
-        # The graph endpoint does not 404 for a run id either; a run
-        # just has no graph nodes, so it comes back empty.
+        # The graph endpoint does not 404 for a run id either; the
+        # run itself is the one node (#538).
         graph = await client.get(
             f"/api/v1/workspaces/{ws_id}/executions/{run['id']}/graph",
             headers=auth_headers,
         )
         assert graph.status_code == 200
-        assert graph.json()["nodes"] == []
+        nodes = graph.json()["nodes"]
+        assert len(nodes) == 1
+        assert nodes[0]["node_name"] == "Picker Agent"
+        assert nodes[0]["status"] == "completed"
 
     async def test_empty_workspace_shows_empty_list(
         self, client, auth_headers, test_workspace
@@ -320,8 +326,12 @@ class TestGraphTotalsAgreeWithTrace:
         graph, trace = await self._graph_and_trace(
             client, auth_headers, ws_id, run["id"]
         )
-        # The cards: the run's real spend, not zeros.
-        assert graph["nodes"] == []
+        # The cards: the run's real spend, not zeros, and one node
+        # carrying it (#538).
+        assert len(graph["nodes"]) == 1
+        assert graph["nodes"][0]["prompt_tokens"] == 100
+        assert graph["nodes"][0]["completion_tokens"] == 19
+        assert graph["nodes"][0]["cost_usd"] == pytest.approx(cost)
         assert graph["total_tokens"] == 119
         assert graph["total_cost_usd"] == pytest.approx(cost)
         assert graph["total_duration_ms"] == run["duration_ms"]
@@ -349,7 +359,8 @@ class TestGraphTotalsAgreeWithTrace:
         graph, trace = await self._graph_and_trace(
             client, auth_headers, ws_id, run["id"]
         )
-        assert graph["nodes"] == []
+        assert len(graph["nodes"]) == 1
+        assert graph["nodes"][0]["status"] == "failed"
         assert graph["total_tokens"] == 108
         assert graph["total_cost_usd"] == pytest.approx(cost)
         assert trace["totals"]["tokens"] == 108
@@ -414,3 +425,33 @@ class TestGraphTotalsAgreeWithTrace:
         assert totals["ledger_tokens"] == 150
         assert totals["graph_tokens"] == 0
         assert totals["totals_agree"] is False
+
+
+class TestRecentExecutionsManyWorkflows:
+    """#538: a workflow run must not vanish from the recent list
+    because its workflow fell outside the first 100 by updated_at."""
+
+    async def test_oldest_workflow_run_still_listed(
+        self, client, auth_headers, test_workspace, db_session
+    ):
+        ws_id = test_workspace["id"]
+        # 101 workflows; the target is the least recently updated.
+        target = None
+        for i in range(101):
+            wf = await workflow_service.create_workflow(
+                db_session, ws_id,
+                WorkflowCreate(name=f"Flow {i}", dag_definition={"nodes": [{"id": "a1", "type": "agent", "name": "A"}], "edges": []}),
+            )
+            wf["status"] = WorkflowStatus.ACTIVE.value
+            wf["updated_at"] = f"2026-01-01T00:{i // 60:02d}:{i % 60:02d}+00:00"
+            db_session.set(workflow_service.WORKFLOWS, wf["id"], wf)
+            if i == 0:
+                target = wf
+        execution = await workflow_service.create_execution(
+            db_session, target, {}, is_test=True,
+        )
+        rows, _total = await workflow_service.list_workspace_executions(
+            db_session, ws_id, page=1, page_size=20,
+        )
+        assert [r["id"] for r in rows] == [execution["id"]]
+        assert rows[0]["workflow_name"] == "Flow 0"

@@ -46,6 +46,9 @@ export const keys = {
   qualitySummary: (wsId: QueryKeyId) => ['quality-summary', wsId] as const,
   qualityAnnotations: (wsId: QueryKeyId, includeDone?: boolean) =>
     ['quality-annotations', wsId, includeDone ?? false] as const,
+  // Prefix form: a finished run lands in the queue under both
+  // include_done variants at once (#532).
+  qualityAnnotationsPrefix: (wsId: QueryKeyId) => ['quality-annotations', wsId] as const,
   qualityOnlineEval: (wsId: QueryKeyId) => ['quality-online-eval', wsId] as const,
   qualityAlertRules: (wsId: QueryKeyId) => ['quality-alert-rules', wsId] as const,
   workspaceProviders: (wsId: QueryKeyId) => ['workspace-providers', wsId] as const,

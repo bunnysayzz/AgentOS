@@ -12,6 +12,7 @@ import { toast } from '@/stores/toastStore'
 import { apiErrorMessage } from '@/types/api'
 import { keys } from '@/api/keys'
 import { ListErrorCard } from '@/components/StaleBadge'
+import { patchListCache, removeFromListCache, upsertInListCache } from '@/api/cachePatch'
 
 /**
  * Batch 15 (#502) Review Queue: annotation queue, online eval
@@ -111,6 +112,15 @@ function QualityContent({ wsId }: { wsId: string }) {
     qc.invalidateQueries({ queryKey: keys.qualityAnnotations(wsId, showDone) })
     qc.invalidateQueries({ queryKey: keys.qualitySummary(wsId) })
   }
+  // Patch the queue in cache from the action just taken (#532):
+  // invalidating alone left the count and rows disagreeing until
+  // the refetch landed, and forever when it was slow or failed.
+  type QueueData = { items: QueueItem[]; pending_count: number; unassigned_count: number }
+  const patchQueue = (fn: (data: QueueData) => QueueData) => {
+    qc.setQueryData<QueueData>(keys.qualityAnnotations(wsId, showDone), (old) =>
+      old && Array.isArray(old.items) ? fn(old) : old,
+    )
+  }
   const assign = useMutation({
     mutationFn: (item: QueueItem) => {
       const member = (members.data || []).find((m) => m.user_id === assignees[item.run_id])
@@ -120,7 +130,17 @@ function QualityContent({ wsId }: { wsId: string }) {
         assignee_name: member?.username || member?.email || currentUser?.username || null,
       }).then((r) => r.data)
     },
-    onSuccess: () => { invalidate(); toast.success('Run assigned', 'It is in the reviewer queue now.') },
+    onSuccess: (_data, item) => {
+      patchQueue((data) => ({
+        ...data,
+        pending_count: data.pending_count + (item.annotation ? 0 : 1),
+        unassigned_count: Math.max(0, data.unassigned_count - (item.annotation ? 0 : 1)),
+        items: data.items.map((row) => row.run_id === item.run_id
+          ? { ...row, annotation: { status: 'pending' as const, assignee_id: assignees[item.run_id] || currentUser?.id || null } }
+          : row),
+      }))
+      invalidate(); toast.success('Run assigned', 'It is in the reviewer queue now.')
+    },
     onError: (err: unknown) => toast.error('Could not assign run', apiErrorMessage(err)),
   })
   const annotate = useMutation({
@@ -128,12 +148,34 @@ function QualityContent({ wsId }: { wsId: string }) {
       api.post(`${base}/runs/${d.runId}/annotate`, {
         verdict: d.verdict, note: notes[d.runId]?.trim() || null,
       }).then((r) => r.data),
-    onSuccess: () => { invalidate(); toast.success('Annotation saved', 'It shows on the run trace.') },
+    onSuccess: (_data, d) => {
+      patchQueue((data) => {
+        const row = data.items.find((item) => item.run_id === d.runId)
+        const wasPending = row?.annotation?.status === 'pending'
+        const wasUnassigned = !row?.annotation
+        return {
+          ...data,
+          pending_count: Math.max(0, data.pending_count - (wasPending ? 1 : 0)),
+          unassigned_count: Math.max(0, data.unassigned_count - (wasUnassigned ? 1 : 0)),
+          items: showDone
+            ? data.items.map((item) => item.run_id === d.runId
+              ? { ...item, annotation: { ...(item.annotation || {}), status: 'done' as const, verdict: d.verdict, note: notes[d.runId]?.trim() || null } }
+              : item)
+            : data.items.filter((item) => item.run_id !== d.runId),
+        }
+      })
+      invalidate(); toast.success('Annotation saved', 'It shows on the run trace.')
+    },
     onError: (err: unknown) => toast.error('Could not save annotation', apiErrorMessage(err)),
   })
 
   const items: QueueItem[] = queue.data?.items || []
-  const pendingCount: number = queue.data?.pending_count ?? 0
+  // The backend counts assigned runs as pending and the rest as
+  // unassigned, while the list shows both (#532): the headline must
+  // be their sum or it reads "0 pending" above 51 waiting rows.
+  const assignedCount: number = queue.data?.pending_count ?? 0
+  const unassignedCount: number = queue.data?.unassigned_count ?? 0
+  const pendingCount = assignedCount + unassignedCount
 
   return (
     <div className="space-y-6">
@@ -155,7 +197,7 @@ function QualityContent({ wsId }: { wsId: string }) {
             <div className="flex items-center justify-between flex-wrap gap-2">
               <h2 className="font-semibold flex items-center gap-2">
                 <ClipboardCheckIcon size={16} /> Annotation queue
-                <span className="chip text-[11px]" data-testid="pending-count">{pendingCount} pending</span>
+                <span className="chip text-[11px]" data-testid="pending-count">{pendingCount} awaiting review ({assignedCount} assigned, {unassignedCount} unassigned)</span>
               </h2>
               <label className="text-xs text-surface-400 flex items-center gap-2">
                 <input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} />
@@ -357,7 +399,10 @@ function AlertRulesSection({ wsId, canAdmin, rules, isError, onRetry }: {
       threshold: Number(form.threshold), window_hours: Number(form.window_hours),
       channel: form.channel, webhook_url: form.webhook_url || null,
     }).then((r) => r.data),
-    onSuccess: () => { invalidate(); setForm({ ...form, name: '', threshold: '', webhook_url: '' }); toast.success('Alert rule created') },
+    onSuccess: (created) => {
+      if (created?.id) upsertInListCache<AlertRule>(qc, keys.qualityAlertRules(wsId), created)
+      invalidate(); setForm({ ...form, name: '', threshold: '', webhook_url: '' }); toast.success('Alert rule created')
+    },
     onError: (err: unknown) => toast.error('Could not create alert rule', apiErrorMessage(err)),
   })
   const test = useMutation({
@@ -367,13 +412,41 @@ function AlertRulesSection({ wsId, canAdmin, rules, isError, onRetry }: {
   })
   const toggle = useMutation({
     mutationFn: (rule: AlertRule) => api.patch(`${base}/${rule.id}`, { enabled: !rule.enabled }).then((r) => r.data),
-    onSuccess: invalidate,
-    onError: (err: unknown) => toast.error('Could not update alert rule', apiErrorMessage(err)),
+    // Optimistic (#537): Disable used to leave the rule reading On
+    // with no feedback until a refetch landed. Flip the cached row
+    // at once, roll it back if the server refuses.
+    onMutate: async (rule) => {
+      await qc.cancelQueries({ queryKey: keys.qualityAlertRules(wsId) })
+      const previous = qc.getQueryData<AlertRule[]>(keys.qualityAlertRules(wsId))
+      patchListCache<AlertRule>(qc, keys.qualityAlertRules(wsId), (rows) =>
+        rows.map((row) => (row.id === rule.id ? { ...row, enabled: !rule.enabled } : row)),
+      )
+      return { previous }
+    },
+    onSuccess: (_data, rule) => {
+      invalidate()
+      toast.success(rule.enabled ? 'Alert rule disabled' : 'Alert rule enabled', rule.name)
+    },
+    onError: (err: unknown, _rule, context) => {
+      if (context?.previous) qc.setQueryData(keys.qualityAlertRules(wsId), context.previous)
+      toast.error('Could not update alert rule', apiErrorMessage(err))
+    },
   })
   const remove = useMutation({
     mutationFn: (id: string) => api.delete(`${base}/${id}`).then((r) => r.data),
+    // Optimistic delete (#532): the row leaves at once instead of
+    // lingering until the refetch, and comes back on failure.
+    onMutate: async (id) => {
+      await qc.cancelQueries({ queryKey: keys.qualityAlertRules(wsId) })
+      const previous = qc.getQueryData<AlertRule[]>(keys.qualityAlertRules(wsId))
+      removeFromListCache<AlertRule>(qc, keys.qualityAlertRules(wsId), (row) => row.id === id)
+      return { previous }
+    },
     onSuccess: () => { invalidate(); toast.success('Alert rule deleted') },
-    onError: (err: unknown) => toast.error('Could not delete alert rule', apiErrorMessage(err)),
+    onError: (err: unknown, _id, context) => {
+      if (context?.previous) qc.setQueryData(keys.qualityAlertRules(wsId), context.previous)
+      toast.error('Could not delete alert rule', apiErrorMessage(err))
+    },
   })
   const metricLabel: Record<string, string> = {
     cost_per_day: 'Cost per day (USD)', error_rate: 'Error rate (%)', failed_runs: 'Failed runs',
@@ -405,7 +478,7 @@ function AlertRulesSection({ wsId, canAdmin, rules, isError, onRetry }: {
                 <span className="flex items-center gap-2 ml-auto">
                   <button type="button" className="btn-secondary text-xs" disabled={test.isPending}
                     onClick={() => test.mutate(rule.id)}>Send test alert</button>
-                  <button type="button" className="btn-secondary text-xs" onClick={() => toggle.mutate(rule)}>
+                  <button type="button" className="btn-secondary text-xs" disabled={toggle.isPending} onClick={() => toggle.mutate(rule)}>
                     {rule.enabled ? 'Disable' : 'Enable'}
                   </button>
                   <button type="button" className="btn-secondary text-xs text-red-400" aria-label={`Delete ${rule.name}`}

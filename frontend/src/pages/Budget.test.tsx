@@ -611,3 +611,35 @@ describe('Budget workspace and period (#431)', () => {
     expect(line.textContent).toContain('monthly period from December 1, 2026')
   })
 })
+
+describe('Budget windows and reconciliation (#538)', () => {
+  it('defines each window and reconciles model rows with the headline', async () => {
+    mockBudget(
+      { monthly_limit_usd: null, daily_limit_usd: null, alert_threshold_pct: 80, hard_limit: false, alert_webhook: null },
+      false,
+      {},
+      {
+        total_cost_usd: 0.01, total_calls: 59, total_tokens: 1000,
+        start_date: '2026-12-01T00:00:00+00:00',
+        by_model: {
+          'mistral/mistral-small-latest-with-a-very-long-model-name': { calls: 40, tokens: 700, cost_usd: 0.007 },
+          'google/gemini-2.0-flash': { calls: 19, tokens: 300, cost_usd: 0.003 },
+        },
+      },
+    )
+    mockBreakdown({ total_cost_usd: 0.01, total_calls: 59, by_agent: [], by_user: [] })
+    renderBudget()
+    const windows = await screen.findByTestId('budget-window-definitions')
+    expect(windows).toHaveTextContent(/calendar month in UTC/)
+    expect(windows).toHaveTextContent(/Telemetry shows the last 7 days/)
+    expect(windows).toHaveTextContent(/dashboard the last 30 days/)
+    const reconciliation = await screen.findByTestId('budget-model-reconciliation')
+    expect(reconciliation).toHaveTextContent(/Model rows total 59 calls/)
+    expect(reconciliation).toHaveTextContent(/same calendar-month window as the headline/)
+    const breakdown = await screen.findByTestId('budget-breakdown-reconciliation')
+    expect(breakdown).toHaveTextContent(/They agree/)
+    // Clipped model names carry the full name as a title.
+    const model = screen.getByText(/mistral-small-latest-with-a-very-long/)
+    expect(model).toHaveAttribute('title', 'mistral/mistral-small-latest-with-a-very-long-model-name')
+  })
+})
