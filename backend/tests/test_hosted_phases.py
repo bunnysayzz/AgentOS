@@ -397,3 +397,132 @@ class TestAbuseAdmin:
                      "starter-weather", "starter-orders-summary",
                      "slack-notify", "http-example"):
             assert slug in samples
+
+
+class TestAdminEndpoints:
+    async def _admin_headers(self, client, db):
+        resp = await client.post(
+            "/api/v1/auth/local/signup",
+            json={"email": "boss@example.com", "password": "Str0ng-pass!"},
+        )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert data["user"]["is_superuser"] is True
+        _set_mode(db, "demo")
+        return {"Authorization": f"Bearer {data['access_token']}"}
+
+    async def test_admin_metrics_waitlist_suspend_patch(
+        self, client, firestore_client, monkeypatch
+    ):
+        db = _db(firestore_client)
+        headers = await self._admin_headers(client, db)
+        monkeypatch.setattr(settings, "AGENTOS_HOSTED_PERSISTENT_STORAGE", True)
+        # Patch switches on (readiness attested), waitlist on.
+        resp = await client.patch(
+            "/api/v1/admin/hosted-caps",
+            json={"switches": {"hosted_signup_enabled": True,
+                               "waitlist_enabled": True}},
+            headers=headers,
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["readiness"]["hosted_mode"] is True
+        # Credits patch refused: email sender and Turnstile missing.
+        resp = await client.patch(
+            "/api/v1/admin/hosted-caps",
+            json={"switches": {"free_credits_enabled": True}},
+            headers=headers,
+        )
+        assert resp.status_code == 409
+        # Waitlist join plus admin list and metrics.
+        resp = await client.post(
+            "/api/v1/hosted/waitlist", json={"email": "w@example.com"}
+        )
+        assert resp.status_code == 200
+        resp = await client.get("/api/v1/admin/hosted-waitlist", headers=headers)
+        assert resp.status_code == 200
+        assert resp.json()["count"] == 1
+        resp = await client.get("/api/v1/admin/hosted-metrics", headers=headers)
+        assert resp.status_code == 200
+        assert resp.json()["waitlist"] == 1
+        # Suspend and unsuspend a hosted user.
+        user = auth_service.create_local_user(
+            db, "bad2@example.com", "Str0ng-pass!", signup_ip="8.8.8.8"
+        )
+        resp = await client.post(
+            f"/api/v1/admin/hosted-users/{user['id']}/suspend",
+            json={"reason": "spam"}, headers=headers,
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["suspended"] is True
+        resp = await client.post(
+            f"/api/v1/admin/hosted-users/{user['id']}/unsuspend",
+            headers=headers,
+        )
+        assert resp.status_code == 200
+        assert resp.json()["suspended"] is False
+        resp = await client.post(
+            "/api/v1/admin/hosted-users/nope/suspend",
+            json={"reason": "x"}, headers=headers,
+        )
+        assert resp.status_code == 404
+        # Setup status carries hosted flags for the register page.
+        resp = await client.get("/api/v1/admin/setup/status")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["hosted_mode"] is True
+        assert body["hosted_signup_open"] is True
+        assert body["registration_open"] is True
+
+    async def test_local_signup_endpoint_seeds_personal(
+        self, client, firestore_client, monkeypatch
+    ):
+        db = _db(firestore_client)
+        _open_signup(db, monkeypatch)
+        resp = await client.post(
+            "/api/v1/auth/local/signup",
+            json={"email": "joiner@example.com", "password": "Str0ng-pass!"},
+        )
+        assert resp.status_code == 200, resp.text
+        user_id = resp.json()["user"]["id"]
+        workspaces = [
+            w for w in db.query(WORKSPACES, "owner_id", user_id)
+            if not w.get("deleted_at")
+        ]
+        personal = [w for w in workspaces if w.get("name") == "Personal"]
+        assert personal and personal[0].get("hosted_seeded") is True
+
+    async def test_turnstile_verify_paths(self, monkeypatch):
+        monkeypatch.setattr(settings, "AGENTOS_TURNSTILE_SITE_KEY", "site")
+        monkeypatch.setattr(settings, "AGENTOS_TURNSTILE_SECRET_KEY", "secret")
+        with pytest.raises(hosted_service.HostedError):
+            await hosted_service.verify_turnstile(None)
+        # Mock the siteverify call: success and failure.
+        import httpx
+
+        class FakeResp:
+            def __init__(self, ok):
+                self._ok = ok
+
+            def json(self):
+                return {"success": self._ok}
+
+        class FakeClient:
+            ok = True
+
+            def __init__(self, *a, **k):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+            async def post(self, url, data=None):
+                return FakeResp(FakeClient.ok)
+
+        monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
+        await hosted_service.verify_turnstile("token", "1.2.3.4")
+        FakeClient.ok = False
+        with pytest.raises(hosted_service.HostedError):
+            await hosted_service.verify_turnstile("token", "1.2.3.4")
