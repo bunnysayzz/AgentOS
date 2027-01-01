@@ -2,6 +2,23 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.77 - 2027-01-01
+
+- Hosted free tier phase 1, operator caps core (#542). Switches for
+  hosted signup, free credits, kill switch and waitlist, all off by
+  default, plus global, free plan and per-user caps persisted in the
+  store and editable live from Admin Settings with audit. Defaults:
+  $10/month global, $1/month and $0.10/day per user, 30 runs/day,
+  300/month, 1 concurrent, and volume caps for agents, teams,
+  workflows, prompts, tools, knowledge, storage, members, invites,
+  API keys, MCP, connectors, schedules and retention. When free
+  credits are on, platform-key runs reserve per-user plus global
+  inside the existing budget reservation, settle on actual spend
+  and release on failure; BYOK runs bypass. Signed-in users see
+  their own usage at GET /hosted/usage. With switches off, guest
+  demo and existing budgets are unchanged. Signup stays closed
+  until the later phases land.
+
 ## v0.4.76 - 2026-12-31
 
 - Deep UI Dec 31 fixes (#531 to #538). Settings Email tab visible to

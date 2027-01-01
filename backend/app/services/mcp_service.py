@@ -680,6 +680,7 @@ def _record_call(
     tool_names: list[str] | None = None,
     cost_breakdown: dict | None = None,
     usage_estimated: bool = False,
+    key_source: str | None = None,
 ) -> dict:
     """Persist an LLM call record to Firestore.
 
@@ -724,6 +725,10 @@ def _record_call(
         # token counts are a chars/4 estimate (#446), so surfaces can
         # label them instead of presenting an estimate as measured.
         "usage_estimated": bool(usage_estimated),
+        # Whose key paid: "platform" (instance key, counts against
+        # hosted free-credit caps), "byok" (workspace override or a
+        # session key, never counts), or None when no key was used.
+        "key_source": key_source,
         "duration_ms": duration_ms,
         "is_cached": False,
         "is_error": is_error,
@@ -1381,6 +1386,7 @@ async def _enforce_reservation(
     user_id: str | None = None,
     standalone: bool = False,
     tools: list[dict] | None = None,
+    hosted_platform: bool | None = None,
 ) -> str | None:
     """The one budget enforcement point, inside the gateway.
 
@@ -1410,6 +1416,7 @@ async def _enforce_reservation(
             agent_id=agent_id, user_id=user_id, tools=tools,
             run_id=str(run["id"]),
             parent_run_id=run.get("parent_run_id"),
+            hosted_platform=hosted_platform,
         )
     except guardrails.BudgetExceededError as exc:
         if standalone:
@@ -1529,11 +1536,53 @@ async def _get_provider_config_for_workspace(
     """Provider config for one call: a workspace override wins over the
     instance default for that workspace only, everything else falls
     through to the instance config unchanged."""
+    config, _source = await _get_provider_config_with_source(
+        db, provider, workspace_id
+    )
+    return config
+
+
+async def _get_provider_config_with_source(
+    db: AnyDB, provider: LLMProvider, workspace_id: str | None
+) -> tuple[dict | None, str | None]:
+    """Provider config plus whose key it carries.
+
+    A workspace override is the user's own key ("byok"); the instance
+    config is the operator's platform key ("platform"). Hosted
+    free-credit caps bind platform spend only, so the gateway needs
+    the source, never the key value, at reservation and ledger time.
+    """
     if workspace_id:
         override = await get_workspace_provider_config(db, str(workspace_id), provider)
         if override is not None and override.get("is_active", True):
-            return override
-    return await get_provider_config(db, provider)
+            return override, "byok"
+    config = await get_provider_config(db, provider)
+    return config, ("platform" if config is not None else None)
+
+
+async def _hosted_platform_for_chain(
+    db: AnyDB,
+    providers: list[LLMProvider],
+    primary_provider: LLMProvider,
+    workspace_id: str | None,
+    api_key_override: str | None = None,
+) -> bool:
+    """True when a platform key could serve this call.
+
+    The fallback chain is checked whole: a BYOK primary that fails
+    over to a platform provider still spends platform money, so the
+    reservation must count it. Only a chain where every usable key
+    is the user's own bypasses hosted caps.
+    """
+    for provider in providers:
+        if api_key_override and provider == primary_provider:
+            continue
+        config, source = await _get_provider_config_with_source(
+            db, provider, workspace_id
+        )
+        if source == "platform" and get_api_key_for_provider(config):
+            return True
+    return False
 
 
 def _default_provider(db: AnyDB) -> LLMProvider | None:
@@ -1759,11 +1808,24 @@ async def route(
         # Reservation assumes a cap; the provider call must send the
         # same cap or actual spend can blow past the reservation.
         request.max_tokens = 1024
+    # Provider chain first (read-only): the reservation needs to know
+    # whether a platform key could serve this call, because hosted
+    # free-credit caps bind platform spend and BYOK bypasses them.
+    providers_to_try, primary_provider = await _resolve_provider_chain(
+        db, request.model, preferred_provider,
+        workspace_id=str(workspace_id) if workspace_id else None,
+    )
+    if not use_fallback:
+        providers_to_try = [primary_provider]
+    hosted_platform = await _hosted_platform_for_chain(
+        db, providers_to_try, primary_provider, workspace_id,
+        api_key_override=api_key_override,
+    )
     reservation_id = await _enforce_reservation(
         db, run, workspace_id, budget,
         request.model, request.messages, request.max_tokens,
         agent_id=agent_id, user_id=user_id, standalone=standalone,
-        tools=tools,
+        tools=tools, hosted_platform=hosted_platform,
     )
     # The ledger joins the call to the run: the caller's execution id
     # when one was given, else the gateway run id (same rule the
@@ -1824,17 +1886,9 @@ async def route(
     system_prompt = _build_system_message(messages)
     temperature = request.temperature if request.temperature is not None else 0.7
 
-    # One provider-resolution path for every chat entry point: the inline
-    # prefix stub that used to live here only knew claude/gemini/ollama/
-    # deepseek and defaulted everything else to OpenAI, so a llama model
-    # was posted to api.openai.com and 404d there. _resolve_provider_chain
-    # carries the full prefix map plus default-model matching.
-    providers_to_try, primary_provider = await _resolve_provider_chain(
-        db, model_name, preferred_provider,
-        workspace_id=str(workspace_id) if workspace_id else None,
-    )
-    if not use_fallback:
-        providers_to_try = [primary_provider]
+    # The provider chain was resolved before the reservation above
+    # (one provider-resolution path for every chat entry point, with
+    # the full prefix map plus default-model matching).
 
     last_error = None
     # The first transient 429 seen on this call. If every provider
@@ -1854,10 +1908,13 @@ async def route(
     delta_streamed = False
     while provider_idx < len(providers_to_try):
         provider = providers_to_try[provider_idx]
-        provider_config = await _get_provider_config_for_workspace(db, provider, workspace_id)
+        provider_config, key_source = await _get_provider_config_with_source(
+            db, provider, workspace_id
+        )
         api_key = get_api_key_for_provider(provider_config)
         if api_key_override and provider == primary_provider:
             api_key = api_key_override
+            key_source = "byok"
         is_fallback = provider != primary_provider
         if not api_key:
             # No key for this provider: move on. (In a `for` loop the
@@ -2048,12 +2105,13 @@ async def route(
                 ],
                 cost_breakdown=priced.get("breakdown"),
                 usage_estimated=usage_estimated,
+                key_source=key_source,
             )
             # Ledger row landed: real spend counts now, the held
             # estimate must stop counting.
             from app.services import guardrails as _guardrails
 
-            _guardrails.settle_reservation(db, reservation_id)
+            _guardrails.settle_reservation(db, reservation_id, cost_usd)
 
             # A/B routing: record which variant served this request, so
             # the results ledger is fed by real traffic, not by hand.
@@ -2123,6 +2181,7 @@ async def route(
                 trace_id=trace_id,
                 user_id=user_id,
                 ab_variant_id=ab_variant["id"] if ab_variant is not None else None,
+                key_source=key_source,
             )
 
             # A transient 429 retries THIS provider first (exponential
@@ -2173,7 +2232,8 @@ async def route(
     if not simulate_on_failure:
         from app.services import guardrails as _guardrails
 
-        _guardrails.settle_reservation(db, reservation_id)
+        # No provider spend happened: release, do not settle.
+        _guardrails.release_reservation(db, reservation_id)
         if standalone:
             await _finish_gateway_run(
                 db, run,
@@ -2217,7 +2277,7 @@ async def route(
     )
     from app.services import guardrails as _guardrails
 
-    _guardrails.settle_reservation(db, reservation_id)
+    _guardrails.release_reservation(db, reservation_id)
 
     if standalone:
         await _finish_gateway_run(
@@ -2574,12 +2634,21 @@ async def stream_chat_completion(
         )
         # The one reservation for this streamed call: _begin only
         # creates the run row now, so the check lives here, once.
+        # Chain first, same as route(): hosted caps need the key source.
         if not request.max_tokens:
             request.max_tokens = 1024
+        providers_to_try, primary_provider = await _resolve_provider_chain(
+            db, request.model, preferred_provider,
+            workspace_id=str(workspace_id) if workspace_id else None,
+        )
+        hosted_platform = await _hosted_platform_for_chain(
+            db, providers_to_try, primary_provider, workspace_id
+        )
         reservation_id = await _enforce_reservation(
             db, gateway_run, workspace_id, None,
             request.model, request.messages, request.max_tokens,
             agent_id=agent_id, user_id=user_id, standalone=True,
+            hosted_platform=hosted_platform,
         )
     except MCPError as e:
         yield {"type": "error", "message": e.message}
@@ -2593,12 +2662,7 @@ async def stream_chat_completion(
     temperature = request.temperature if request.temperature is not None else 0.7
     messages_dict = _clean_messages([m.model_dump() for m in request.messages])
 
-    # Provider resolution mirrors route_chat_completion: preferred provider →
-    # model-prefix detection → configured fallback priority chain.
-    providers_to_try, primary_provider = await _resolve_provider_chain(
-        db, model_name, preferred_provider,
-        workspace_id=str(workspace_id) if workspace_id else None,
-    )
+    # Provider chain resolved before the reservation above.
     last_error = None
     # First transient 429 seen: if every provider fails, the honest
     # error is the rate limit, not the fallback's failure (see route()).
@@ -2611,7 +2675,9 @@ async def stream_chat_completion(
     rate_limit_retries = 0
     while provider_idx < len(providers_to_try):
         provider = providers_to_try[provider_idx]
-        provider_config = await _get_provider_config_for_workspace(db, provider, workspace_id)
+        provider_config, key_source = await _get_provider_config_with_source(
+            db, provider, workspace_id
+        )
         api_key = get_api_key_for_provider(provider_config)
         is_fallback = provider != primary_provider
         if not api_key:
@@ -2715,6 +2781,7 @@ async def stream_chat_completion(
                 eval_run_id=eval_run_id,
                 trace_id=str(gateway_run["id"]),
                 user_id=user_id,
+                key_source=key_source,
             )
 
             await _finish_gateway_run(
@@ -2728,7 +2795,7 @@ async def stream_chat_completion(
 
             from app.services import guardrails as _guardrails
 
-            _guardrails.settle_reservation(db, reservation_id)
+            _guardrails.settle_reservation(db, reservation_id, cost_usd)
             yield {
                 "type": "done",
                 "model": actual_model,
@@ -2801,7 +2868,7 @@ async def stream_chat_completion(
     )
     from app.services import guardrails as _guardrails
 
-    _guardrails.settle_reservation(db, reservation_id)
+    _guardrails.release_reservation(db, reservation_id)
     yield {"type": "error", "message": final_error}
 
 
