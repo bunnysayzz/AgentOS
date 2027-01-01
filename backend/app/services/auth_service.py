@@ -232,7 +232,7 @@ class RegistrationClosedError(ValueError):
     """
 
 
-def get_or_create_user_from_firebase(db: AnyDB, fb: dict) -> dict:
+def get_or_create_user_from_firebase(db: AnyDB, fb: dict, signup_ip: str | None = None) -> dict:
     """Find a user by Firebase email (or create them) and refresh login info.
 
     ``fb`` is the decoded Firebase ID token payload: ``uid``, ``email``,
@@ -260,10 +260,12 @@ def get_or_create_user_from_firebase(db: AnyDB, fb: dict) -> dict:
         provider_field="firebase_uid",
         provider_value=fb.get("uid"),
         provider_label="Firebase",
+        signup_ip=signup_ip,
+        signup_method="google",
     )
 
 
-def get_or_create_user_from_sso(db: AnyDB, sso: dict) -> dict:
+def get_or_create_user_from_sso(db: AnyDB, sso: dict, signup_ip: str | None = None) -> dict:
     """Find a user by SSO email (or create them) and refresh login info.
 
     ``sso`` is the verified OIDC claim set: ``email``, ``name``,
@@ -287,6 +289,8 @@ def get_or_create_user_from_sso(db: AnyDB, sso: dict) -> dict:
         provider_value=sso.get("sub"),
         provider_label="SSO",
         extra_fields={"oidc_issuer": sso.get("issuer")},
+        signup_ip=signup_ip,
+        signup_method="sso",
     )
 
 
@@ -301,6 +305,8 @@ def _get_or_create_external_user(
     provider_value: Any,
     provider_label: str,
     extra_fields: dict | None = None,
+    signup_ip: str | None = None,
+    signup_method: str = "",
 ) -> dict:
     """Shared Firebase/SSO login: find by email or create, refresh profile.
 
@@ -422,11 +428,17 @@ def _get_or_create_external_user(
     # the Admin UI. Checked only on creation, so closing registration
     # never locks out an existing user. The verified admin email and a
     # pending invite for this verified email are always allowed in.
-    if (
-        not deployment.is_registration_open(db)
-        and email != (admin_email or "").lower()
-        and not has_pending_invite(db, email)
-    ):
+    bypass = email == (admin_email or "").lower() or has_pending_invite(db, email)
+    if deployment.is_hosted_mode(db) and not bypass:
+        # Hosted demo: the signup switch, daily cap, disposable and
+        # velocity rules decide, not the generic registration flag.
+        from app.services import hosted_service
+
+        try:
+            hosted_service.check_signup_allowed(db, email, signup_ip)
+        except hosted_service.HostedError as exc:
+            raise RegistrationClosedError(exc.message) from exc
+    elif not deployment.is_registration_open(db) and not bypass:
         raise RegistrationClosedError(
             "Registration is closed on this deployment. Ask the operator for an invite."
         )
@@ -449,6 +461,10 @@ def _get_or_create_external_user(
         }
     )
     db.add(USERS, user)
+    if deployment.is_hosted_mode(db) and not bypass:
+        from app.services import hosted_service
+
+        hosted_service.record_signup(db, user, signup_ip, signup_method or "external")
     return normalize_user(user)
 
 
@@ -480,6 +496,7 @@ def create_local_user(
     full_name: str | None = None,
     *,
     operator_claimed: bool = False,
+    signup_ip: str | None = None,
 ) -> dict:
     """Create a user with a local (bcrypt) password - Firebase-less auth.
 
@@ -517,11 +534,18 @@ def create_local_user(
     bootstrap_allowed = bool(
         is_first_user
         and not operator_claimed
-        and not settings.is_demo_mode
+        and not deployment.is_hosted_mode(db)
         and not deployment.is_setup_completed(db)
     )
     if not bootstrap_allowed and not operator_claimed:
-        if (
+        if deployment.is_hosted_mode(db) and not has_pending_invite(db, email):
+            from app.services import hosted_service
+
+            try:
+                hosted_service.check_signup_allowed(db, email, signup_ip)
+            except hosted_service.HostedError as exc:
+                raise RegistrationClosedError(exc.message) from exc
+        elif (
             not deployment.is_registration_open(db)
             and not has_pending_invite(db, email)
         ):
@@ -551,6 +575,14 @@ def create_local_user(
         }
     )
     db.add(USERS, user)
+    if (
+        deployment.is_hosted_mode(db)
+        and not bootstrap_allowed
+        and not operator_claimed
+    ):
+        from app.services import hosted_service
+
+        hosted_service.record_signup(db, user, signup_ip, "email")
     if bootstrap_allowed:
         # Bootstrap complete: a Firebase-less install now has its admin,
         # so first-run setup is done even if the wizard never ran.

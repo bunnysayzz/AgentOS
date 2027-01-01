@@ -247,8 +247,12 @@ def starter_status(db: AnyDB, workspace_id: str) -> dict:
 
 
 async def install_starter_pack(db: AnyDB, workspace: dict,
-                               user_id: str | None = None) -> dict:
-    if workspace.get("is_demo"):
+                               user_id: str | None = None,
+                               allow_demo: bool = False) -> dict:
+    # allow_demo is the hosted demo seed only: guests get the same
+    # weather, currency, QR and Python utilities to try. The public
+    # endpoint never passes it.
+    if workspace.get("is_demo") and not allow_demo:
         raise StarterPackError(
             "The starter pack installs into your own workspace, not the guest demo.",
             status_code=403,
@@ -413,7 +417,7 @@ async def install_starter_pack(db: AnyDB, workspace: dict,
                             "Daily Helper brief. Edit the tool node for your pair.",
                 dag_definition=dag,
                 trigger_type="manual",
-                trigger_config={"starter_pack": MARKER},
+                trigger_config={"starter_pack": MARKER, "sample_input": {"input": "Morning brief for Delhi, USD to INR"}},
             ),
         )
         created["workflows"].append(workflow_name)

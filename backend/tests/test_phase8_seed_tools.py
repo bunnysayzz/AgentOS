@@ -150,14 +150,16 @@ async def test_slack_notify_seeded_but_bound_to_no_agent(
         (e.get("source"), e.get("target")) for e in dag.get("edges") or []
     } >= {("approve", slack_nodes[0]["id"])}
 
-    # Unconfigured, it fails with a clear configuration error, never
-    # with the old "has no executor" stub error.
+    # Unconfigured, it runs into the preview sink: success labelled
+    # preview, delivered false, never a fake delivery and never the
+    # old "has no executor" stub error.
     output, _attempts = await run_tool(
         db_session, slack, params={"message": "hello", "channel": "general"}
     )
-    assert output.get("ok") is False
-    assert "has no executor" not in (output.get("error") or "")
-    assert "no webhook URL configured" in (output.get("error") or "")
+    assert output.get("ok") is True
+    assert output["data"]["preview"] is True
+    assert output["data"]["delivered"] is False
+    assert "no Slack webhook configured" in output["data"]["note"]
 
 
 @pytest.mark.asyncio

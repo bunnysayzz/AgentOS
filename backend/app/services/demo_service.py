@@ -1,7 +1,7 @@
 """Demo workspace seeder - one-click, realistic first-run experience.
 
 Creates a fully-populated workspace for a user so the product is never an
-empty shell on first sign-in: four agents (three published to the public
+empty shell on first sign-in: four agents (all published to the public
 gallery), six workflows, two agent teams, two orchestrators, versioned
 prompt templates, reusable tools, knowledge documents, conversation
 memory, example artifacts, an evaluation suite, an A/B test, a budget,
@@ -155,7 +155,7 @@ async def seed_public_demo_workspace(
     Idempotent: an existing demo workspace is returned, never duplicated.
     The workspace is flagged ``is_demo`` so guest reads can find it even
     when its slug was suffixed. Content is the same real seed as a
-    signed-in user's demo workspace (4 agents, 3 published, 6 workflows,
+    signed-in user's demo workspace (4 agents, 4 published, 6 workflows,
     2 teams, 2 orchestrators, prompts, tools, knowledge, memory,
     artifacts, eval suite, A/B draft, budget, IaC artifact).
 
@@ -183,6 +183,10 @@ async def seed_public_demo_workspace(
         ws = fresh
     ws["is_demo"] = True
     db.set(WORKSPACES, ws["id"], dict(ws))
+    # Backfill again now the is_demo flag is set: publish-all-four
+    # healing and the hosted starter utilities key off it, and the
+    # seed-time backfill ran before the flag existed.
+    await _backfill_demo_presets(db, ws, force=True)
     logger.info("Seeded public demo workspace %s", ws["id"])
     return ws
 
@@ -671,6 +675,31 @@ PUBLIC_TOOLS: list[ToolCreate] = [
         is_public=True,
         tags=["code", "artifacts"],
     ),
+    ToolCreate(
+        name="Send Email",
+        slug="send-email",
+        description=(
+            "Send one plain text email through the deployment email "
+            "sender. Needs approval before it sends. On the hosted "
+            "free tier your first send goes to your own verified "
+            "address, then any address under the daily cap."
+        ),
+        tool_type="builtin",
+        source="builtin",
+        schema_definition={
+            "type": "object",
+            "properties": {
+                "to": {"type": "string", "description": "Recipient email address"},
+                "subject": {"type": "string", "description": "Subject line"},
+                "message": {"type": "string", "description": "Plain text body"},
+            },
+            "required": ["to", "message"],
+        },
+        parameters=None,
+        auth_type="none",
+        is_public=True,
+        tags=["email", "notify"],
+    ),
 ]
 
 PUBLIC_PROMPTS: list[PromptCreate] = [
@@ -1011,15 +1040,27 @@ async def _rename_duplicate_demo_copies(
 
 
 async def seed_demo_workspace(
-    db: AnyDB, user: dict, force_new: bool = False, publish_agents: bool = False
+    db: AnyDB,
+    user: dict,
+    force_new: bool = False,
+    publish_agents: bool = False,
+    target_workspace: dict | None = None,
 ) -> dict:
     """Create (or return) a populated demo workspace for ``user``.
 
     ``force_new`` always creates a fresh workspace: the reset path uses
     it to seed the replacement before deleting the old one, so readers
     never see a half-deleted, half-seeded demo workspace.
+    ``target_workspace`` seeds the full starter into an existing
+    workspace instead (the hosted Personal workspace): same agents,
+    teams, orchestrators, workflows, prompts, knowledge and tools,
+    editable copies the user owns.
     """
-    existing = None if force_new else await _find_existing(db, user)
+    existing = (
+        None
+        if (force_new or target_workspace is not None)
+        else await _find_existing(db, user)
+    )
     if existing is not None:
         # Repair past duplication: earlier clicks each made a copy because
         # the suffixed slug never matched the lookup. Rename the extras
@@ -1029,26 +1070,34 @@ async def seed_demo_workspace(
         return existing
 
     # ─── 1. Workspace ────────────────────────────────────────────────
-    ws = await workspace_service.create_workspace(
-        db,
-        WorkspaceCreate(
-            name="Demo Workspace",
-            slug=DEMO_SLUG,
-            description=(
-                "A realistic AgentOS workspace: customer-support agent, "
-                "triage workflow, versioned prompts, tools and memory. "
-                "Explore it, then build your own."
+    if target_workspace is not None:
+        ws = dict(target_workspace)
+        ws_id = str(ws["id"])
+        ws["hosted_seeded"] = True
+        db.set(WORKSPACES, ws_id, dict(ws))
+    else:
+        ws = await workspace_service.create_workspace(
+            db,
+            WorkspaceCreate(
+                name="Demo Workspace",
+                slug=DEMO_SLUG,
+                description=(
+                    "A realistic AgentOS workspace: customer-support agent, "
+                    "triage workflow, versioned prompts, tools and memory. "
+                    "Explore it, then build your own."
+                ),
             ),
-        ),
-        owner=user,
-    )
-    ws_id = str(ws["id"])
-    # Marker so the next seed finds this copy even though its slug was
-    # suffixed (the public demo holds "demo-workspace"). Not ``is_demo``:
-    # that flag means the public guest demo and must never point at a
-    # signed-in user's private copy.
-    ws["demo_seed"] = True
-    db.set(WORKSPACES, ws_id, dict(ws))
+            owner=user,
+        )
+        ws_id = str(ws["id"])
+        # Marker so the next seed finds this copy even though its slug
+        # was suffixed (the public demo holds "demo-workspace"). Not
+        # ``is_demo``: that flag means the public guest demo and must
+        # never point at a signed-in user's private copy. A hosted
+        # Personal target carries hosted_seeded instead, never
+        # demo_seed, so it stays a normal owned workspace.
+        ws["demo_seed"] = True
+        db.set(WORKSPACES, ws_id, dict(ws))
 
     # ─── 2. Tools ────────────────────────────────────────────────────
     # Tool slugs are GLOBAL (tool_service enforces uniqueness across all
@@ -1109,7 +1158,10 @@ async def seed_demo_workspace(
                 },
                 "required": ["message"],
             },
-            parameters=None,
+            # Preview sink until the user pastes a real webhook:
+            # runs show the message in the result, labelled preview,
+            # instead of failing at the last step.
+            parameters={"preview": True},
             auth_type="none",
             is_public=False,
             tags=["notify", "slack"],
@@ -1194,16 +1246,17 @@ async def seed_demo_workspace(
 
     # All four preset agents arrive active: they are seeded ready to
     # run, and a draft preset (Code Reviewer used to be one) cannot
-    # run at all. Only the three flagship agents are also published
-    # to the public gallery; publishing needs an active agent first.
+    # run at all.
     for agent in (support_agent, research_agent, brief_writer, code_reviewer):
         agent["status"] = AgentStatus.ACTIVE.value
         db.set(AGENTS, agent["id"], agent)
     # Only the public demo publishes to the gallery (#494): a
-    # signed-in user's seeded copy publishing the same three
-    # templates is how the live gallery reached 15 identical cards.
+    # signed-in user's seeded copy publishing the same templates is
+    # how the live gallery reached 15 identical cards. The public
+    # demo publishes all four, Code Reviewer included, so guest chat
+    # never offers an agent it then 404s on.
     if publish_agents:
-        for agent in (support_agent, research_agent, brief_writer):
+        for agent in (support_agent, research_agent, brief_writer, code_reviewer):
             await agent_service.set_published(db, agent, True)
 
     # ─── 4. Workflow ─────────────────────────────────────────────────
@@ -1450,7 +1503,7 @@ async def seed_demo_workspace(
 # deliberately not seeded as a connection; the catalog is already
 # guest readable and a fake connected row would invent credentials.
 
-DEMO_PRESETS_VERSION = 5
+DEMO_PRESETS_VERSION = 6
 
 # (workflow name, description, [(node id, node name, agent name, depends_on)])
 DEMO_EXTRA_WORKFLOWS: list[tuple[str, str, list[tuple[str, str, str, list[str]]]]] = [
@@ -2278,6 +2331,56 @@ async def _backfill_demo_presets(
         example["updated_at"] = now_iso()
         db.set(CUSTOM_MCP_SERVERS, example["id"], dict(example))
         created.append("mcp:example-disabled")
+
+    # Hosted phases 2-3 healing: the public demo publishes all four
+    # preset agents (Code Reviewer included) so guest chat never
+    # 404s, Slack Notify gets the preview sink until a real webhook
+    # exists, every workflow carries a sample input, and the hosted
+    # demo also gets the starter tools (weather, currency, QR,
+    # Python) so guests can try every utility.
+    if ws.get("is_demo"):
+        for name, agent in agents.items():
+            if (
+                name in preset_prompts.DEMO_AGENT_PROMPTS
+                and agent.get("status") == AgentStatus.ACTIVE.value
+                and not agent.get("published")
+            ):
+                await agent_service.set_published(db, agent, True)
+                created.append(f"agent-published:{name}")
+    slack = _workspace_tool_by_base(db, ws_id, "slack-notify")
+    if slack is not None:
+        params = dict(slack.get("parameters") or {})
+        if not params.get("webhook_url") and not params.get("preview"):
+            params["preview"] = True
+            slack["parameters"] = params
+            slack["updated_at"] = now_iso()
+            db.set(TOOLS, str(slack["id"]), dict(slack))
+            created.append("tool:slack-preview")
+    for row in _live_rows(db, WORKFLOWS, ws_id):
+        trigger = dict(row.get("trigger_config") or {})
+        if not trigger.get("sample_input"):
+            trigger["sample_input"] = {
+                "input": "Where is my order ORD-1234, and what is your refund policy?",
+                "order_id": "ORD-1234",
+            }
+            row["trigger_config"] = trigger
+            row["updated_at"] = now_iso()
+            db.set(WORKFLOWS, row["id"], dict(row))
+            created.append(f"workflow-sample:{row.get('name')}")
+    if ws.get("is_demo"):
+        from app.core import deployment as _deployment
+
+        if _deployment.is_hosted_mode(db):
+            try:
+                from app.services import starter_pack_service
+
+                result = await starter_pack_service.install_starter_pack(
+                    db, ws, allow_demo=True
+                )
+                if result.get("created", {}).get("tools"):
+                    created.append("starter-pack")
+            except Exception:
+                logger.warning("Starter pack into demo skipped", exc_info=True)
 
     # Stamp the version on the stored row, re-read first so a budget
     # or flag written since this dict was built is never wiped.

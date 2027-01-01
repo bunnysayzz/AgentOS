@@ -336,6 +336,12 @@ async def demo_chat(
                 api_key_override=byok_key,
                 budget_overrides={"max_turns": 5},
                 stream_deltas=True,
+                approval_unavailable_reason=(
+                    "This tool needs approval before it runs, and demo "
+                    "guests cannot approve tool calls. Sign up free and "
+                    "run it in your own workspace, where you approve "
+                    "your own writes. Tell the user that plainly."
+                ),
             ):
                 trimmed = _demo_stream_event(event)
                 if trimmed is None:
@@ -372,6 +378,12 @@ async def demo_chat(
             max_tokens_per_call=max_tokens,
             api_key_override=byok_key,
             budget_overrides={"max_turns": 5},
+            approval_unavailable_reason=(
+                    "This tool needs approval before it runs, and demo "
+                    "guests cannot approve tool calls. Sign up free and "
+                    "run it in your own workspace, where you approve "
+                    "your own writes. Tell the user that plainly."
+                ),
         )
     except mcp_service.MCPError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)

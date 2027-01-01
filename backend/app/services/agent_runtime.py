@@ -1246,6 +1246,7 @@ async def run_agent_stream(
     orchestrator_id: str | None = None,
     eval_run_id: str | None = None,
     stream_deltas: bool = False,
+    approval_unavailable_reason: str | None = None,
 ):
     """Run the ReAct loop, yielding SSE-shaped events as it goes.
 
@@ -1710,7 +1711,20 @@ async def run_agent_stream(
                                 tool, agent,
                                 bool((run.get("untrusted_content") or {}).get("tainted")),
                             )
-                        if needs:
+                        if needs and approval_unavailable_reason:
+                            # Guest demo: nobody can approve, so parking
+                            # would dead-end the run. Hand the model a
+                            # plain refusal with the signup path and let
+                            # the run finish with an honest answer.
+                            result = {
+                                "ok": False,
+                                "error": approval_unavailable_reason,
+                                "approval_unavailable": True,
+                            }
+                            attempts = 1
+                            status = "blocked"
+                            result_for_model = result
+                        elif needs:
                             run["pending_approval"] = {
                                 "approval_id": approval_service.new_approval_id(),
                                 "tool": fn_name,
@@ -1747,14 +1761,15 @@ async def run_agent_stream(
                                 "usage": _run_usage(run),
                             })
                             return "paused", events
-                        from app.services.execution_engine import run_tool
+                        elif not needs:
+                            from app.services.execution_engine import run_tool
 
-                        result, attempts = await run_tool(
-                            db, tool, params=args, execution_id=execution_id,
-                            user_id=run.get("user_id"), run_id=str(run["id"]),
-                            workspace_id=str(agent.get("workspace_id") or ""),
-                        )
-                        result_for_model = result
+                            result, attempts = await run_tool(
+                                db, tool, params=args, execution_id=execution_id,
+                                user_id=run.get("user_id"), run_id=str(run["id"]),
+                                workspace_id=str(agent.get("workspace_id") or ""),
+                            )
+                            result_for_model = result
                     elif decision.get("decision") == "reject":
                         note = decision.get("note") or "no reason given"
                         result = {"ok": False, "error": f"Tool call rejected by approver: {note}"}
@@ -2497,6 +2512,7 @@ async def run_agent(
     team_id: str | None = None,
     orchestrator_id: str | None = None,
     eval_run_id: str | None = None,
+    approval_unavailable_reason: str | None = None,
 ) -> dict:
     """Run an agent to completion and return the run envelope.
 
@@ -2514,6 +2530,7 @@ async def run_agent(
         extra_tools=extra_tools, extra_system_messages=extra_system_messages,
         parent_run_id=parent_run_id, team_id=team_id,
         orchestrator_id=orchestrator_id, eval_run_id=eval_run_id,
+        approval_unavailable_reason=approval_unavailable_reason,
     ):
         events.append(event)
     final = events[-1] if events else {}

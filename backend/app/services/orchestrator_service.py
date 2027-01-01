@@ -218,6 +218,9 @@ async def create_orchestrator(
     created_by: str | None = None,
 ) -> dict:
     """Create an orchestrator after validating every agent it names."""
+    from app.services import hosted_service
+
+    hosted_service.check_creation_cap(db, str(workspace_id), "orchestrators")
     if not (name or "").strip():
         raise OrchestratorValidationError("an orchestrator needs a name")
     strategy_value = _validate_strategy(strategy)

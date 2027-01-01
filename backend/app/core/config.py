@@ -18,7 +18,7 @@ class Settings(BaseSettings):
 
     # Project
     PROJECT_NAME: str = "AgentOS"
-    VERSION: str = "0.4.78"
+    VERSION: str = "0.4.79"
     API_V1_PREFIX: str = "/api/v1"
     DEBUG: bool = False
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:3000"]
@@ -159,6 +159,16 @@ class Settings(BaseSettings):
     AGENTOS_DEMO_BUDGET_DAILY_USD: float | None = None
     AGENTOS_GUEST_CHAT_PER_MINUTE: int | None = None
     AGENTOS_GUEST_CHAT_PER_HOUR: int | None = None
+
+    # Hosted free tier (demo/hosted mode only, phases 2-4). Turnstile
+    # site key is public; the secret is env-only and never returned.
+    # Persistent-storage attestation lets an operator whose SQLite
+    # file lives on a durable volume enable hosted signup; without it
+    # signup needs a non-SQLite backend, so accounts never land on an
+    # ephemeral dyno disk.
+    AGENTOS_TURNSTILE_SITE_KEY: str = ""
+    AGENTOS_TURNSTILE_SECRET_KEY: str = ""
+    AGENTOS_HOSTED_PERSISTENT_STORAGE: bool = False
 
     # Logs management (docs/LOGS.md). Env sinks win over Settings sinks.
     AGENTOS_LOG_SINKS: str = ""
@@ -512,9 +522,9 @@ class Settings(BaseSettings):
         mode = (self.AGENTOS_MODE or "shared").strip().lower()
         if self.LOCAL_MODE:
             return "local"
-        if mode not in ("shared", "local", "demo", "server"):
+        if mode not in ("shared", "local", "demo", "server", "hosted"):
             raise ValueError(
-                f"Invalid AGENTOS_MODE {mode!r}: use 'shared', 'local', 'demo' or 'server'"
+                f"Invalid AGENTOS_MODE {mode!r}: use 'shared', 'local', 'demo', 'hosted' or 'server'"
             )
         return mode
 
@@ -527,6 +537,14 @@ class Settings(BaseSettings):
     def is_demo_mode(self) -> bool:
         """True when running the public demo (guest role on)."""
         return self.mode == "demo"
+
+    @property
+    def is_hosted_mode(self) -> bool:
+        """True only on the demo/hosted deployment. The hosted free
+        tier (signup, credits, caps, waitlist, suspend) exists only
+        here; personal (shared), local and server self-host never
+        activate it, whatever switches are stored."""
+        return self.mode in ("demo", "hosted")
 
     @property
     def is_server_mode(self) -> bool:
@@ -625,7 +643,11 @@ class Settings(BaseSettings):
         """
         return (
             not self.firebase_configured
-        ) or self.effective_auth_mode == "first-admin"
+            or self.effective_auth_mode == "first-admin"
+            # Hosted demo deliberately offers email/password next to
+            # Google (Firebase) signup; nowhere else.
+            or self.is_hosted_mode
+        )
 
     @property
     def effective_storage_backend(self) -> str:

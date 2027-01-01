@@ -143,6 +143,9 @@ async def create_team(
     created_by: str | None = None,
 ) -> dict:
     """Create a team after validating every agent it names."""
+    from app.services import hosted_service
+
+    hosted_service.check_creation_cap(db, str(workspace_id), "teams")
     if not (name or "").strip():
         raise TeamValidationError("a team needs a name")
     if (routing_mode or "supervisor") != "supervisor":

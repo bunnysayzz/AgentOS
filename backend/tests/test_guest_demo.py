@@ -292,7 +292,7 @@ async def test_demo_chat_all_published_agents_answer_on_demo_provider(
     demo_api._chat_hits.clear()
     demo = await _demo_workspace(client)
     agents = demo["published_agents"]
-    assert len(agents) == 3, agents
+    assert len(agents) == 4, agents
     await _configure_provider_for_agent(client, auth_headers, agents[0], monkeypatch)
     for agent in agents:
         assert agent["model_provider"] == "agentrouter", agent["name"]

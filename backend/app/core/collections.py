@@ -108,6 +108,11 @@ POLICY_VERSIONS = "policy_versions"
 QUARANTINES = "quarantines"
 AGENT_IDENTITIES = "agent_identities"
 COST_RECONCILIATIONS = "cost_reconciliations"
+# Hosted free tier (demo/hosted mode only): signup ledger for the
+# daily cap and velocity checks, waitlist, per-tool daily usage.
+HOSTED_SIGNUPS = "hosted_signups"
+HOSTED_WAITLIST = "hosted_waitlist"
+HOSTED_TOOL_USAGE = "hosted_tool_usage"
 
 #: Closed set of collection names the app owns. A name outside this set
 #: is either a typo or a new collection that belongs in this file.
@@ -184,5 +189,8 @@ ALL_COLLECTIONS = frozenset(
         QUARANTINES,
         AGENT_IDENTITIES,
         COST_RECONCILIATIONS,
+        HOSTED_SIGNUPS,
+        HOSTED_WAITLIST,
+        HOSTED_TOOL_USAGE,
     }
 )

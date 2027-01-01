@@ -494,6 +494,22 @@ async def run_tool(
     a transient failure once.
     """
     tool_id = str(tool.get("id") or tool.get("slug") or "unknown")
+    # Hosted free tier volume cap (demo/hosted mode, switches on,
+    # signed-in non-operator only; inert everywhere else). No tool
+    # is locked, only daily calls per tool class are bounded.
+    from app.services import hosted_service as _hosted
+
+    _cap_error = _hosted.check_and_record_tool_call(db, tool, user_id)
+    if _cap_error is not None:
+        return _cap_error, 0
+    # Send-email verified-own-first rule, same gate.
+    _slug = str(tool.get("slug") or "")
+    if _slug == "send-email" or _slug.startswith("send-email-"):
+        _email_error = _hosted.email_send_allowed(
+            db, user_id, str((params or {}).get("to") or "")
+        )
+        if _email_error is not None:
+            return _email_error, 0
     is_write = _is_write_tool(tool)
     # Writes never auto-retry, whatever the stored retry config says:
     # a timeout after commit would double-send.
@@ -609,7 +625,7 @@ async def _run_tool_recorded(
     started = time.monotonic()
     output = await _run_tool_once(
         db, tool, params=params, execution_id=execution_id,
-        workspace_id=workspace_id,
+        workspace_id=workspace_id, user_id=user_id,
     )
     await guardrails.record_tool_audit(
         db,
@@ -631,6 +647,7 @@ async def _run_tool_once(
     params: dict | None = None,
     execution_id: str | None = None,
     workspace_id: str | None = None,
+    user_id: str | None = None,
 ) -> dict:
     """Invoke a tool's HTTP endpoint and record the tool execution."""
     params = params or {}
@@ -668,7 +685,7 @@ async def _run_tool_once(
         if builtin_tools.is_builtin_tool(tool):
             output = await builtin_tools.execute_builtin(
                 tool, params, db=db, workspace_id=workspace_id,
-                execution_id=execution_id,
+                execution_id=execution_id, user_id=user_id,
             )
             if output.get("ok"):
                 tool_exec = await tool_service.complete_tool_execution(db, tool_exec, output_data=output)

@@ -18,7 +18,20 @@ def _db(firestore_client):
     return FirestoreDB(client=firestore_client)
 
 
+def _hosted(db):
+    """Put this install in demo/hosted mode (the only mode where the
+    hosted tier exists). Stored mode, so fixtures that create users
+    under normal registration run first, exactly like an operator
+    flipping the demo app into hosted mode."""
+    from app.core import deployment
+
+    doc = deployment.raw_stored_doc(db)
+    doc["mode"] = "demo"
+    db.set(deployment.DEPLOYMENT_SETTINGS, deployment.DEPLOYMENT_DOC_ID, doc)
+
+
 def _enable(db, **plan):
+    _hosted(db)
     patch = {"switches": {"free_credits_enabled": True}}
     if plan:
         patch["plan_caps"] = plan
@@ -182,6 +195,7 @@ class TestReservation:
 
     def test_global_cap_hit_blocks_everyone(self, firestore_client):
         db = _db(firestore_client)
+        _hosted(db)
         hosted_caps.update_caps(db, {
             "switches": {"free_credits_enabled": True},
             "global_caps": {"monthly_spend_usd": 0.05},
@@ -218,6 +232,7 @@ class TestReservation:
         from app.core.collections import WORKSPACES
 
         db.set(WORKSPACES, "ws-1", {"id": "ws-1", "settings": {}})
+        _hosted(db)
         hosted_caps.update_caps(db, {
             "switches": {"free_credits_enabled": True, "kill_switch": True},
         })
@@ -237,6 +252,7 @@ class TestReservation:
         from tests.fake_firestore import FakeFirestoreClient
 
         db2 = FirestoreDB(client=FakeFirestoreClient())
+        _hosted(db2)
         hosted_caps.update_caps(db2, {
             "switches": {"free_credits_enabled": True},
             "plan_caps": {"daily_spend_usd": 100, "monthly_spend_usd": 100},
@@ -282,6 +298,7 @@ class TestApi:
     ):
         # test_user owns test_workspace (workspace admin/owner) but is
         # not a superuser: both read and write are 403.
+        _hosted(_db(firestore_client))
         resp = await client.get("/api/v1/admin/hosted-caps", headers=auth_headers)
         assert resp.status_code == 403
         resp = await client.patch(
@@ -296,6 +313,7 @@ class TestApi:
 
     async def test_admin_edit_audit_no_secrets(self, client, firestore_client):
         headers, _ = await _admin(client)
+        _hosted(_db(firestore_client))
         resp = await client.get("/api/v1/admin/hosted-caps", headers=headers)
         assert resp.status_code == 200, resp.text
         assert resp.json()["switches"]["free_credits_enabled"] is False

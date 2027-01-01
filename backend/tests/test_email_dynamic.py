@@ -247,22 +247,25 @@ async def test_demo_gate_never_constructs_smtp(
     headers, _ = await _admin(client)
     await _save_email(client, headers)
     monkeypatch.setattr(settings, "AGENTOS_MODE", "demo")
+    # Signed-in operator mail works on the demo/hosted deployment
+    # once a sender is configured (verification, send-email tool).
     resp = await client.post(
         "/api/v1/admin/settings/email/test",
         json={"to": "admin@example.com"},
         headers=headers,
     )
     assert resp.status_code == 200, resp.text
-    assert resp.json()["ok"] is False
-    assert "guest demo" in resp.json()["detail"]
-    assert fake_smtp.instances == []
+    assert resp.json()["ok"] is True
+    sent = len(fake_smtp.instances)
+    assert sent >= 1
 
+    # Guests still never construct an SMTP client.
     db = FirestoreDB(client=firestore_client)
     result = await email_service.send_email(
         db, "a@example.com", "hi", "body", user={"is_guest": True}
     )
     assert result["suppressed"] is True
-    assert fake_smtp.instances == []
+    assert len(fake_smtp.instances) == sent
 
 
 async def test_email_off_reset_is_honest_and_copy_link_works(

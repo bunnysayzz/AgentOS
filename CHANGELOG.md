@@ -2,6 +2,25 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.79 - 2027-01-01
+
+- Hosted free tier phases 2-4 (#544), demo/hosted mode only.
+  Phase 1 leak fixed: caps, credits and signup now activate only
+  in demo/hosted deployment mode; personal, local and server
+  self-host answer 404 on hosted endpoints and stay uncapped
+  whatever switches are stored. Signup with Google and email,
+  verification before credits, Turnstile config, disposable and
+  velocity checks, daily signup cap, waitlist. New hosted users
+  get a seeded Personal workspace: 4 active agents, teams,
+  orchestrators, workflows with sample inputs, prompts, knowledge,
+  every builtin including send-email, starter weather, currency,
+  QR and Python, Slack preview sink and an HTTP example. Guest
+  approval no longer dead-pauses, public demo publishes all four
+  agents including Code Reviewer. Per-tool daily volume caps,
+  creation caps, send-email verified-own-first, admin suspend and
+  metrics. Switches stay off and cannot turn on until persistent
+  storage, email sender and Turnstile are ready.
+
 ## v0.4.78 - 2027-01-01
 
 - Fix main e2e red (#546). TabBar scroll math used offsetLeft, which

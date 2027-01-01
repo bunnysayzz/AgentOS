@@ -44,6 +44,10 @@ def _slug_taken(db: AnyDB, slug: str, workspace_id: str | None) -> bool:
 
 async def create_prompt(db: AnyDB, prompt_in: PromptCreate, workspace_id: str | None = None) -> dict:
     """Create a new prompt with an initial version."""
+    if workspace_id:
+        from app.services import hosted_service
+
+        hosted_service.check_creation_cap(db, str(workspace_id), "prompts")
     slug = prompt_in.slug
     if slug is None:
         slug = prompt_in.name.lower().replace(" ", "_").replace("-", "_")

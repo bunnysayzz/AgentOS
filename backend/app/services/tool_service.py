@@ -267,6 +267,10 @@ async def create_tool(
     """
     from app.services.agent_runtime import validate_tool_schema
 
+    if workspace_id and not server_managed:
+        from app.services import hosted_service
+
+        hosted_service.check_creation_cap(db, str(workspace_id), "tools")
     _reject_reserved(tool_in, server_managed)
     if str(getattr(tool_in.tool_type, "value", tool_in.tool_type)) == "python":
         from app.services import sandbox_service

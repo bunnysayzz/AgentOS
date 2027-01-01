@@ -202,13 +202,35 @@ class DeploymentPatch(BaseModel):
 
 def _public_flags(db) -> dict:
     values = deployment.effective_values(db)
+    # Hosted free tier flags, demo/hosted mode only. Outside it
+    # hosted_mode is false and registration follows the normal
+    # setting, unchanged. Inside it the signup switch is what opens
+    # registration, so the login page shows Create account exactly
+    # when signup would succeed.
+    hosted_mode = deployment.is_hosted_mode(db)
+    hosted_signup_open = False
+    hosted_waitlist_open = False
+    if hosted_mode:
+        from app.services import hosted_caps
+
+        caps = hosted_caps.get_caps(db)
+        hosted_signup_open = hosted_caps.signup_active(caps, db)
+        hosted_waitlist_open = bool(caps["switches"].get("waitlist_enabled"))
     return {
+        "hosted_mode": hosted_mode,
+        "hosted_signup_open": hosted_signup_open,
+        "hosted_waitlist_open": hosted_waitlist_open,
+        "turnstile_site_key": (
+            (settings.AGENTOS_TURNSTILE_SITE_KEY or "").strip()
+            if hosted_mode
+            else ""
+        ),
         "mode": deployment.effective_mode(db),
         "auth_mode": settings.effective_auth_mode,
         "storage_backend": settings.effective_storage_backend,
         "local_auth_available": settings.local_auth_enabled,
         "firebase_configured": settings.firebase_configured,
-        "registration_open": values["registration_open"],
+        "registration_open": hosted_signup_open if hosted_mode else values["registration_open"],
         "guest_enabled": values["guest_enabled"],
         "demo_enabled": values["demo_enabled"],
         "gallery_public": values["gallery_public"],

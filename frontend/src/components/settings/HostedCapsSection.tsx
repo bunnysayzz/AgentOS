@@ -58,6 +58,16 @@ const PLAN_LABELS: Record<string, string> = {
   schedules: 'Schedules',
   schedule_min_interval_hours: 'Schedule minimum interval (hours)',
   retention_days: 'Retention (days)',
+  web_search_per_day: 'Web searches / day',
+  web_extract_per_day: 'Web extracts / day',
+  github_search_per_day: 'GitHub searches / day',
+  email_sends_per_day: 'Email sends / day',
+  slack_sends_per_day: 'Slack sends / day',
+  python_runs_per_day: 'Python runs / day',
+  http_calls_per_day: 'HTTP tool calls / day',
+  mcp_calls_per_day: 'MCP calls / day',
+  connector_calls_per_day: 'Connector calls / day',
+  utility_calls_per_day: 'Utility tool calls / day',
 }
 
 export default function HostedCapsSection() {
@@ -69,7 +79,7 @@ export default function HostedCapsSection() {
   const [overrideMonthly, setOverrideMonthly] = useState('')
   const [dirty, setDirty] = useState(false)
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, error } = useQuery({
     queryKey: keys.hostedCaps,
     queryFn: fetchHostedCaps,
     retry: false,
@@ -116,6 +126,10 @@ export default function HostedCapsSection() {
   if (isLoading) {
     return <section className="glass-panel p-6 animate-pulse h-48" aria-label="Hosted free tier caps loading" />
   }
+  // Outside demo/hosted mode the hosted tier does not exist and the
+  // API answers 404: show nothing on personal or self-host installs.
+  const status = (error as { response?: { status?: number } } | null)?.response?.status
+  if (isError && status === 404) return null
   if (isError || !data) {
     return (
       <section className="glass-panel p-6 min-w-0">
@@ -153,6 +167,15 @@ export default function HostedCapsSection() {
         resets {data.global_usage?.resets_at ?? 'next month'}. BYOK runs bypass these caps. No tool is
         locked, only volume is capped.
       </p>
+      {data.readiness && (
+        <p className="text-xs text-surface-500 mt-1 break-words">
+          Readiness: storage {data.readiness.persistent_storage ? 'persistent' : `not persistent (${data.readiness.storage_backend})`},
+          email sender {data.readiness.email_sender ? 'ready' : 'missing'},
+          captcha {data.readiness.turnstile ? 'ready' : 'missing'},
+          Google sign-in {data.readiness.google_signin ? 'ready' : 'not configured'}.
+          Signup and credits stay off until their readiness passes.
+        </p>
+      )}
 
       <div className="mt-2">
         {Object.entries(SWITCH_LABELS).map(([key, meta]) => (

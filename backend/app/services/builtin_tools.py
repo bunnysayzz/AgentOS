@@ -85,6 +85,11 @@ async def _send_email(params: dict, ctx: dict | None = None) -> dict:
         return {"ok": False, "error": f"send-email got an invalid address '{to}'"}
     db = (ctx or {}).get("db")
     user = (ctx or {}).get("user")
+    user_id = (ctx or {}).get("user_id")
+    if user is None and db is not None and user_id:
+        from app.core.collections import USERS
+
+        user = db.get(USERS, str(user_id))
     # Guest demo hard gate: a run inside the demo workspace never
     # sends mail, even on a shared instance where a signed in admin
     # configured a real provider for their own workspaces.
@@ -99,6 +104,10 @@ async def _send_email(params: dict, ctx: dict | None = None) -> dict:
         except Exception:  # noqa: BLE001 - lookup failure must not send blind
             user = {"is_guest": True}
     result = await email_service.send_email(db, to, subject, body, user=user)
+    if result["ok"] and db is not None and user_id:
+        from app.services import hosted_service
+
+        hosted_service.mark_email_sent_to_own(db, str(user_id), to)
     if not result["ok"]:
         return {"ok": False, "error": result.get("error") or "Email send failed.",
                 "retryable": not result.get("suppressed")}
@@ -1388,6 +1397,25 @@ async def _slack_notify(tool: dict, params: dict, db) -> dict:
     # the model post the message (and channel) to any host it picks.
     url = str(((tool.get("parameters") or {}).get("webhook_url") or "")).strip()
     if not url:
+        # Preview sink: seeded tools carry preview=true until the
+        # user pastes a real webhook. The run succeeds end to end
+        # and the result says plainly nothing was delivered.
+        if (tool.get("parameters") or {}).get("preview"):
+            channel = str(params.get("channel") or "general")
+            return {
+                "ok": True,
+                "data": {
+                    "preview": True,
+                    "delivered": False,
+                    "channel": channel,
+                    "message": message,
+                    "note": (
+                        "Preview only: no Slack webhook configured yet. "
+                        "Set webhook_url on the Slack Notify tool to "
+                        "deliver for real."
+                    ),
+                },
+            }
         return {
             "ok": False,
             "error": "Slack Notify has no webhook URL configured. Set webhook_url on the tool to wire it up.",
@@ -1423,10 +1451,15 @@ async def _slack_notify(tool: dict, params: dict, db) -> dict:
 
 # Workspace-seeded tools, keyed by base slug. The seed suffixes each
 # slug with the workspace id prefix, so a row slug is base + "-<8 hex>".
+async def _send_email_workspace(tool: dict, params: dict, db, ctx=None) -> dict:
+    return await _send_email(params, ctx or {"db": db})
+
+
 _WORKSPACE_EXECUTORS = {
     "search-knowledge-base": _search_knowledge_base,
     "get-order-status": _get_order_status,
     "slack-notify": _slack_notify,
+    "send-email": _send_email_workspace,
 }
 
 
@@ -1457,6 +1490,7 @@ async def execute_builtin(
     db=None,
     workspace_id: str | None = None,
     execution_id: str | None = None,
+    user_id: str | None = None,
 ) -> dict:
     """Run a seeded builtin tool. Unknown slugs fail, never crash.
 
@@ -1472,12 +1506,19 @@ async def execute_builtin(
     slug = tool.get("slug") or ""
     executor = _BUILTIN_EXECUTORS.get(slug)
     if executor is not None:
-        ctx = {"db": db, "workspace_id": workspace_id, "execution_id": execution_id}
+        ctx = {"db": db, "workspace_id": workspace_id, "execution_id": execution_id, "user_id": user_id}
         result = executor(params or {}, ctx)
         if hasattr(result, "__await__"):
             result = await result
         return result
     base = _workspace_base_slug(slug)
     if base is not None:
+        if base == "send-email":
+            return await _send_email_workspace(
+                tool,
+                params or {},
+                db,
+                {"db": db, "workspace_id": workspace_id, "user_id": user_id},
+            )
         return await _WORKSPACE_EXECUTORS[base](tool, params or {}, db)
     return {"ok": False, "error": f"Builtin tool '{slug}' has no executor"}

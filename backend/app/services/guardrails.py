@@ -612,7 +612,7 @@ def _hosted_caps(db, hosted_platform: bool | None) -> dict | None:
     from app.services import hosted_caps
 
     caps = hosted_caps.get_caps(db)
-    if not hosted_caps.credits_active(caps):
+    if not hosted_caps.credits_active(caps, db):
         return None
     return caps
 
@@ -645,6 +645,24 @@ def _check_hosted_caps(db, caps, estimate, user_id=None, run_id=None) -> None:
         )
     if not user_id:
         return
+    # Free credits need a verified, unsuspended account. Google
+    # sign-in counts as verified; email accounts verify by link.
+    # The operator (superuser) is exempt. BYOK never reaches here.
+    from app.core.collections import USERS
+
+    account = db.get(USERS, str(user_id)) or {}
+    if account and not account.get("is_superuser"):
+        if account.get("hosted_suspended"):
+            raise BudgetExceededError(
+                "this account is suspended by the operator. "
+                "Free credits are paused for it."
+            )
+        if not account.get("is_verified"):
+            raise BudgetExceededError(
+                "verify your email address to use free credits. "
+                "Check your inbox for the verification link, or add "
+                "your own provider key to keep running now."
+            )
     plan = hosted_caps.effective_user_caps(caps, str(user_id))
     user_held_rows = [r for r in held if str(r.get("user_id") or "") == str(user_id)]
     user_held = sum(float(r.get("amount_usd") or 0.0) for r in user_held_rows)

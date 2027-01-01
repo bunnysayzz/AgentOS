@@ -79,7 +79,7 @@ DEPLOYMENT_DOC_ID = "deployment"
 # defaults). Storage backend stays env-only: switching it never migrates
 # data, so it is not a UI toggle.
 MODE_KEY = "mode"
-VALID_MODES = ("shared", "local", "demo", "server")
+VALID_MODES = ("shared", "local", "demo", "server", "hosted")
 
 # Setting keys the operator can change (env / file / admin UI).
 SETTING_KEYS = (
@@ -261,6 +261,35 @@ MODE_DEFAULTS: dict[str, dict[str, Any]] = {
         "otel_enabled": False,
     },
     "demo": {
+        "guest_enabled": True,
+        "demo_enabled": True,
+        "registration_open": False,
+        "gallery_public": True,
+        "default_provider": "agentrouter",
+        "default_model": "deepseek/deepseek-v4-flash",
+        "demo_budget_monthly_usd": 25.0,
+        "demo_budget_daily_usd": 5.0,
+        "guest_chat_per_minute": 5,
+        "guest_chat_per_hour": 20,
+        "password_min_length": 8,
+        "session_timeout_hours": 24,
+        "max_sessions_per_user": 5,
+        "allow_user_provider_keys": False,
+        "artifact_max_size_mb": 10,
+        "telemetry_retention_days": 90,
+        "audit_retention_days": 90,
+        "instance_name": "AgentOS",
+        "instance_tagline": "",
+        "demo_reset_enabled": True,
+        "sso_enabled": False,
+        "sso_issuer_url": "",
+        "sso_client_id": "",
+        "sso_scopes": "openid email profile",
+        "sso_display_name": "SSO",
+        "require_2fa": False,
+        "otel_enabled": False,
+    },
+    "hosted": {
         "guest_enabled": True,
         "demo_enabled": True,
         "registration_open": False,
@@ -565,6 +594,17 @@ def is_guest_enabled(db=None) -> bool:
 def is_demo_enabled(db=None) -> bool:
     """Whether the public demo workspace + demo chat are on."""
     return bool(effective_values(db).get("demo_enabled", False))
+
+
+def is_hosted_mode(db=None) -> bool:
+    """True only on the demo/hosted deployment (mode demo or hosted).
+
+    This is the one gate for the hosted free tier: signup, credits,
+    caps, waitlist and suspend exist only here. Personal (shared),
+    local and server self-host are never hosted, whatever switches
+    or registration settings are stored there.
+    """
+    return effective_mode(db) in ("demo", "hosted")
 
 
 def is_registration_open(db=None) -> bool:
