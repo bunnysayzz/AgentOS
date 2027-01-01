@@ -2,7 +2,7 @@
 
 All notable changes to AgentOS are documented here.
 
-## v0.4.78 - 2027-01-01
+## v0.4.79 - 2027-01-01
 
 - Hosted free tier phases 2-4 (#544), demo/hosted mode only.
   Phase 1 leak fixed: caps, credits and signup now activate only
@@ -20,6 +20,14 @@ All notable changes to AgentOS are documented here.
   creation caps, send-email verified-own-first, admin suspend and
   metrics. Switches stay off and cannot turn on until persistent
   storage, email sender and Turnstile are ready.
+
+## v0.4.78 - 2027-01-01
+
+- Fix main e2e red (#546). TabBar scroll math used offsetLeft, which
+  includes the sidebar margin, so at 768px the Settings tab strip
+  scrolled on mount and the Profile tab sat under the sidebar.
+  Rect-based scroll math clamped to the strip, with a regression
+  test that fails on the old code.
 
 ## v0.4.77 - 2027-01-01
 
