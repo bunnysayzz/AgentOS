@@ -10,6 +10,7 @@ import { SettingsIcon, DownloadIcon, CheckIcon } from '@/components/Icons'
 import { toast } from '@/stores/toastStore'
 import { apiErrorDetail } from '@/utils/apiError'
 import { keys } from '@/api/keys'
+import HostedCapsSection from '@/components/settings/HostedCapsSection'
 
 /** Admin Settings: deployment posture, editable live.
  *
@@ -730,7 +731,7 @@ export default function AdminTab() {
           search, or when the Storage section is picked. */}
       {(!query.trim() && (activeSection === 'All' || activeSection === 'Storage')) && <ObjectStorageSection />}
 
-      {!query.trim() && activeSection === 'All' && <><BackupSection /><OpsSection /></>}
+      {!query.trim() && activeSection === 'All' && <><HostedCapsSection /><BackupSection /><OpsSection /></>}
 
       {/* Single sign-on and two-factor auth are live: SSO is configured
           in the section above (client secret stays env-only), and 2FA

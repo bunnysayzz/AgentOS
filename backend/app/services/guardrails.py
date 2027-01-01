@@ -488,7 +488,10 @@ def _acquire_budget_lock(db, workspace_id: str) -> str:
 
     The lock row id is deterministic, set_if_absent picks one winner.
     An expired lease (holder crashed) is deleted and retried; two
-    stealers race on set_if_absent again, still one winner.
+    stealers race on set_if_absent again, still one winner. The
+    hosted caps lock reuses this with the reserved scope name
+    ``hosted``: one global lock, because the global cap is shared
+    across every workspace.
     """
     lock_id = f"lock:{workspace_id}"
     deadline = time.monotonic() + _LOCK_WAIT_SECONDS
@@ -596,6 +599,96 @@ def _check_caps(
             )
 
 
+def _hosted_caps(db, hosted_platform: bool | None) -> dict | None:
+    """Hosted caps doc when this call spends platform credits.
+
+    ``hosted_platform`` is the gateway's verdict on the key source:
+    True only when a platform (instance) key could serve the call.
+    BYOK calls pass False and bypass hosted caps entirely. With free
+    credits switched off this returns None and nothing changes.
+    """
+    if not hosted_platform:
+        return None
+    from app.services import hosted_caps
+
+    caps = hosted_caps.get_caps(db)
+    if not hosted_caps.credits_active(caps):
+        return None
+    return caps
+
+
+def _check_hosted_caps(db, caps, estimate, user_id=None, run_id=None) -> None:
+    """Raise when a platform-credit call would pass a hosted cap.
+
+    Caller holds the hosted lock, so ledger spend plus held hosted
+    reservations plus this estimate is the true total. Guest calls
+    (no user) are bound by the global cap only; the demo workspace
+    budget still applies on top, unchanged.
+    """
+    from app.services import hosted_caps
+
+    if caps["switches"]["kill_switch"]:
+        raise BudgetExceededError(
+            "free credits are paused by the operator right now. "
+            "Add your own provider key to keep running."
+        )
+    held = hosted_caps.held_hosted_reservations(db)
+    held_total = sum(float(r.get("amount_usd") or 0.0) for r in held)
+    global_cap = float(caps["global_caps"]["monthly_spend_usd"])
+    global_spent = hosted_caps.platform_spend(db, "monthly")
+    if global_spent + held_total + estimate > global_cap:
+        raise BudgetExceededError(
+            f"the hosted free credit pool for this month is used up "
+            f"(${global_spent:.4f} of ${global_cap:g} spent). It resets "
+            f"{hosted_caps.reset_at('monthly')}. Add your own provider "
+            "key to keep running now."
+        )
+    if not user_id:
+        return
+    plan = hosted_caps.effective_user_caps(caps, str(user_id))
+    user_held_rows = [r for r in held if str(r.get("user_id") or "") == str(user_id)]
+    user_held = sum(float(r.get("amount_usd") or 0.0) for r in user_held_rows)
+    for period, cap_key in (
+        ("daily", "daily_spend_usd"),
+        ("monthly", "monthly_spend_usd"),
+    ):
+        cap = float(plan[cap_key])
+        spent = hosted_caps.platform_spend(db, period, str(user_id))
+        if spent + user_held + estimate > cap:
+            raise BudgetExceededError(
+                f"your free credits for this {'day' if period == 'daily' else 'month'} "
+                f"are used up (${spent:.4f} of ${cap:g} spent). They reset "
+                f"{hosted_caps.reset_at(period)}. Add your own provider "
+                "key to keep running now."
+            )
+    # Run caps count distinct runs, not model calls: a run already in
+    # the ledger or already holding a reservation does not count twice.
+    for period, cap_key in (("daily", "runs_per_day"), ("monthly", "runs_per_month")):
+        run_ids = hosted_caps.platform_run_ids(db, period, str(user_id))
+        run_ids |= {
+            str(r.get("run_id")) for r in user_held_rows if r.get("run_id")
+        }
+        if run_id and str(run_id) not in run_ids and len(run_ids) >= int(plan[cap_key]):
+            raise BudgetExceededError(
+                f"your free run limit for this {'day' if period == 'daily' else 'month'} "
+                f"is reached ({len(run_ids)} of {int(plan[cap_key])} runs). It resets "
+                f"{hosted_caps.reset_at(period)}. Add your own provider "
+                "key to keep running now."
+            )
+    concurrent = int(plan["concurrent_runs"])
+    other_runs = {
+        str(r.get("run_id"))
+        for r in user_held_rows
+        if r.get("run_id") and str(r.get("run_id")) != str(run_id)
+    }
+    if len(other_runs) >= concurrent:
+        raise BudgetExceededError(
+            f"you already have {len(other_runs)} free-credit run(s) in "
+            f"progress and the free plan allows {concurrent} at a time. "
+            "Wait for it to finish, or add your own provider key."
+        )
+
+
 def _caps_apply(db, workspace_id, budget, agent_id=None, user_id=None) -> bool:
     """True when any hard cap could bind this call. No cap, no row:
     unlimited workspaces pay zero reservation writes."""
@@ -621,6 +714,7 @@ def reserve_budget(
     db, workspace_id: str | None, budget: dict, run_cost_usd: float, model: str, messages, max_tokens: int | None,
     agent_id: str | None = None, user_id: str | None = None, tools=None,
     run_id: str | None = None, parent_run_id: str | None = None,
+    hosted_platform: bool | None = None,
 ) -> str | None:
     """Atomically reserve the estimated max cost of the next call.
 
@@ -629,17 +723,34 @@ def reserve_budget(
     BudgetExceededError before any provider spend when the call
     would pass a cap, counting other runs' held reservations, so
     parallel runs cannot race the same cap.
+
+    ``hosted_platform`` True means the call may spend on the platform
+    provider key: when free credits are on, the same reservation row
+    also reserves against the hosted per-user and global caps under
+    the one global hosted lock. BYOK calls pass False and never touch
+    hosted caps; with free credits off, hosted caps do not exist.
     """
     estimate = estimate_call_cost_usd(model, messages, max_tokens, db=db, tools=tools)
-    if not _caps_apply(db, workspace_id, budget, agent_id=agent_id, user_id=user_id):
+    hosted = _hosted_caps(db, hosted_platform)
+    if hosted is None and not _caps_apply(
+        db, workspace_id, budget, agent_id=agent_id, user_id=user_id
+    ):
         return None
-    lock_id = _acquire_budget_lock(db, str(workspace_id)) if workspace_id else None
+    # Lock order is always hosted first, then workspace, so two calls
+    # can never deadlock holding one each.
+    hosted_lock_id = _acquire_budget_lock(db, "hosted") if hosted is not None else None
+    lock_id = None
     try:
+        lock_id = _acquire_budget_lock(db, str(workspace_id)) if workspace_id else None
         _check_caps(
             db, workspace_id, budget, run_cost_usd, estimate,
             agent_id=agent_id, user_id=user_id,
             run_id=run_id, parent_run_id=parent_run_id,
         )
+        if hosted is not None:
+            _check_hosted_caps(
+                db, hosted, estimate, user_id=user_id, run_id=run_id
+            )
         row_id = str(uuid.uuid4())
         db.set(BUDGET_RESERVATIONS, row_id, {
             "id": row_id,
@@ -652,17 +763,24 @@ def reserve_budget(
             "parent_run_id": str(parent_run_id) if parent_run_id else None,
             "amount_usd": round(estimate, 8),
             "model": model,
+            # Hosted rows are the ones counting against free-credit
+            # caps; workspace-only rows carry no hosted flag.
+            "hosted": hosted is not None,
             "expires_at": _iso(_now() + timedelta(seconds=RESERVATION_TTL_SECONDS)),
         })
         return row_id
     finally:
         _release_budget_lock(db, lock_id)
+        _release_budget_lock(db, hosted_lock_id)
 
 
-def settle_reservation(db, reservation_id: str | None) -> None:
+def settle_reservation(
+    db, reservation_id: str | None, actual_cost_usd: float | None = None
+) -> None:
     """Mark a held reservation settled: the ledger row now counts the
-    real spend, so the estimate must stop counting. Best effort; an
-    unsettled row expires on its own."""
+    real spend, so the estimate must stop counting. The actual cost
+    is recorded on the row so settle-versus-estimate stays auditable.
+    Best effort; an unsettled row expires on its own."""
     if not reservation_id:
         return
     try:
@@ -671,9 +789,28 @@ def settle_reservation(db, reservation_id: str | None) -> None:
             return
         row["status"] = "settled"
         row["settled_at"] = _iso(_now())
+        if actual_cost_usd is not None:
+            row["settled_amount_usd"] = round(float(actual_cost_usd), 8)
         db.set(BUDGET_RESERVATIONS, str(reservation_id), row)
     except Exception:  # noqa: BLE001 - expiry is the backstop
         logger.warning("budget reservation settle failed for %s", reservation_id)
+
+
+def release_reservation(db, reservation_id: str | None) -> None:
+    """Release a held reservation after a failed call: no spend
+    happened, so the estimate stops counting against every cap,
+    hosted included. Best effort; an unreleased row expires."""
+    if not reservation_id:
+        return
+    try:
+        row = db.get(BUDGET_RESERVATIONS, str(reservation_id))
+        if row is None or row.get("status") != "held":
+            return
+        row["status"] = "released"
+        row["released_at"] = _iso(_now())
+        db.set(BUDGET_RESERVATIONS, str(reservation_id), row)
+    except Exception:  # noqa: BLE001 - expiry is the backstop
+        logger.warning("budget reservation release failed for %s", reservation_id)
 
 
 def check_reservation(
