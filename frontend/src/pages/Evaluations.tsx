@@ -148,7 +148,7 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
   })
 
   const { mutateAsync: addTestCase, isPending: addingTc } = useMutation({
-    mutationFn: (d: { input: string; expected_output?: string; criteria?: string }) =>
+    mutationFn: (d: { input: string; expected_output?: string; criteria?: string; code_evaluators?: unknown[] }) =>
       api.post(`/workspaces/${wsId}/evaluations/suites/${selectedSuiteId}/test-cases`, d).then((r) => r.data),
     onSuccess: (data) => {
       if (data?.test_cases && data?.id) {

@@ -90,6 +90,9 @@ EVAL_RESULTS = "eval_results"
 AB_TESTS = "ab_tests"
 AB_VARIANTS = "ab_variants"
 AB_RESULTS = "ab_results"
+# Batch 16 (#539): pairwise preferences and prompt experiment records.
+PAIRWISE_PREFERENCES = "pairwise_preferences"
+PROMPT_EXPERIMENTS = "prompt_experiments"
 
 # ─── Webhooks ──────────────────────────────────────────────────────
 SUBSCRIPTIONS = "webhook_subscriptions"
@@ -177,6 +180,8 @@ ALL_COLLECTIONS = frozenset(
         AB_TESTS,
         AB_VARIANTS,
         AB_RESULTS,
+        PAIRWISE_PREFERENCES,
+        PROMPT_EXPERIMENTS,
         SUBSCRIPTIONS,
         DELIVERIES,
         TOKENS,

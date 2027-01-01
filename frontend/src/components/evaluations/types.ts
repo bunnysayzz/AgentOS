@@ -1,9 +1,25 @@
+export interface CodeEvaluatorSpec {
+  type: 'contains' | 'exact' | 'regex' | 'json_schema' | 'latency' | 'cost'
+  value?: string
+  schema?: Record<string, unknown>
+  max_ms?: number
+  max_cost_usd?: number
+  case_sensitive?: boolean
+}
+
+export interface CodeEvaluatorResult {
+  type: string
+  passed: boolean
+  detail: string
+}
+
 export interface TestCase {
   id: string
   input: string
   expected_output?: string | null
   criteria?: string | null
   tags?: string[]
+  code_evaluators?: CodeEvaluatorSpec[]
   created_at: string
 }
 
@@ -24,6 +40,10 @@ export interface EvalResult {
   actual_output: string
   score: number
   judge_reasoning?: string | null
+  code_evaluators?: CodeEvaluatorResult[]
+  code_summary?: { total: number; passed: number; failed: number; all_passed: boolean } | null
+  duration_ms?: number | null
+  cost_usd?: number | null
   passed: boolean
   trial_index?: number
   created_at: string
@@ -54,6 +74,10 @@ export interface EvalRun {
     max_score: number
     total_cost_usd?: number
     total_tokens?: number
+    code_evaluators?: {
+      checks_total: number; checks_passed: number
+      cases_with_code: number; cases_code_passed: number
+    }
     repeat_k?: number
     pass_hat_k?: number | null
     pass_at_1?: number | null

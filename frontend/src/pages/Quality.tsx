@@ -58,8 +58,51 @@ interface AlertRule {
 
 interface Member { user_id: string; username?: string; email?: string; role?: string }
 
+interface PairwiseData {
+  pairs?: { agent_name?: string | null; left: QueueItem; right: QueueItem }[]
+  preferences?: {
+    id: string; agent_name?: string | null; winner: string
+    note?: string | null; reviewed_by_name?: string | null; created_at?: string
+  }[]
+}
+
+interface ThreadEvalData {
+  items?: {
+    session_id: string; agent_name?: string | null; score: number
+    passed?: boolean; reasoning?: string; run_count?: number; scored_at?: string
+  }[]
+  scored_count?: number
+  average_score?: number | null
+}
+
+interface ScoreAnalyticsData {
+  days?: number
+  agents?: {
+    agent_id: string; agent_name?: string | null
+    annotations_up: number; annotations_down: number
+    annotation_positive_rate?: number | null
+    judge_average?: number | null; judge_count: number
+    thread_average?: number | null; thread_count: number
+    pairwise_wins: number; pairwise_losses: number; pairwise_ties: number
+    series?: {
+      date: string; annotations_up: number; annotations_down: number
+      judge_average?: number | null; judge_count: number
+    }[]
+  }[]
+}
+
+interface PromptExperiment {
+  id: string; prompt_id: string; prompt_name?: string | null
+  agent_name?: string | null; suite_name?: string | null
+  pass_rate_delta?: number; cost_delta_usd?: number; created_at?: string
+  arms?: Record<string, {
+    label: string; prompt_version?: number; pass_rate?: number | null
+    avg_score?: number | null; total_cost_usd?: number; passed?: number; total?: number
+  }>
+}
+
 interface OnlineEvalData {
-  settings?: { enabled?: boolean; sample_percent?: number; daily_budget_usd?: number }
+  settings?: { enabled?: boolean; thread_enabled?: boolean; sample_percent?: number; daily_budget_usd?: number }
   summary?: {
     scored_count?: number
     average_score?: number | null
@@ -292,7 +335,11 @@ function QualityContent({ wsId }: { wsId: string }) {
             )}
           </section>
 
+          <PairwiseSection wsId={wsId} canWrite={canWrite} />
+          <PromptExperimentsSection wsId={wsId} canWrite={canWrite} />
+          <ScoreAnalyticsSection wsId={wsId} />
           <OnlineEvalSection wsId={wsId} canAdmin={canAdmin} data={online.data} isError={online.isError} onRetry={() => online.refetch()} />
+          <ThreadEvalSection wsId={wsId} />
           <AlertRulesSection wsId={wsId} canAdmin={canAdmin} rules={rules.data || []} isError={rules.isError} onRetry={() => rules.refetch()} />
         </>
       )}
@@ -306,15 +353,17 @@ function OnlineEvalSection({ wsId, canAdmin, data, isError, onRetry }: {
   const qc = useQueryClient()
   const settings = data?.settings || {}
   const summary = data?.summary || {}
-  const [form, setForm] = useState<{ enabled: boolean; sample_percent: string; daily_budget_usd: string } | null>(null)
+  const [form, setForm] = useState<{ enabled: boolean; thread_enabled: boolean; sample_percent: string; daily_budget_usd: string } | null>(null)
   const values = form || {
     enabled: !!settings.enabled,
+    thread_enabled: !!settings.thread_enabled,
     sample_percent: String(settings.sample_percent ?? 10),
     daily_budget_usd: String(settings.daily_budget_usd ?? 1),
   }
   const save = useMutation({
     mutationFn: () => api.put(`/workspaces/${wsId}/quality/online-eval`, {
       enabled: values.enabled,
+      thread_enabled: values.thread_enabled,
       sample_percent: Number(values.sample_percent),
       daily_budget_usd: Number(values.daily_budget_usd),
     }).then((r) => r.data),
@@ -347,6 +396,11 @@ function OnlineEvalSection({ wsId, canAdmin, data, isError, onRetry }: {
                 <input type="checkbox" checked={values.enabled}
                   onChange={(e) => setForm({ ...values, enabled: e.target.checked })} />
                 Enabled
+              </label>
+              <label className="text-xs text-surface-400 flex items-center gap-2 pb-2">
+                <input type="checkbox" checked={values.thread_enabled}
+                  onChange={(e) => setForm({ ...values, thread_enabled: e.target.checked })} />
+                Score whole chat sessions too
               </label>
               <label className="text-xs text-surface-400">
                 Sample percent
@@ -532,6 +586,336 @@ function AlertRulesSection({ wsId, canAdmin, rules, isError, onRetry }: {
         </div>
       ) : (
         <p className="text-xs text-surface-400">Alert rules need an admin role to change.</p>
+      )}
+    </section>
+  )
+}
+
+/**
+ * Batch 16 (#539) sections: pairwise review, prompt experiments,
+ * score analytics, thread evals. Same gates as the server: Member+
+ * writes, guests never see a spending form.
+ */
+
+function PairwiseSection({ wsId, canWrite }: { wsId: string; canWrite: boolean }) {
+  const qc = useQueryClient()
+  const [notes, setNotes] = useState<Record<string, string>>({})
+  const query = useQuery({
+    queryKey: keys.qualityPairwise(wsId),
+    queryFn: () => api.get<PairwiseData>(`/workspaces/${wsId}/quality/pairwise`).then((r) => r.data),
+    enabled: !!wsId,
+  })
+  const pick = useMutation({
+    mutationFn: (d: { left: string; right: string; winner: 'left' | 'right' | 'tie' }) =>
+      api.post(`/workspaces/${wsId}/quality/pairwise`, {
+        left_run_id: d.left, right_run_id: d.right, winner: d.winner,
+        note: notes[`${d.left}:${d.right}`]?.trim() || null,
+      }).then((r) => r.data),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.qualityPairwise(wsId) })
+      qc.invalidateQueries({ queryKey: keys.qualityScoreAnalytics(wsId) })
+      toast.success('Preference saved')
+    },
+    onError: (err: unknown) => toast.error('Could not save preference', apiErrorMessage(err)),
+  })
+  const pairs = query.data?.pairs || []
+  const preferences = query.data?.preferences || []
+  return (
+    <section className="glass-panel p-5 space-y-4" aria-label="Pairwise review">
+      <h2 className="font-semibold flex items-center gap-2">
+        <ClipboardCheckIcon size={16} /> Pairwise review
+        <span className="chip text-[11px]">{pairs.length} pairs waiting</span>
+      </h2>
+      <p className="text-sm text-surface-400">
+        Two runs of the same agent side by side. Pick the better answer, or call
+        it a tie. Preferences feed score analytics below.
+      </p>
+      {query.isError ? (
+        <ListErrorCard title="Could not load pairwise pairs" onRetry={() => query.refetch()} />
+      ) : pairs.length === 0 ? (
+        <p className="text-sm text-surface-400">
+          No pairs waiting. An agent needs two completed runs before a pair forms.
+        </p>
+      ) : (
+        pairs.slice(0, 5).map((pair) => {
+          const pairKey = `${pair.left.run_id}:${pair.right.run_id}`
+          return (
+            <article key={pairKey} className="rounded-xl bg-surface-800/50 p-4 space-y-3">
+              <strong className="text-sm">{pair.agent_name || 'Agent'}</strong>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {(['left', 'right'] as const).map((side) => (
+                  <div key={side} className="rounded-lg bg-surface-900/40 p-3 space-y-2">
+                    <p className="text-xs text-surface-400 break-words">{pair[side].input}</p>
+                    <p className="text-sm text-surface-200 break-words whitespace-pre-wrap">{pair[side].output}</p>
+                    {canWrite && (
+                      <button type="button" className="btn-secondary text-xs" disabled={pick.isPending}
+                        onClick={() => pick.mutate({ left: pair.left.run_id, right: pair.right.run_id, winner: side })}>
+                        This one is better
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+              {canWrite && (
+                <div className="flex items-center gap-2 flex-wrap">
+                  <input aria-label="Pairwise note" className="input-field text-xs py-1.5 flex-1 min-w-[160px]"
+                    placeholder="Why? (optional note)" value={notes[pairKey] || ''}
+                    onChange={(e) => setNotes({ ...notes, [pairKey]: e.target.value })} />
+                  <button type="button" className="btn-secondary text-xs" disabled={pick.isPending}
+                    onClick={() => pick.mutate({ left: pair.left.run_id, right: pair.right.run_id, winner: 'tie' })}>
+                    Tie
+                  </button>
+                </div>
+              )}
+            </article>
+          )
+        })
+      )}
+      {preferences.length > 0 && (
+        <ul className="text-sm space-y-1">
+          {preferences.slice(0, 5).map((pref) => (
+            <li key={pref.id} className="text-surface-300">
+              <strong>{pref.agent_name || 'Agent'}</strong>: {pref.winner === 'tie' ? 'tie' : `${pref.winner} won`}
+              {pref.note ? ` - ${pref.note}` : ''}
+              {pref.reviewed_by_name ? ` (by ${pref.reviewed_by_name})` : ''}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+function PromptExperimentsSection({ wsId, canWrite }: { wsId: string; canWrite: boolean }) {
+  const qc = useQueryClient()
+  const [promptId, setPromptId] = useState('')
+  const [agentId, setAgentId] = useState('')
+  const [suiteId, setSuiteId] = useState('')
+  const experiments = useQuery({
+    queryKey: keys.qualityPromptExperiments(wsId),
+    queryFn: () => api.get<PromptExperiment[]>(`/workspaces/${wsId}/quality/prompt-experiments`).then((r) => r.data),
+    enabled: !!wsId,
+  })
+  const prompts = useQuery({
+    queryKey: keys.prompts(wsId),
+    queryFn: () => api.get(`/workspaces/${wsId}/prompts`).then((r) => r.data),
+    enabled: !!wsId && canWrite,
+  })
+  const agents = useQuery({
+    queryKey: keys.agents(wsId),
+    queryFn: () => api.get(`/workspaces/${wsId}/agents/`).then((r) => r.data),
+    enabled: !!wsId && canWrite,
+  })
+  const suites = useQuery({
+    queryKey: keys.evalSuites(wsId),
+    queryFn: () => api.get(`/workspaces/${wsId}/evaluations/suites`).then((r) => r.data),
+    enabled: !!wsId && canWrite,
+  })
+  const run = useMutation({
+    mutationFn: () => api.post(`/workspaces/${wsId}/quality/prompt-experiments`, {
+      prompt_id: promptId, agent_id: agentId, suite_id: suiteId,
+    }).then((r) => r.data),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.qualityPromptExperiments(wsId) })
+      toast.success('Experiment finished', 'Staging and production compared below.')
+    },
+    onError: (err: unknown) => toast.error('Experiment failed', apiErrorMessage(err)),
+  })
+  const promote = useMutation({
+    mutationFn: (exp: PromptExperiment) => api.post(`/prompts/${exp.prompt_id}/labels`, {
+      label: 'production', version: exp.arms?.staging?.prompt_version,
+    }).then((r) => r.data),
+    onSuccess: () => toast.success('Staging promoted to production'),
+    onError: (err: unknown) => toast.error('Could not promote', apiErrorMessage(err)),
+  })
+  type PromptRow = { id: string; name: string; labels?: { staging?: number; production?: number } }
+  type NamedRow = { id: string; name: string; test_cases?: unknown[] }
+  const promptList: PromptRow[] = Array.isArray(prompts.data) ? prompts.data : []
+  const agentList: NamedRow[] = Array.isArray(agents.data) ? agents.data : []
+  const suiteList: NamedRow[] = Array.isArray(suites.data) ? suites.data : []
+  const rows = Array.isArray(experiments.data) ? experiments.data : []
+  return (
+    <section className="glass-panel p-5 space-y-4" aria-label="Prompt experiments">
+      <h2 className="font-semibold flex items-center gap-2"><StarIcon size={16} /> Prompt experiments</h2>
+      <p className="text-sm text-surface-400">
+        Run the staging and production label over one dataset through one agent,
+        compare pass rate and cost, then promote only if staging earns it.
+        Both arms spend real model budget.
+      </p>
+      {canWrite ? (
+        <div className="flex items-end gap-3 flex-wrap">
+          <label className="text-xs text-surface-400">Prompt
+            <select aria-label="Experiment prompt" className="input-field text-sm mt-1 w-48" value={promptId}
+              onChange={(e) => setPromptId(e.target.value)}>
+              <option value="">Pick a prompt</option>
+              {promptList.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}{p.labels?.staging ? ` (staging v${p.labels.staging}` : ' (no staging'}
+                  {p.labels?.production ? `, production v${p.labels.production})` : ', no production)'}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-xs text-surface-400">Agent
+            <select aria-label="Experiment agent" className="input-field text-sm mt-1 w-44" value={agentId}
+              onChange={(e) => setAgentId(e.target.value)}>
+              <option value="">Pick an agent</option>
+              {agentList.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+          </label>
+          <label className="text-xs text-surface-400">Dataset (eval suite)
+            <select aria-label="Experiment suite" className="input-field text-sm mt-1 w-48" value={suiteId}
+              onChange={(e) => setSuiteId(e.target.value)}>
+              <option value="">Pick a suite</option>
+              {suiteList.map((s) => (
+                <option key={s.id} value={s.id}>{s.name} ({s.test_cases?.length || 0} cases)</option>
+              ))}
+            </select>
+          </label>
+          <button type="button" className="btn-primary text-sm"
+            disabled={run.isPending || !promptId || !agentId || !suiteId}
+            onClick={() => run.mutate()}>
+            {run.isPending ? 'Running both arms…' : 'Run experiment'}
+          </button>
+        </div>
+      ) : (
+        <p className="text-xs text-surface-400">Running an experiment needs a member role, since it spends model budget.</p>
+      )}
+      {rows.length === 0 ? (
+        <p className="text-sm text-surface-400">No experiments yet.</p>
+      ) : (
+        <div className="space-y-3">
+          {rows.slice(0, 5).map((exp) => (
+            <article key={exp.id} className="rounded-xl bg-surface-800/50 p-4 space-y-2">
+              <div className="flex items-center gap-2 flex-wrap text-sm">
+                <strong>{exp.prompt_name || 'Prompt'}</strong>
+                <span className="text-surface-400">
+                  on {exp.suite_name || 'suite'} via {exp.agent_name || 'agent'}
+                </span>
+                {exp.pass_rate_delta != null && (
+                  <span className="chip text-[11px]">
+                    Staging {exp.pass_rate_delta >= 0 ? '+' : ''}{exp.pass_rate_delta} pass rate points
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                {(['production', 'staging'] as const).map((label) => {
+                  const arm = exp.arms?.[label]
+                  return (
+                    <div key={label} className="rounded-lg bg-surface-900/40 p-3">
+                      <p className="font-medium capitalize">{label} v{arm?.prompt_version ?? '-'}</p>
+                      <p className="text-surface-400">
+                        Pass rate {arm?.pass_rate ?? '-'}% ({arm?.passed ?? 0}/{arm?.total ?? 0}),
+                        avg score {arm?.avg_score ?? '-'}, cost ${Number(arm?.total_cost_usd || 0).toFixed(4)}
+                      </p>
+                    </div>
+                  )
+                })}
+              </div>
+              {canWrite && exp.arms?.staging?.prompt_version && (
+                <button type="button" className="btn-secondary text-xs" disabled={promote.isPending}
+                  onClick={() => promote.mutate(exp)}>
+                  Promote staging v{exp.arms.staging.prompt_version} to production
+                </button>
+              )}
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function ScoreAnalyticsSection({ wsId }: { wsId: string }) {
+  const query = useQuery({
+    queryKey: keys.qualityScoreAnalytics(wsId),
+    queryFn: () => api.get<ScoreAnalyticsData>(
+      `/workspaces/${wsId}/quality/score-analytics`, { params: { days: 30 } },
+    ).then((r) => r.data),
+    enabled: !!wsId,
+  })
+  const agents = query.data?.agents || []
+  return (
+    <section className="glass-panel p-5 space-y-4" aria-label="Score analytics">
+      <h2 className="font-semibold flex items-center gap-2"><StarIcon size={16} /> Score analytics</h2>
+      <p className="text-sm text-surface-400">
+        Annotation and judge trends per agent, last {query.data?.days ?? 30} days.
+      </p>
+      {query.isError ? (
+        <ListErrorCard title="Could not load score analytics" onRetry={() => query.refetch()} />
+      ) : agents.length === 0 ? (
+        <p className="text-sm text-surface-400">
+          No scores yet. Annotate runs or enable online evals and trends land here.
+        </p>
+      ) : (
+        <div className="space-y-3">
+          {agents.map((agent) => (
+            <article key={agent.agent_id} className="rounded-xl bg-surface-800/50 p-4 space-y-2">
+              <strong className="text-sm">{agent.agent_name || 'Agent'}</strong>
+              <div className="flex items-center gap-4 flex-wrap text-sm text-surface-300">
+                <span>
+                  Annotations: {agent.annotations_up} up, {agent.annotations_down} down
+                  {agent.annotation_positive_rate != null
+                    ? ` (${Math.round(agent.annotation_positive_rate * 100)}% positive)` : ''}
+                </span>
+                <span>Judge: {agent.judge_average != null ? agent.judge_average.toFixed(2) : 'none'} ({agent.judge_count} scored)</span>
+                <span>Threads: {agent.thread_average != null ? agent.thread_average.toFixed(2) : 'none'} ({agent.thread_count})</span>
+                <span>Pairwise: {agent.pairwise_wins} wins, {agent.pairwise_losses} losses, {agent.pairwise_ties} ties</span>
+              </div>
+              {(agent.series || []).length > 0 && (
+                <ul className="text-xs text-surface-400 space-y-0.5">
+                  {(agent.series || []).slice(-7).map((day) => (
+                    <li key={day.date}>
+                      {day.date}: {day.annotations_up} up, {day.annotations_down} down
+                      {day.judge_average != null ? `, judge ${day.judge_average.toFixed(2)} over ${day.judge_count}` : ''}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function ThreadEvalSection({ wsId }: { wsId: string }) {
+  const query = useQuery({
+    queryKey: keys.qualityThreadEvals(wsId),
+    queryFn: () => api.get<ThreadEvalData>(`/workspaces/${wsId}/quality/thread-evals`).then((r) => r.data),
+    enabled: !!wsId,
+  })
+  const items = query.data?.items || []
+  return (
+    <section className="glass-panel p-5 space-y-4" aria-label="Thread evals">
+      <h2 className="font-semibold flex items-center gap-2"><StarIcon size={16} /> Thread evals</h2>
+      <p className="text-sm text-surface-400">
+        Whole chat sessions judged as one conversation: runs that share a
+        session, sampled like online evals under the same daily budget.
+        Turn it on with Score whole chat sessions in Online evals above.
+      </p>
+      {query.isError ? (
+        <ListErrorCard title="Could not load thread evals" onRetry={() => query.refetch()} />
+      ) : items.length === 0 ? (
+        <p className="text-sm text-surface-400">No scored sessions yet.</p>
+      ) : (
+        <>
+          <p className="text-sm">
+            Scored sessions: <strong>{query.data?.scored_count ?? items.length}</strong>
+            {query.data?.average_score != null && (
+              <> · average <strong>{query.data.average_score.toFixed(2)}</strong></>
+            )}
+          </p>
+          <ul className="text-sm space-y-1">
+            {items.slice(0, 5).map((item) => (
+              <li key={item.session_id} className="text-surface-300">
+                <strong>{Number(item.score).toFixed(2)}</strong>{' '}
+                {item.agent_name || 'Agent'} session, {item.run_count ?? '-'} turns: {item.reasoning}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </section>
   )
