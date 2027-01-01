@@ -188,18 +188,15 @@ def _write_doc(db, updates: dict[str, Any]) -> None:
 
 
 def demo_suppressed(db=None, user: dict | None = None) -> bool:
-    """True when mail must never send: demo mode or the guest user."""
-    if user and user.get("is_guest"):
-        return True
-    try:
-        if settings.is_demo_mode:
-            return True
-    except ValueError:
-        pass
-    try:
-        return deployment.effective_mode(db) == "demo"
-    except Exception:  # noqa: BLE001
-        return False
+    """True when mail must never send: the guest user only.
+
+    Signed-in users on the demo/hosted deployment get real mail
+    (verification, password reset, the send-email tool under its
+    caps) once the operator configures a sender. Guests and runs
+    inside the public demo workspace stay suppressed: the caller
+    marks those with is_guest, and no SMTP client is constructed.
+    """
+    return bool(user and user.get("is_guest"))
 
 
 # ─── Resolution ──────────────────────────────────────────────────────

@@ -24,6 +24,9 @@ export default function Register() {
   // the form at once while the check runs in the background.
   const [googleLoading, setGoogleLoading] = useState(() => hasGoogleRedirectFlag())
   const [error, setError] = useState('')
+  const [captchaToken, setCaptchaToken] = useState('')
+  const [waitlistEmail, setWaitlistEmail] = useState('')
+  const [waitlistDone, setWaitlistDone] = useState('')
   const [searchParams] = useSearchParams()
 
   // Where a guest was headed when the login-only guard redirected them to
@@ -61,6 +64,33 @@ export default function Register() {
   const localAuth = setupStatus?.local_auth_available === true
   const firebaseOn = setupStatus ? setupStatus.firebase_configured : true
   const useLocalAuth = localAuth && !firebaseOn
+  const turnstileSiteKey = setupStatus?.turnstile_site_key || ''
+  const waitlistOpen = setupStatus?.hosted_waitlist_open === true
+
+  // Turnstile widget for email signup on the hosted tier. Google
+  // sign-in is exempt server-side (verified account). The script
+  // loads only when the operator configured a site key.
+  useEffect(() => {
+    if (!turnstileSiteKey) return
+    const w = window as unknown as {
+      turnstile?: { render: (el: string, opts: Record<string, unknown>) => void }
+    }
+    const render = () => {
+      try {
+        w.turnstile?.render('#turnstile-widget', {
+          sitekey: turnstileSiteKey,
+          callback: (token: string) => setCaptchaToken(token),
+          'expired-callback': () => setCaptchaToken(''),
+        })
+      } catch { /* widget already rendered */ }
+    }
+    if (w.turnstile) { render(); return }
+    const script = document.createElement('script')
+    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js'
+    script.async = true
+    script.onload = render
+    document.head.appendChild(script)
+  }, [turnstileSiteKey])
 
   // Minimum password length from Admin Settings (default 8, never below
   // Firebase's 6-char floor). Shown on the field and enforced below.
@@ -81,7 +111,7 @@ export default function Register() {
     setAuth(idToken, '', firebaseUserToStoreUser(user))
     navigate(dest, { replace: true })
     try {
-      const { data: u } = await axios.post(`${API_BASE}/auth/firebase`, { id_token: idToken })
+      const { data: u } = await axios.post(`${API_BASE}/auth/firebase`, { id_token: idToken, captcha_token: captchaToken || undefined })
       const state = useAuthStore.getState()
       if (state.accessToken === idToken) {
         state.setUser({
@@ -231,6 +261,7 @@ export default function Register() {
         // on the verify page. With email off there is nothing to
         // verify with, so straight to the dashboard.
         const { data } = await axios.post(`${API_BASE}/auth/local/signup`, {
+          captcha_token: captchaToken || undefined,
           email: form.email,
           password: form.password,
           full_name: form.fullName,
@@ -284,6 +315,27 @@ export default function Register() {
               Registration is closed on this instance. Ask the operator for an invite, or{' '}
               <Link to="/login" className="font-medium underline">sign in</Link> if you already have an account.
             </div>
+          )}
+          {registrationClosed && !inviteRedirect && waitlistOpen && (
+            <form
+              className="space-y-3"
+              onSubmit={async (e) => {
+                e.preventDefault()
+                setError('')
+                try {
+                  const { data } = await axios.post(`${API_BASE}/hosted/waitlist`, { email: waitlistEmail })
+                  setWaitlistDone(data.already ? 'You are already on the waitlist.' : `You are on the waitlist at position ${data.position}.`)
+                } catch (err: unknown) {
+                  setError(apiErrorMessage(err, 'Could not join the waitlist.'))
+                }
+              }}
+            >
+              <label className="block text-sm font-medium text-surface-300">Join the waitlist</label>
+              <input type="email" placeholder="you@example.com" value={waitlistEmail}
+                onChange={(e) => setWaitlistEmail(e.target.value)} className="input-field" required />
+              <button type="submit" className="btn-primary w-full">Join waitlist</button>
+              {waitlistDone && <p className="text-sm text-emerald-300">{waitlistDone}</p>}
+            </form>
           )}
           {error && (
             <div data-testid="auth-error" className="px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
@@ -347,6 +399,8 @@ export default function Register() {
                 </button>
               </div>
             </div>
+
+            {turnstileSiteKey && <div id="turnstile-widget" className="flex justify-center" />}
 
             <button type="submit" disabled={loading}
               className="btn-primary w-full flex items-center justify-center gap-2">

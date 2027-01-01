@@ -885,6 +885,12 @@ async def _graphql_pre_setup_allowed(request: Request) -> bool:
 
 
 from app.services.auth_service import EmailChangeNotAllowedError as _EmailChangeError
+from app.services.hosted_service import HostedError as _HostedError
+
+
+@app.exception_handler(_HostedError)
+async def _hosted_error_handler(request: Request, exc: _HostedError):
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.message})
 
 
 @app.exception_handler(_EmailChangeError)

@@ -305,6 +305,9 @@ def _validate_guardrail_config(config) -> None:
 
 async def create_agent(db: AnyDB, workspace_id: str, agent_in: AgentCreate) -> dict:
     """Create a new agent within a workspace."""
+    from app.services import hosted_service
+
+    hosted_service.check_creation_cap(db, str(workspace_id), "agents")
     _reject_secret_refs_in_prompt(agent_in.system_prompt)
     _validate_guardrail_config(agent_in.config)
     _validate_model_provider(agent_in.model_provider)

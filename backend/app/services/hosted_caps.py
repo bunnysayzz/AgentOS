@@ -75,6 +75,18 @@ PLAN_CAP_DEFAULTS = {
     "schedules": 3,
     "schedule_min_interval_hours": 1,
     "retention_days": 30,
+    # Per-tool daily volume caps (phase 3). No tool is locked; these
+    # only bound how often one hosted user can call each class.
+    "web_search_per_day": 20,
+    "web_extract_per_day": 20,
+    "github_search_per_day": 30,
+    "email_sends_per_day": 5,
+    "slack_sends_per_day": 20,
+    "python_runs_per_day": 50,
+    "http_calls_per_day": 100,
+    "mcp_calls_per_day": 100,
+    "connector_calls_per_day": 100,
+    "utility_calls_per_day": 500,
 }
 
 _FLOAT_CAPS = {"monthly_spend_usd", "daily_spend_usd"}
@@ -240,11 +252,40 @@ def effective_user_caps(caps: dict, user_id: str | None) -> dict:
     return plan
 
 
-def credits_active(caps: dict) -> bool:
-    """True when hosted free credits are switched on. The kill switch
-    is checked separately: it blocks platform runs with its own
-    message instead of silently turning enforcement off."""
+def credits_active(caps: dict, db=None) -> bool:
+    """True when hosted free credits are switched on AND this is the
+    demo/hosted deployment. Outside hosted mode credits never
+    activate, whatever switch value is stored (personal/self-host
+    leak guard). The kill switch is checked separately: it blocks
+    platform runs with its own message instead of silently turning
+    enforcement off."""
+    if db is not None:
+        from app.core import deployment
+
+        if not deployment.is_hosted_mode(db):
+            return False
     return bool((caps.get("switches") or {}).get("free_credits_enabled"))
+
+
+def signup_active(caps: dict, db=None) -> bool:
+    """Hosted signup switch, gated to demo/hosted mode like credits."""
+    if db is not None:
+        from app.core import deployment
+
+        if not deployment.is_hosted_mode(db):
+            return False
+    return bool((caps.get("switches") or {}).get("hosted_signup_enabled"))
+
+
+def hosted_live(db) -> bool:
+    """Hosted tier is live here: hosted mode and signup or credits on.
+    Volume caps bind only then, so switches off means zero change."""
+    from app.core import deployment
+
+    if not deployment.is_hosted_mode(db):
+        return False
+    caps = get_caps(db)
+    return signup_active(caps, db) or credits_active(caps, db)
 
 
 # ─── Platform spend from the one ledger ─────────────────────────────
@@ -329,7 +370,7 @@ def usage_for_user(db, user_id: str) -> dict:
     ]
     held_usd = round(sum(float(r.get("amount_usd") or 0.0) for r in held), 8)
     out: dict = {
-        "free_credits_enabled": credits_active(caps),
+        "free_credits_enabled": credits_active(caps, db),
         "kill_switch": bool(caps["switches"]["kill_switch"]),
         "caps": plan,
         "held_reserved_usd": held_usd,

@@ -8,6 +8,16 @@ export interface HostedCaps {
   global_caps: Record<string, number>
   plan_caps: Record<string, number>
   user_overrides: Record<string, Record<string, number>>
+  readiness?: {
+    hosted_mode: boolean
+    persistent_storage: boolean
+    storage_backend: string
+    email_sender: boolean
+    turnstile: boolean
+    google_signin: boolean
+    signup_ready: boolean
+    credits_ready: boolean
+  }
   global_usage: {
     spent_usd: number
     held_reserved_usd: number

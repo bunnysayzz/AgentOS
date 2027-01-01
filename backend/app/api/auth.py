@@ -56,12 +56,14 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 class FirebaseAuthRequest(BaseModel):
     id_token: str
+    captcha_token: str | None = None
 
 
 class LocalAuthRequest(BaseModel):
     email: str = Field(..., min_length=3, max_length=254)
     password: str = Field(..., min_length=1, max_length=256)
     full_name: str | None = Field(default=None, max_length=128)
+    captcha_token: str | None = None
 
 
 class LocalAuthResponse(BaseModel):
@@ -135,6 +137,35 @@ def _require_local_auth() -> None:
                 "Local email/password auth is not enabled on this instance: "
                 "Firebase Auth is configured, so sign in with Firebase."
             ),
+        )
+
+
+async def _hosted_signup_finish(db, user: dict, was_new: bool) -> None:
+    """Seed the Personal workspace after a hosted signup.
+
+    Inert outside hosted mode and for existing users. A seed failure
+    never fails signup: the account exists, the operator can reseed,
+    and the error is logged server-side only.
+    """
+    if not was_new:
+        return
+    from app.core import deployment
+
+    if not deployment.is_hosted_mode(db):
+        return
+    from app.services import hosted_caps
+
+    if not hosted_caps.hosted_live(db):
+        return
+    try:
+        from app.services import hosted_service
+
+        await hosted_service.seed_hosted_personal(db, user)
+    except Exception:  # noqa: BLE001 - signup must not fail on seed
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "Hosted Personal seed failed for %s", user.get("id"), exc_info=True
         )
 
 
@@ -217,9 +248,21 @@ async def local_signup(
 ):
     """Create a local account (first account on an empty install is admin)."""
     _require_local_auth()
+    from app.core import deployment
+
+    if deployment.is_hosted_mode(db):
+        from app.services import hosted_service
+
+        try:
+            await hosted_service.verify_turnstile(
+                body.captcha_token, client_ip(request)
+            )
+        except hosted_service.HostedError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     try:
         user = auth_service.create_local_user(
-            db, body.email, body.password, full_name=body.full_name
+            db, body.email, body.password, full_name=body.full_name,
+            signup_ip=client_ip(request),
         )
     except auth_service.UserAlreadyExistsError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -229,6 +272,7 @@ async def local_signup(
         raise HTTPException(status_code=e.status_code, detail=e.message)
     _audit_auth(db, "auth.signup", user, request, "local")
     _audit_auth(db, "auth.login", user, request, "local")
+    await _hosted_signup_finish(db, user, was_new=True)
     # A plain local signup starts unverified. When email is set up,
     # send the verification link right away. A mail failure never
     # fails the signup: the verify page can resend, and an admin can
@@ -288,8 +332,31 @@ async def firebase_login(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token",
         )
+    was_new = auth_service.get_user_by_email(
+        db, (claims.get("email") or "").strip().lower()
+    ) is None
+    # Captcha guards email signup on the hosted tier. A verified
+    # Google account is the stronger proof and is exempt; an
+    # unverified Firebase email claim is refused downstream anyway.
+    from app.core import deployment as _deployment
+
+    if (
+        was_new
+        and _deployment.is_hosted_mode(db)
+        and not claims.get("email_verified")
+    ):
+        from app.services import hosted_service
+
+        try:
+            await hosted_service.verify_turnstile(
+                body.captcha_token, client_ip(request)
+            )
+        except hosted_service.HostedError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     try:
-        user = auth_service.get_or_create_user_from_firebase(db, claims)
+        user = auth_service.get_or_create_user_from_firebase(
+            db, claims, signup_ip=client_ip(request)
+        )
     except auth_service.RegistrationClosedError as e:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -299,8 +366,14 @@ async def firebase_login(
         # Unverified email or a provider subject already bound to a
         # different account: the token is real, the claim is refused.
         raise HTTPException(status_code=e.status_code, detail=e.message)
+    if user.get("hosted_suspended"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This account is suspended by the operator.",
+        )
     _two_factor_challenge(db, user)
     _audit_auth(db, "auth.login", user, request, "firebase")
+    await _hosted_signup_finish(db, user, was_new=was_new)
     return user
 
 
@@ -437,6 +510,7 @@ async def sso_callback(
             status_code=status.HTTP_302_FOUND,
         )
     _audit_auth(db, "auth.login", user, request, "sso")
+    await _hosted_signup_finish(db, user, was_new=True)
     code = sso_service.create_exchange_code(db, {
         "user_id": str(user["id"]),
         "next_path": next_path,

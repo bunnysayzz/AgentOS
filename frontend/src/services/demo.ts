@@ -191,6 +191,11 @@ export interface SetupStatus {
   require_2fa?: boolean
   /** Mail can send right now (Settings, Email or complete SMTP env, not demo). */
   email_enabled?: boolean
+  /** Demo/hosted deployment: the hosted free tier exists only here. */
+  hosted_mode?: boolean
+  hosted_signup_open?: boolean
+  hosted_waitlist_open?: boolean
+  turnstile_site_key?: string
 }
 
 /** Public: first-run setup state + public deployment flags. */

@@ -705,6 +705,9 @@ def _has_cycle(nodes: list[dict], edges: list[dict]) -> bool:
 
 async def create_workflow(db: AnyDB, workspace_id: str, wf_in: WorkflowCreate) -> dict:
     """Create a new workflow with DAG validation."""
+    from app.services import hosted_service
+
+    hosted_service.check_creation_cap(db, str(workspace_id), "workflows")
     if wf_in.dag_definition:
         errors = await validate_dag_with_workspace(db, workspace_id, wf_in.dag_definition)
         if errors:
