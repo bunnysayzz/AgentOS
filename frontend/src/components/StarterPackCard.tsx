@@ -11,22 +11,34 @@ interface StarterContents {
   agents?: string[]
   prompts?: string[]
   workflows?: string[]
+  knowledge?: string[]
+  evaluations?: string[]
+  teams?: string[]
+  orchestrators?: string[]
 }
 
 // Fallback when an older backend does not send contents yet. Keep in
 // step with starter_pack_service.starter_contents().
 const FALLBACK_CONTENTS: Required<StarterContents> = {
-  tools: ['Weather (Open-Meteo)', 'Currency Rates (Frankfurter)', 'QR Code (QRServer)'],
-  agents: ['Daily Helper', 'Research Starter', 'Writing Starter'],
-  prompts: ['Starter: Daily brief', 'Starter: Research note', 'Starter: Rewrite plainly'],
-  workflows: ['Morning Brief (starter)'],
+  tools: ['Weather (Open-Meteo)', 'Currency Rates (Frankfurter)', 'QR Code (QRServer)', 'Orders Summary (Python)', 'Wikipedia Summary', 'Country Info (REST Countries)', 'Book Search (Open Library)', 'Text Stats (Python)'],
+  agents: ['Daily Helper', 'Research Starter', 'Writing Starter', 'Support Starter', 'Data Starter', 'Meeting Starter'],
+  prompts: ['Starter: Daily brief', 'Starter: Research note', 'Starter: Rewrite plainly', 'Starter: Support reply', 'Starter: Data insight', 'Starter: Meeting actions', 'Starter: Content brief'],
+  workflows: ['Morning Brief (starter)', 'Support Desk (starter)', 'Research to Brief (starter)', 'Meeting to Actions (starter)'],
+  knowledge: ['Starter Support Guide', 'Starter Product FAQ', 'Starter Meeting Guide'],
+  evaluations: ['Starter support quality'],
+  teams: ['Starter Support Team'],
+  orchestrators: ['Starter Research Orchestrator'],
 }
 
 const GROUPS: Array<[keyof StarterContents, string]> = [
   ['tools', 'Tools'],
   ['agents', 'Agents'],
   ['prompts', 'Prompts'],
-  ['workflows', 'Workflow'],
+  ['workflows', 'Workflows'],
+  ['knowledge', 'Knowledge'],
+  ['evaluations', 'Evaluations'],
+  ['teams', 'Teams'],
+  ['orchestrators', 'Orchestrators'],
 ]
 
 /** One-click starter pack for a fresh workspace (batch 12).
@@ -46,7 +58,7 @@ export default function StarterPackCard({ wsId, guest = false }: { wsId: string;
   const install = useMutation({
     mutationFn: () => api.post(`/workspaces/${wsId}/starter-pack`).then((r) => r.data),
     onSuccess: () => {
-      toast.success('Starter pack installed', 'Agents, tools, prompts and a workflow are ready in this workspace.')
+      toast.success('Starter pack installed', 'Tools, agents, prompts, workflows, knowledge, eval, team and orchestrator are ready.')
       qc.invalidateQueries()
     },
     onError: (err: unknown) => toast.error('Starter pack failed', apiErrorDetail(err)),
@@ -60,8 +72,9 @@ export default function StarterPackCard({ wsId, guest = false }: { wsId: string;
         <div className="min-w-0">
           <h3 className="font-medium text-sm">Starter pack: start with a working pack</h3>
           <p className="text-sm text-surface-400 mt-1">
-            Weather, currency and QR tools, three agents bound to real tools,
-            prompt templates and a Morning Brief workflow. One click, your
+            8 real tools, 6 agents bound to them, 7 prompt templates, 4 workflows
+            including a full Support Desk, knowledge docs, an eval dataset,
+            a team and an orchestrator. One click, your
             workspace only, safe to run twice.
           </p>
           <button
@@ -91,12 +104,12 @@ export default function StarterPackCard({ wsId, guest = false }: { wsId: string;
         )}
       </div>
       {expanded && (
-        <dl className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4" data-testid="starter-pack-contents">
+        <dl className="grid gap-4 text-sm sm:grid-cols-2 xl:grid-cols-4" data-testid="starter-pack-contents">
           {GROUPS.map(([key, label]) => {
             const names = contents[key]?.length ? contents[key] : FALLBACK_CONTENTS[key]
             return (
               <div key={key} className="min-w-0">
-                <dt className="text-xs font-semibold uppercase tracking-wide text-surface-500">{label}</dt>
+                <dt className="text-xs font-semibold uppercase tracking-wide text-surface-500">{label} ({names.length})</dt>
                 <dd>
                   <ul className="mt-1 space-y-0.5 text-surface-300">
                     {names.map((name) => (

@@ -27,19 +27,21 @@ from app.core.collections import (
 from app.services import demo_service
 
 EXPECTED_WORKFLOWS = {
-    "Support Triage",
-    "Research Brief",
-    "Weekly Digest",
-    "Code Review Pipeline",
-    "Content Pipeline",
-    "Incident Escalation",
+    "Support Triage", "Research Brief", "Weekly Digest",
+    "Code Review Pipeline", "Content Pipeline", "Incident Escalation",
+    "Data Insight", "Content Campaign", "Meeting to Actions",
+    "Sales Outreach Draft",
 }
-EXPECTED_TEAMS = {"Support Squad", "Delivery Squad"}
+EXPECTED_TEAMS = {"Support Squad", "Delivery Squad", "Content Squad", "Data Squad"}
 EXPECTED_ORCHESTRATORS = {
-    "Research to Brief Orchestrator",
-    "Incident Response Orchestrator",
+    "Research to Brief Orchestrator", "Incident Response Orchestrator",
+    "Customer Support Desk",
 }
-EXPECTED_DOCS = {"Support Playbook", "Refund and VIP Policy", "Incident Runbook"}
+EXPECTED_DOCS = {
+    "Support Playbook", "Refund and VIP Policy", "Incident Runbook",
+    "Product FAQ", "Shipping and Returns", "Billing Guide",
+    "Support Desk Guide",
+}
 
 
 async def _demo(client: AsyncClient) -> dict:
@@ -53,13 +55,18 @@ async def test_guest_demo_is_complete_and_read_only(client: AsyncClient):
     demo = await _demo(client)
     ws_id = demo["id"]
     counts = demo["counts"]
-    assert counts["agents"] == 4
-    assert counts["workflows"] == 6
-    assert counts["agent_teams"] == 2
-    assert counts["orchestrators"] == 2
-    assert counts["knowledge_documents"] == 3
+    assert counts["agents"] == 9
+    assert counts["workflows"] == 10
+    assert counts["agent_teams"] == 4
+    assert counts["orchestrators"] == 3
+    assert counts["knowledge_documents"] == 7
     assert counts["mcp_servers"] == 1
     assert counts["connector_connections"] == 0
+    assert counts["eval_suites"] == 2
+    assert counts["schedules"] == 2
+    assert counts["prompts"] >= 15
+    support = next(a for a in demo["published_agents"] if a["name"] == "Support Hero")
+    assert any("ORD-1234" in sample for sample in support["try_samples"])
     assert counts["memory_entries"] >= 6
     assert counts["artifacts"] >= 3
 
@@ -217,10 +224,10 @@ async def test_backfill_restores_presets_on_already_seeded_demo(db_session):
 
     summary = await demo_service.demo_workspace_summary(db)
     counts = summary["counts"]
-    assert counts["workflows"] == 6
-    assert counts["agent_teams"] == 2
-    assert counts["orchestrators"] == 2
-    assert counts["knowledge_documents"] == 3
+    assert counts["workflows"] == 10
+    assert counts["agent_teams"] == 4
+    assert counts["orchestrators"] == 3
+    assert counts["knowledge_documents"] == 7
     assert counts["mcp_servers"] == 1
     assert counts["connector_connections"] == 0
     assert counts["memory_entries"] >= 6
@@ -229,8 +236,8 @@ async def test_backfill_restores_presets_on_already_seeded_demo(db_session):
     again = await demo_service.seed_public_content(db)
     assert not again.get("presets_refreshed")
     summary = await demo_service.demo_workspace_summary(db)
-    assert summary["counts"]["agent_teams"] == 2
-    assert summary["counts"]["workflows"] == 6
+    assert summary["counts"]["agent_teams"] == 4
+    assert summary["counts"]["workflows"] == 10
 
 
 @pytest.mark.asyncio
@@ -250,5 +257,5 @@ async def test_reset_demo_workspace_clears_preset_rows(db_session):
     ):
         assert db.query(coll, "workspace_id", old_id) == [], coll
     summary = await demo_service.demo_workspace_summary(db)
-    assert summary["counts"]["agent_teams"] == 2
-    assert summary["counts"]["knowledge_documents"] == 3
+    assert summary["counts"]["agent_teams"] == 4
+    assert summary["counts"]["knowledge_documents"] == 7

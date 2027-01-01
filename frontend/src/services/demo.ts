@@ -7,6 +7,7 @@ export interface DemoAgent {
   description: string | null
   model_provider: string
   model_name: string
+  try_samples?: string[]
 }
 
 export interface DemoWorkspace {

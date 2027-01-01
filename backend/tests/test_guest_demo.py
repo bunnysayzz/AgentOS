@@ -50,13 +50,13 @@ async def _own_workspace_id(client: AsyncClient, auth_headers: dict) -> str:
 
 async def test_demo_workspace_public_and_idempotent(client: AsyncClient):
     first = await _demo_workspace(client)
-    assert first["counts"]["agents"] == 4
+    assert first["counts"]["agents"] == 9
     assert len(first["published_agents"]) >= 2
     assert first["is_demo"] is True
 
     second = await _demo_workspace(client)
     assert second["id"] == first["id"]
-    assert second["counts"]["agents"] == 4
+    assert second["counts"]["agents"] == 9
 
 
 async def test_guest_reads_demo_agents_but_not_other_workspaces(client: AsyncClient, auth_headers: dict):
@@ -65,7 +65,7 @@ async def test_guest_reads_demo_agents_but_not_other_workspaces(client: AsyncCli
 
     agents = await client.get(f"/api/v1/workspaces/{demo_id}/agents")
     assert agents.status_code == 200, agents.text
-    assert len(agents.json()) == 4
+    assert len(agents.json()) == 9
 
     own_id = await _own_workspace_id(client, auth_headers)
     other = await client.get(f"/api/v1/workspaces/{own_id}/agents")
@@ -94,7 +94,7 @@ async def test_guest_dashboard_stats(client: AsyncClient):
     assert data["is_guest"] is True
     assert data["workspace_count"] == 1
     assert data["workspaces"][0]["id"] == demo["id"]
-    assert data["workspace"]["agent_count"] == 4
+    assert data["workspace"]["agent_count"] == 9
 
 
 async def test_guest_dashboard_usage_agrees_with_workspace_block(client: AsyncClient, db_session):
@@ -212,8 +212,8 @@ async def test_workspace_stats_endpoint_guest(client: AsyncClient):
     resp = await client.get(f"/api/v1/workspaces/{demo['id']}/stats")
     assert resp.status_code == 200, resp.text
     data = resp.json()
-    assert data["agent_count"] == 4
-    assert data["workflow_count"] == 6
+    assert data["agent_count"] == 9
+    assert data["workflow_count"] == 10
     # Public prompts merge into the workspace list like public
     # tools, so the count matches the prompts page, not just the
     # workspace-owned rows.
@@ -292,9 +292,12 @@ async def test_demo_chat_all_published_agents_answer_on_demo_provider(
     demo_api._chat_hits.clear()
     demo = await _demo_workspace(client)
     agents = demo["published_agents"]
-    assert len(agents) == 4, agents
+    assert len(agents) == 9, agents
     await _configure_provider_for_agent(client, auth_headers, agents[0], monkeypatch)
     for agent in agents:
+        # 9 published agents exceed the 5/minute guest cap by design;
+        # reset the window so each agent itself is verified.
+        demo_api._chat_hits.clear()
         assert agent["model_provider"] == "agentrouter", agent["name"]
         resp = await client.post(
             "/api/v1/demo/chat",

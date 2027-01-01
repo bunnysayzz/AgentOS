@@ -357,8 +357,10 @@ async def test_starter_pack_idempotent(db_session):
     assert starter_pack_service.starter_status(db_session, ws_id)["complete"] is True
     second = await starter_pack_service.install_starter_pack(
         db_session, workspace, "u1")
-    assert second["created"]["tools"] == []
-    assert second["created"]["agents"] == []
+    assert all(second["created"][kind] == [] for kind in second["created"])
+    status = starter_pack_service.starter_status(db_session, ws_id)
+    assert (status["tools"], status["agents"], status["prompts"], status["workflows"]) == (8, 6, 7, 4)
+    assert (status["knowledge"], status["evaluations"], status["teams"], status["orchestrators"]) == (3, 1, 1, 1)
     tools = db_session.query(TOOLS)
     slugs = {t.get("slug") for t in tools}
     assert "starter-weather" in slugs
@@ -371,10 +373,12 @@ def test_starter_status_contents_preview(db_session):
     status = starter_pack_service.starter_status(db_session, "ws-new")
     contents = status["contents"]
     assert "Weather (Open-Meteo)" in contents["tools"]
-    assert contents["agents"] == [
-        "Daily Helper", "Research Starter", "Writing Starter"]
+    assert len(contents["tools"]) == 8
+    assert len(contents["agents"]) == 6
     assert "Starter: Daily brief" in contents["prompts"]
-    assert contents["workflows"] == ["Morning Brief (starter)"]
+    assert len(contents["workflows"]) == 4
+    assert contents["teams"] == ["Starter Support Team"]
+    assert contents["orchestrators"] == ["Starter Research Orchestrator"]
 
 
 # ─── Audit chain ─────────────────────────────────────────────────────
