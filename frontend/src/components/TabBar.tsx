@@ -52,10 +52,22 @@ export default function TabBar<T extends string>({ tabs, active, onChange, class
     const list = listRef.current
     const el = buttonRefs.current[tabs.findIndex((t) => t.id === active)]
     if (!list || !el) return
-    const target = el.offsetLeft - list.clientWidth / 2 + el.clientWidth / 2
+    // Rect-based, not offsetLeft: offsetLeft is measured from the
+    // offsetParent, so on a page with a 240px sidebar it includes that
+    // margin and the strip scrolled on mount, pushing the first tab
+    // under the sidebar at 768px (#546, main e2e red).
+    const elRect = el.getBoundingClientRect()
+    const listRect = list.getBoundingClientRect()
+    const elCenterInStrip =
+      list.scrollLeft + (elRect.left - listRect.left) + elRect.width / 2
+    const maxScroll = Math.max(0, list.scrollWidth - list.clientWidth)
+    const target = Math.min(
+      maxScroll,
+      Math.max(0, elCenterInStrip - list.clientWidth / 2),
+    )
     if (Math.abs(list.scrollLeft - target) > 1) {
       list.scrollTo({
-        left: Math.max(0, target),
+        left: target,
         behavior: firstRender.current || reducedMotion ? 'auto' : 'smooth',
       })
     }

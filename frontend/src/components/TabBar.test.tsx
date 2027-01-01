@@ -74,4 +74,41 @@ describe('TabBar', () => {
     expect(screen.getByRole('tab', { name: 'Alpha' })).toHaveClass('text-[#111111]')
     expect(screen.getByRole('tab', { name: 'Alpha' })).not.toHaveClass('text-white')
   })
+
+  it('never scrolls the first tab under the sidebar on mount (#546)', () => {
+    // 768px Settings: sidebar 240px, strip starts at x=264 and is
+    // 480px wide, first tab 86px. offsetLeft included the sidebar
+    // margin, so the old math scrolled ~44px and Profile sat at
+    // x=196 under the sidebar. Rect-based math must not scroll.
+    const scrollTo = vi.fn()
+    HTMLElement.prototype.scrollTo = scrollTo as never
+    const rect = (left: number, width: number) =>
+      ({ left, right: left + width, width, top: 0, bottom: 36, height: 36, x: left, y: 0, toJSON: () => ({}) }) as DOMRect
+    const { rerender } = render(
+      <TabBar
+        tabs={[{ id: 'profile', label: 'Profile' }, { id: 'security', label: 'Security' }]}
+        active="profile"
+        onChange={vi.fn()}
+        ariaLabel="Settings sections"
+      />,
+    )
+    const bar = screen.getByRole('tablist', { name: 'Settings sections' })
+    const tab = screen.getByRole('tab', { name: 'Profile' })
+    Object.defineProperty(bar, 'clientWidth', { value: 480, configurable: true })
+    Object.defineProperty(bar, 'scrollWidth', { value: 640, configurable: true })
+    bar.getBoundingClientRect = () => rect(264, 480)
+    tab.getBoundingClientRect = () => rect(268, 86)
+    scrollTo.mockClear()
+    // Re-run the effect with real geometry: a changed tab signature
+    // re-runs the scroll effect with the same active first tab.
+    rerender(
+      <TabBar
+        tabs={[{ id: 'profile', label: 'Profile' }, { id: 'security', label: 'Security' }, { id: 'about', label: 'About' }]}
+        active="profile"
+        onChange={vi.fn()}
+        ariaLabel="Settings sections"
+      />,
+    )
+    expect(scrollTo).not.toHaveBeenCalled()
+  })
 })
