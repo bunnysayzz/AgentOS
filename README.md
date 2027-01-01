@@ -9,9 +9,6 @@ from outside the UI, tools resolved fresh on every run, enforcing
 guardrails, and traces with tokens and cost on every run. Your keys,
 your data, your infrastructure. No per-seat pricing, no inference markup.
 
-**[Live demo](https://agentosstudio.eu.cc)** (guest, no signup, data
-resets on restart) · **[Website](https://agentos-studio.pages.dev)**
-
 <img src="docs/assets/demo.gif" width="960" alt="AgentOS Studio demo: dashboard, opening an agent, click-to-map on the canvas, then a Playground run with live trace, tokens and cost">
 
 | Dashboard | Agent chat with trace |
