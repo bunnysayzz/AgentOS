@@ -138,9 +138,10 @@ async def test_eval_and_ab_are_linked(db_session):
     ws_id = str(ws["id"])
     agents = _agents(db, ws_id)
     suites = db.query(EVAL_SUITES, "workspace_id", ws_id)
-    assert len(suites) == 1
-    assert str(suites[0].get("agent_id")) == str(agents["Support Hero"]["id"])
-    cases = suites[0].get("test_cases") or []
+    assert len(suites) == 2
+    support_suite = next(s for s in suites if s.get("name") == "Support Hero quality")
+    assert str(support_suite.get("agent_id")) == str(agents["Support Hero"]["id"])
+    cases = support_suite.get("test_cases") or []
     assert any(c.get("expected_tools") for c in cases)
     tests = db.query(AB_TESTS, "workspace_id", ws_id)
     assert len(tests) == 1
@@ -195,9 +196,9 @@ async def test_seed_is_idempotent_and_converges_old_demo(db_session):
     # Second refresh: nothing created, nothing duplicated.
     again = await demo_service.seed_public_content(db)
     assert not again.get("presets_refreshed")
-    assert len(db.query(EVAL_SUITES, "workspace_id", ws_id)) == 1
+    assert len(db.query(EVAL_SUITES, "workspace_id", ws_id)) == 2
     assert len(db.query(AB_TESTS, "workspace_id", ws_id)) == 1
-    assert len(_agents(db, ws_id)) == 4
+    assert len(_agents(db, ws_id)) == 9
 
 
 @pytest.mark.asyncio
@@ -270,9 +271,10 @@ async def test_all_four_preset_agents_seed_active(db_session):
     db = db_session
     ws = await demo_service.seed_public_demo_workspace(db)
     agents = _agents(db, str(ws["id"]))
-    assert set(agents) == {
+    assert {
         "Support Hero", "Brief Writer", "Research Analyst", "Code Reviewer",
-    }
+    } <= set(agents)
+    assert len(agents) == 9
     for name, agent in agents.items():
         assert agent["status"] == "active", name
 

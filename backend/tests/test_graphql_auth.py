@@ -324,7 +324,7 @@ class TestGuestDemoWorkspace:
         demo = body["data"]["demoWorkspace"]
         assert demo["id"]
         assert demo["isDemo"] is True
-        assert demo["counts"]["agents"] == 4
+        assert demo["counts"]["agents"] == 9
         assert len(demo["publishedAgents"]) >= 2
 
         body = await _gql(

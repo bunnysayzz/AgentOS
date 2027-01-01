@@ -80,8 +80,8 @@ async def test_seed_demo_creates_real_content(client: AsyncClient, auth_headers:
         f"/api/v1/workspaces/{ws_id}/evaluations/suites", headers=auth_headers
     )
     assert suites.status_code == 200, suites.text
-    assert len(suites.json()) == 1
-    assert len(suites.json()[0]["test_cases"]) == 4
+    assert len(suites.json()) == 2
+    assert max(len(s["test_cases"]) for s in suites.json()) >= 8
 
     ab_tests = await client.get(
         f"/api/v1/workspaces/{ws_id}/ab-tests", headers=auth_headers
