@@ -2392,9 +2392,20 @@ async def _backfill_demo_presets(
         # like the four presets. Demo workflows seeded without a
         # status sat in draft forever (#550); activate them.
         for row in _live_rows(db, AGENTS, ws_id):
+            if not (row.get("config") or {}).get("starter_pack"):
+                continue
+            # Starter agents default to openai/gpt-4o, which the demo
+            # has no key for: published but chat answered 503 provider
+            # not configured. Point them at the demo provider, same
+            # as the four presets (#498).
+            if row.get("model_provider") != "agentrouter":
+                row["model_provider"] = "agentrouter"
+                row["model_name"] = "deepseek/deepseek-v4-flash"
+                row["updated_at"] = now_iso()
+                db.set(AGENTS, str(row["id"]), dict(row))
+                created.append(f"agent-provider:{row.get('name')}")
             if (
-                (row.get("config") or {}).get("starter_pack")
-                and row.get("status") == AgentStatus.ACTIVE.value
+                row.get("status") == AgentStatus.ACTIVE.value
                 and not row.get("published")
             ):
                 await agent_service.set_published(db, row, True)

@@ -2,7 +2,7 @@
 
 All notable changes to AgentOS are documented here.
 
-## v0.4.82 - 2027-01-01
+## v0.4.83 - 2027-01-01
 
 - Cloudflare Workers AI env seed. Setting CLOUDFLARE_API_TOKEN plus
   CLOUDFLARE_ACCOUNT_ID seeds the cloudflare provider with the
@@ -13,6 +13,14 @@ All notable changes to AgentOS are documented here.
   uses the same account URL. Guest demo chat falls back to
   Workers AI when the demo agent provider is not configured on the
   deployment, instead of answering 503 at the demo gate.
+
+## v0.4.82 - 2027-01-01
+
+- Demo starter agents point at the demo provider (#498 follow-up).
+  v0.4.81 published Writing Starter, Research Starter and Daily
+  Helper, but they still named openai/gpt-4o, which the demo has
+  no key for, so guest chat answered 503. Demo healing now aligns
+  them to agentrouter/deepseek like the four preset agents.
 
 ## v0.4.81 - 2027-01-01
 
