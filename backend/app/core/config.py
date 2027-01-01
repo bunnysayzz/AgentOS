@@ -18,7 +18,7 @@ class Settings(BaseSettings):
 
     # Project
     PROJECT_NAME: str = "AgentOS"
-    VERSION: str = "0.4.82"
+    VERSION: str = "0.4.83"
     API_V1_PREFIX: str = "/api/v1"
     DEBUG: bool = False
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:3000"]
@@ -300,6 +300,10 @@ class Settings(BaseSettings):
     DEEPINFRA_API_KEY: str = ""
     HUGGINGFACE_API_KEY: str = ""
     OPENROUTER_API_KEY: str = ""
+    # Cloudflare Workers AI needs both: the API token and the account
+    # id that goes into the OpenAI-compatible base URL path.
+    CLOUDFLARE_API_TOKEN: str = ""
+    CLOUDFLARE_ACCOUNT_ID: str = ""
     NVIDIA_API_KEY: str = ""
     NOVITA_API_KEY: str = ""
     SAMBANOVA_API_KEY: str = ""

@@ -2,6 +2,18 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.83 - 2027-01-01
+
+- Cloudflare Workers AI env seed. Setting CLOUDFLARE_API_TOKEN plus
+  CLOUDFLARE_ACCOUNT_ID seeds the cloudflare provider with the
+  OpenAI-compatible base URL for that account and the Llama 3.1 8B
+  default model. Token without account id seeds nothing and says so.
+  An already configured provider is never overwritten, and a stored
+  placeholder account URL heals from env. The demo env-key fallback
+  uses the same account URL. Guest demo chat falls back to
+  Workers AI when the demo agent provider is not configured on the
+  deployment, instead of answering 503 at the demo gate.
+
 ## v0.4.82 - 2027-01-01
 
 - Demo starter agents point at the demo provider (#498 follow-up).
