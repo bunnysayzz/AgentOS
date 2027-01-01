@@ -318,12 +318,12 @@ function QualityContent({ wsId }: { wsId: string }) {
                           onChange={(e) => setNotes({ ...notes, [item.run_id]: e.target.value })}
                         />
                         <button type="button" className="btn-secondary text-xs flex items-center gap-1"
-                          disabled={annotate.isPending}
+                          disabled={annotate.isPending && annotate.variables?.runId === item.run_id}
                           onClick={() => annotate.mutate({ runId: item.run_id, verdict: 'up' })}>
                           <ThumbsUpIcon size={13} /> Good
                         </button>
                         <button type="button" className="btn-secondary text-xs flex items-center gap-1"
-                          disabled={annotate.isPending}
+                          disabled={annotate.isPending && annotate.variables?.runId === item.run_id}
                           onClick={() => annotate.mutate({ runId: item.run_id, verdict: 'down' })}>
                           <ThumbsDownIcon size={13} /> Bad
                         </button>

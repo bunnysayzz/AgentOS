@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { AlertTriangleIcon, RefreshCwIcon } from '@/components/Icons'
-import { QUOTA_MESSAGE, isQuotaError } from '@/utils/apiError'
+import { isQuotaError, quotaMessage } from '@/utils/apiError'
 
 // ─── Stale / failed list states ────────────────────────────────────────
 // A list query that fails while cached data exists shows the cached
@@ -62,7 +62,7 @@ export function ListErrorCard({ title, description, error, isQuota: isQuotaProp,
       <p className="text-sm text-surface-500 max-w-sm mx-auto mb-6">
         {description ??
           (isQuota
-            ? QUOTA_MESSAGE
+            ? quotaMessage()
             : 'The server could not be reached. Your data is still there, try again in a moment.')}
       </p>
       {onRetry && (

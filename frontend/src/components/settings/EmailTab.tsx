@@ -79,7 +79,7 @@ export default function EmailTab() {
   const [copiedLink, setCopiedLink] = useState('')
   const [linkCopied, setLinkCopied] = useState(false)
 
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: keys.emailSettings,
     queryFn: fetchEmailSettings,
     retry: false,
@@ -149,15 +149,25 @@ export default function EmailTab() {
     },
   })
 
-  if (isLoading || !draft) {
-    return <p className="text-sm text-surface-400">Loading email settings…</p>
-  }
-  if (error || !data) {
+  // Error first: draft is only set on success, so checking !draft
+  // first made every fetch failure render Loading forever (#548).
+  if (error && !data) {
     return (
       <p className="text-sm text-red-400">
-        Email settings could not be loaded. Admin access is required.
+        {apiErrorDetail(error) ||
+          'Email settings could not be loaded. Admin access is required.'}{' '}
+        <button
+          type="button"
+          onClick={() => refetch()}
+          className="font-medium underline underline-offset-2"
+        >
+          Retry
+        </button>
       </p>
     )
+  }
+  if (isLoading || !draft || !data) {
+    return <p className="text-sm text-surface-400">Loading email settings…</p>
   }
 
   const locked = data.read_only || data.demo_suppressed

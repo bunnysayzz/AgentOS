@@ -102,10 +102,10 @@ def _agent_display_name(db: AnyDB, agent_id: str | None) -> str:
     recorded before agent ids were stamped land under "unknown".
     """
     if not agent_id or agent_id == "unknown":
-        return "Unknown agent"
+        return "Unrecorded agent"
     row = db.get(AGENTS, str(agent_id))
     if row is None:
-        return "Unknown agent"
+        return "Unrecorded agent"
     if row.get("deleted_at"):
         return "Deleted agent"
     return row.get("name") or "Unnamed agent"
@@ -114,17 +114,17 @@ def _agent_display_name(db: AnyDB, agent_id: str | None) -> str:
 def _user_display_name(db: AnyDB, user_id: str | None) -> str:
     """Human name for a breakdown/cap row, never a bare UUID."""
     if not user_id or user_id == "unknown":
-        return "Unknown user"
+        return "Unrecorded user"
     row = db.get(USERS, str(user_id))
     if row is None:
-        return "Unknown user"
+        return "Unrecorded user"
     if row.get("deleted_at"):
         return "Deleted user"
     return (
         row.get("full_name")
         or row.get("username")
         or row.get("email")
-        or "Unknown user"
+        or "Unrecorded user"
     )
 
 

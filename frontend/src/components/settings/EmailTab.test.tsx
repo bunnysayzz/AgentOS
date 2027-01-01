@@ -138,4 +138,13 @@ describe('EmailTab', () => {
     expect(await screen.findByText(/only shown once/)).toBeInTheDocument()
     expect(screen.getByText(/reset-password\?token=abc/)).toBeInTheDocument()
   })
+it('shows the server error with retry instead of loading forever (#548)', async () => {
+    vi.mocked(fetchEmailSettings).mockRejectedValue({
+      response: { status: 403, data: { detail: 'Superuser privileges required' } },
+    })
+    renderTab()
+    expect(await screen.findByText(/Superuser privileges required/)).toBeInTheDocument()
+    expect(screen.queryByText(/Loading email settings/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
+  })
 })

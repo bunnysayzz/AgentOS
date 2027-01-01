@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  QUOTA_MESSAGE,
+  quotaMessage,
   describeFailure,
   isQuotaError,
   ensureSentence,
@@ -58,7 +58,7 @@ describe('describeFailure', () => {
     expect(isQuotaError(err)).toBe(true)
     const failure = describeFailure('GraphQL query', err)
     expect(failure.status).toBe(429)
-    expect(failure.message).toBe(QUOTA_MESSAGE)
+    expect(failure.message).toBe(quotaMessage())
   })
 
   it('detects quota from a REST 429 detail', () => {
@@ -69,7 +69,7 @@ describe('describeFailure', () => {
       },
     }
     expect(isQuotaError(err)).toBe(true)
-    expect(describeFailure('Dashboard stats', err).message).toBe(QUOTA_MESSAGE)
+    expect(describeFailure('Dashboard stats', err).message).toBe(quotaMessage())
   })
 
   it('does not mistake the per-IP rate limiter 429 for quota', () => {
@@ -154,5 +154,21 @@ describe('ensureSentence (#470)', () => {
     expect(ensureSentence('Already done.')).toBe('Already done.')
     expect(ensureSentence('Really?')).toBe('Really?')
     expect(ensureSentence('  spaced  ')).toBe('spaced.')
+  })
+})
+
+describe('quotaMessage (#553)', () => {
+  it('names today before the 13:30 IST reset', () => {
+    // 2027-01-01 10:00 IST = 04:30 UTC
+    expect(quotaMessage(new Date('2027-01-01T04:30:00Z'))).toBe(
+      'Daily quota exhausted. Your data is back today, 01 Jan 2027 at 13:30 IST.',
+    )
+  })
+
+  it('names tomorrow after the 13:30 IST reset has passed', () => {
+    // 2027-01-01 19:00 IST = 13:30 UTC, the Jan 1 run's failure time
+    expect(quotaMessage(new Date('2027-01-01T13:30:00Z'))).toBe(
+      'Daily quota exhausted. Your data is back tomorrow, 02 Jan 2027 at 13:30 IST.',
+    )
   })
 })
