@@ -18,7 +18,7 @@ class Settings(BaseSettings):
 
     # Project
     PROJECT_NAME: str = "AgentOS"
-    VERSION: str = "0.4.83"
+    VERSION: str = "0.4.84"
     API_V1_PREFIX: str = "/api/v1"
     DEBUG: bool = False
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:3000"]
@@ -169,6 +169,11 @@ class Settings(BaseSettings):
     AGENTOS_TURNSTILE_SITE_KEY: str = ""
     AGENTOS_TURNSTILE_SECRET_KEY: str = ""
     AGENTOS_HOSTED_PERSISTENT_STORAGE: bool = False
+    # Comma separated operator emails for the hosted demo. These
+    # accounts (and superusers) are exempt from hosted free caps so
+    # the operator can test on the demo instance. Safety gates stay:
+    # approvals for outside writes, write-only secrets, guest caps.
+    AGENTOS_OPERATOR_EMAILS: str = ""
 
     # Logs management (docs/LOGS.md). Env sinks win over Settings sinks.
     AGENTOS_LOG_SINKS: str = ""

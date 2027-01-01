@@ -108,6 +108,11 @@ def check_signup_allowed(db, email: str, ip: str | None = None) -> None:
     handled by the caller before this, exactly as registration
     closed works today.
     """
+    if hosted_caps.is_operator_email(email):
+        hosted_caps.audit_operator_exemption(
+            db, {"email": email}, "operator_email", "signup"
+        )
+        return
     caps = hosted_caps.get_caps(db)
     if not hosted_caps.signup_active(caps, db):
         if caps["switches"].get("waitlist_enabled"):
@@ -349,7 +354,7 @@ def set_suspended(db, user_id: str, suspended: bool, reason: str = "") -> dict:
     user = db.get(USERS, str(user_id))
     if not user:
         raise HostedError("User not found.", status_code=404)
-    if user.get("is_superuser"):
+    if hosted_caps.is_operator_account(user):
         raise HostedError("The operator account cannot be suspended.", status_code=400)
     user["hosted_suspended"] = bool(suspended)
     user["hosted_suspend_reason"] = (reason or "")[:300] if suspended else ""
@@ -423,7 +428,12 @@ def check_and_record_tool_call(db, tool: dict, user_id: str | None) -> dict | No
     if not user_id or not hosted_caps.hosted_live(db):
         return None
     account = db.get(USERS, str(user_id)) or {}
-    if account.get("is_superuser"):
+    basis = hosted_caps.operator_basis(account)
+    if basis is not None:
+        hosted_caps.audit_operator_exemption(
+            db, account, basis, "tool_volume",
+            details={"tool_slug": str(tool.get("slug") or "")[:120]},
+        )
         return None
     if account.get("hosted_suspended"):
         return {
@@ -468,7 +478,13 @@ def email_send_allowed(db, user_id: str | None, to: str) -> dict | None:
     if not user_id or not hosted_caps.hosted_live(db):
         return None
     account = db.get(USERS, str(user_id)) or {}
-    if account.get("is_superuser"):
+    basis = hosted_caps.operator_basis(account)
+    if basis is not None:
+        # Cap and verified-own-first exempt only. The approval gate
+        # for outside writes still applies in the execution engine.
+        hosted_caps.audit_operator_exemption(
+            db, account, basis, "email_send"
+        )
         return None
     if not account.get("is_verified"):
         return {
@@ -536,7 +552,13 @@ def check_creation_cap(db, workspace_id: str, kind: str) -> None:
         return
     owner_id = str(workspace.get("owner_id") or "")
     owner = db.get(USERS, owner_id) or {} if owner_id else {}
-    if owner.get("is_superuser"):
+    basis = hosted_caps.operator_basis(owner)
+    if basis is not None:
+        hosted_caps.audit_operator_exemption(
+            db, owner, basis, "creation_cap",
+            workspace_id=str(workspace_id),
+            details={"kind": kind},
+        )
         return
     from app.core import collections as coll
 

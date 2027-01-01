@@ -32,7 +32,13 @@ from __future__ import annotations
 import copy
 from datetime import datetime, timedelta, timezone
 
-from app.core.collections import BUDGET_RESERVATIONS, DEPLOYMENT_SETTINGS, LLM_CALLS
+from app.core.collections import (
+    BUDGET_RESERVATIONS,
+    DEPLOYMENT_SETTINGS,
+    LLM_CALLS,
+    USERS,
+)
+from app.core.config import settings
 from app.core.db import normalize_iso
 
 HOSTED_CAPS_DOC_ID = "hosted_caps"
@@ -277,6 +283,90 @@ def signup_active(caps: dict, db=None) -> bool:
     return bool((caps.get("switches") or {}).get("hosted_signup_enabled"))
 
 
+def operator_emails() -> set[str]:
+    """Operator emails from AGENTOS_OPERATOR_EMAILS, lowercased."""
+    raw = settings.AGENTOS_OPERATOR_EMAILS or ""
+    return {part.strip().lower() for part in raw.split(",") if part.strip()}
+
+
+def is_operator_email(email: str | None) -> bool:
+    return bool(email) and str(email).strip().lower() in operator_emails()
+
+
+def operator_basis(account: dict | None) -> str | None:
+    """Why this account is cap-exempt, or None when it is not.
+
+    Superuser role or an AGENTOS_OPERATOR_EMAILS match. Guests have
+    no account, so guest caps are never exempted here.
+    """
+    if not account:
+        return None
+    if account.get("is_superuser"):
+        return "superuser"
+    if is_operator_email(account.get("email")):
+        return "operator_email"
+    return None
+
+
+def is_operator_account(account: dict | None) -> bool:
+    return operator_basis(account) is not None
+
+
+def operator_account(db, user_id: str | None) -> tuple[dict, str] | None:
+    """(account, basis) when user_id is an operator, else None."""
+    if not user_id:
+        return None
+    account = db.get(USERS, str(user_id)) or {}
+    basis = operator_basis(account)
+    if basis is None:
+        return None
+    return account, basis
+
+
+def audit_operator_exemption(
+    db,
+    account: dict,
+    basis: str,
+    surface: str,
+    *,
+    workspace_id: str | None = None,
+    details: dict | None = None,
+) -> None:
+    """Audit one cap exemption use. No secret values, ever."""
+    from app.services import audit_service
+
+    audit_service.record_security_event(
+        db,
+        "hosted_operator_cap_exemption",
+        user_id=str(account.get("id") or "") or None,
+        workspace_id=workspace_id,
+        resource_type="hosted_caps",
+        details={
+            "surface": surface,
+            "basis": basis,
+            "email": str(account.get("email") or "").strip().lower() or None,
+            **(details or {}),
+        },
+    )
+
+
+def _operator_user_ids(db) -> set[str]:
+    """Ids of every operator account, for global pool accounting."""
+    emails = operator_emails()
+    ids = set()
+    try:
+        rows = db.query(USERS)
+    except Exception:
+        return ids
+    for row in rows:
+        if row.get("is_superuser") or (
+            str(row.get("email") or "").strip().lower() in emails
+        ):
+            if row.get("id"):
+                ids.add(str(row["id"]))
+    return ids
+
+
 def hosted_live(db) -> bool:
     """Hosted tier is live here: hosted mode and signup or credits on.
     Volume caps bind only then, so switches off means zero change."""
@@ -320,6 +410,10 @@ def platform_rows(db, period: str, user_id: str | None = None) -> list[dict]:
         rows = db.query_since(LLM_CALLS, "user_id", str(user_id), start_iso)
     else:
         rows = db.query_since(LLM_CALLS, "key_source", "platform", start_iso)
+    # Global pool accounting excludes operator spend: the operator
+    # is cap-exempt, so their testing must not drain the free pool
+    # for everyone else. A per-user query still returns their rows.
+    operator_ids = _operator_user_ids(db) if not user_id else set()
     return [
         row
         for row in rows
@@ -327,6 +421,7 @@ def platform_rows(db, period: str, user_id: str | None = None) -> list[dict]:
         and not row.get("is_error")
         and row.get("created_at")
         and normalize_iso(row.get("created_at")) >= start_iso
+        and str(row.get("user_id") or "") not in operator_ids
     ]
 
 
@@ -349,10 +444,13 @@ def platform_run_ids(db, period: str, user_id: str) -> set[str]:
 def held_hosted_reservations(db) -> list[dict]:
     """Unexpired held hosted reservation rows, every workspace."""
     now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    operator_ids = _operator_user_ids(db)
     return [
         row
         for row in db.query(BUDGET_RESERVATIONS, "hosted", True)
-        if row.get("status") == "held" and str(row.get("expires_at") or "") > now
+        if row.get("status") == "held"
+        and str(row.get("expires_at") or "") > now
+        and str(row.get("user_id") or "") not in operator_ids
     ]
 
 
@@ -369,9 +467,11 @@ def usage_for_user(db, user_id: str) -> dict:
         if str(row.get("user_id") or "") == str(user_id)
     ]
     held_usd = round(sum(float(r.get("amount_usd") or 0.0) for r in held), 8)
+    exempt = operator_account(db, user_id)
     out: dict = {
         "free_credits_enabled": credits_active(caps, db),
         "kill_switch": bool(caps["switches"]["kill_switch"]),
+        "operator_exempt": exempt is not None,
         "caps": plan,
         "held_reserved_usd": held_usd,
     }

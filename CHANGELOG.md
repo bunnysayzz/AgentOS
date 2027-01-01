@@ -2,6 +2,16 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.84 - 2027-01-01
+
+- Operator cap exemption on the hosted demo. Accounts in
+  AGENTOS_OPERATOR_EMAILS and superusers skip hosted free caps
+  (credit, runs, tool volume, creation counts, signup) so the
+  operator can test on the demo instance. Operator spend does not
+  drain the global free pool. Guest caps, normal users, approvals
+  for outside writes and write-only secrets are unchanged.
+  Exemption use is audited without secret values.
+
 ## v0.4.83 - 2027-01-01
 
 - Cloudflare Workers AI env seed. Setting CLOUDFLARE_API_TOKEN plus

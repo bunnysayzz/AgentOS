@@ -617,7 +617,7 @@ def _hosted_caps(db, hosted_platform: bool | None) -> dict | None:
     return caps
 
 
-def _check_hosted_caps(db, caps, estimate, user_id=None, run_id=None) -> None:
+def _check_hosted_caps(db, caps, estimate, user_id=None, run_id=None) -> bool:
     """Raise when a platform-credit call would pass a hosted cap.
 
     Caller holds the hosted lock, so ledger spend plus held hosted
@@ -627,6 +627,20 @@ def _check_hosted_caps(db, caps, estimate, user_id=None, run_id=None) -> None:
     """
     from app.services import hosted_caps
 
+    # Operator accounts (superuser or AGENTOS_OPERATOR_EMAILS) are
+    # exempt from every hosted free cap, kill switch and global
+    # pool included, so the operator can test on the demo instance.
+    # Guests (no user_id) never reach this. Workspace budgets,
+    # approvals and secret handling are untouched.
+    if user_id:
+        exempt = hosted_caps.operator_account(db, str(user_id))
+        if exempt is not None:
+            account, basis = exempt
+            hosted_caps.audit_operator_exemption(
+                db, account, basis, "credit_reservation",
+                details={"run_id": str(run_id) if run_id else None},
+            )
+            return True
     if caps["switches"]["kill_switch"]:
         raise BudgetExceededError(
             "free credits are paused by the operator right now. "
@@ -644,7 +658,7 @@ def _check_hosted_caps(db, caps, estimate, user_id=None, run_id=None) -> None:
             "key to keep running now."
         )
     if not user_id:
-        return
+        return False
     # Free credits need a verified, unsuspended account. Google
     # sign-in counts as verified; email accounts verify by link.
     # The operator (superuser) is exempt. BYOK never reaches here.
@@ -705,6 +719,7 @@ def _check_hosted_caps(db, caps, estimate, user_id=None, run_id=None) -> None:
             f"progress and the free plan allows {concurrent} at a time. "
             "Wait for it to finish, or add your own provider key."
         )
+    return False
 
 
 def _caps_apply(db, workspace_id, budget, agent_id=None, user_id=None) -> bool:
@@ -765,8 +780,9 @@ def reserve_budget(
             agent_id=agent_id, user_id=user_id,
             run_id=run_id, parent_run_id=parent_run_id,
         )
+        operator_exempt = False
         if hosted is not None:
-            _check_hosted_caps(
+            operator_exempt = _check_hosted_caps(
                 db, hosted, estimate, user_id=user_id, run_id=run_id
             )
         row_id = str(uuid.uuid4())
@@ -783,7 +799,7 @@ def reserve_budget(
             "model": model,
             # Hosted rows are the ones counting against free-credit
             # caps; workspace-only rows carry no hosted flag.
-            "hosted": hosted is not None,
+            "hosted": hosted is not None and not operator_exempt,
             "expires_at": _iso(_now() + timedelta(seconds=RESERVATION_TTL_SECONDS)),
         })
         return row_id
