@@ -2,6 +2,14 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.82 - 2027-01-01
+
+- Demo starter agents point at the demo provider (#498 follow-up).
+  v0.4.81 published Writing Starter, Research Starter and Daily
+  Helper, but they still named openai/gpt-4o, which the demo has
+  no key for, so guest chat answered 503. Demo healing now aligns
+  them to agentrouter/deepseek like the four preset agents.
+
 ## v0.4.81 - 2027-01-01
 
 - Deep UI Jan 1 fixes (#548-#553, #498). Email Settings tab no
