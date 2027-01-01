@@ -456,7 +456,7 @@ export default function DemoChat({
                 cannot change anything, and the conversation is not saved.
               </p>
               <div className="flex flex-wrap justify-center gap-2 mt-4">
-                {SUGGESTIONS.map((s) => (
+                {(agent.try_samples?.length ? agent.try_samples : SUGGESTIONS).map((s) => (
                   <button
                     key={s}
                     type="button"

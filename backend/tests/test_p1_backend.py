@@ -361,7 +361,7 @@ class TestWorkspaceProviderOverrides:
 
 async def test_demo_seed_content_and_dag(client, db_session):
     demo = await _demo_workspace(client)
-    assert len(demo["published_agents"]) == 4
+    assert len(demo["published_agents"]) == 9
 
     tools = await client.get("/api/v1/tools/public")
     assert tools.status_code == 200, tools.text

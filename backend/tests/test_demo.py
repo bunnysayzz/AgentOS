@@ -97,7 +97,7 @@ async def test_seeded_demo_agents_all_use_the_demo_provider(
     agents = await client.get(
         f"/api/v1/workspaces/{resp.json()['id']}/agents", headers=auth_headers
     )
-    assert len(agents.json()) == 4
+    assert len(agents.json()) == 9
     for agent in agents.json():
         assert agent["model_provider"] == "agentrouter", agent["name"]
         assert agent["model_name"] == "deepseek/deepseek-v4-flash", agent["name"]
