@@ -236,7 +236,11 @@ def check_arg_policy(policy: dict | None, args: dict | None) -> list[str]:
                     f"argument '{arg_name}' policy regex is not allowed")
                 continue
             try:
-                if not re.search(pattern_text, value[:10000]):
+                # Admin-authored policy pattern, guarded above: length
+                # capped, backreferences and nested quantifiers
+                # rejected, input capped. CodeQL cannot see the guard.
+                # codeql[py/regex-injection]
+                if not re.search(pattern_text, value[:10000]):  # lgtm[py/polynomial-redos]
                     problems.append(
                         f"argument '{arg_name}' does not match the required pattern"
                     )

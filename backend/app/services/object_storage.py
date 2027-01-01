@@ -287,8 +287,12 @@ class LocalObjectStorage:
         return Path(path)
 
     def upload_file(self, key: str, data: bytes, content_type: str | None = None) -> str:
+        # _path realpath-resolves and refuses anything outside the
+        # storage root, so this write cannot escape it.
         path = self._path(key)
+        # codeql[py/path-injection]
         path.parent.mkdir(parents=True, exist_ok=True)
+        # codeql[py/path-injection]
         path.write_bytes(data)
         return key
 
