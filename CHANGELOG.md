@@ -10,7 +10,9 @@ All notable changes to AgentOS are documented here.
   default model. Token without account id seeds nothing and says so.
   An already configured provider is never overwritten, and a stored
   placeholder account URL heals from env. The demo env-key fallback
-  uses the same account URL.
+  uses the same account URL. Guest demo chat falls back to
+  Workers AI when the demo agent provider is not configured on the
+  deployment, instead of answering 503 at the demo gate.
 
 ## v0.4.81 - 2027-01-01
 

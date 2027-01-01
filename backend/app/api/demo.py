@@ -273,16 +273,51 @@ async def demo_chat(
             except Exception:
                 pass  # the request still runs on the env key
     if not byok_key and (not config or not config.get("is_active") or not get_api_key_for_provider(config)):
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=(
-                "Demo chat is unavailable: a provider is named for this demo, "
-                "but it is not configured with a usable provider key on this "
-                "deployment. Sign in "
-                "and add your own provider key, or paste your own key in the "
-                "chat box to use it for this session only."
-            ),
+        # Cloudflare fallback: demo agents seeded on a provider this
+        # deployment never configured (openai with no key) used to 503
+        # here before the runtime fallback chain ever ran. When the
+        # operator set CLOUDFLARE_API_TOKEN plus CLOUDFLARE_ACCOUNT_ID,
+        # seed that provider (never overwriting a configured row) and
+        # let the runtime chain serve the chat from Workers AI. Caps
+        # above still apply. No byok_key: that override would be sent
+        # to the agent's named provider, not to Cloudflare.
+        cf_key = env_api_key_for_provider(LLMProvider.CLOUDFLARE)
+        from app.services import provider_service as _ps
+
+        cf_url = _ps.env_base_url_for_provider(LLMProvider.CLOUDFLARE)
+        cf_config = await get_provider_config(db, LLMProvider.CLOUDFLARE)
+        cf_ready = bool(
+            cf_config
+            and cf_config.get("is_active")
+            and get_api_key_for_provider(cf_config)
         )
+        if not cf_ready and cf_key and cf_url:
+            try:
+                from app.schemas.mcp import ProviderConfigCreate
+
+                await _ps.upsert_provider_config(
+                    db,
+                    ProviderConfigCreate(
+                        provider=LLMProvider.CLOUDFLARE,
+                        api_key=cf_key,
+                        base_url=cf_url,
+                        default_model="@cf/meta/llama-3.1-8b-instruct",
+                    ),
+                )
+                cf_ready = True
+            except Exception:
+                cf_ready = False
+        if not cf_ready:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    "Demo chat is unavailable: a provider is named for this "
+                    "demo, but it is not configured with a usable provider "
+                    "key on this deployment. Sign in and add your own "
+                    "provider key, or paste your own key in the chat box "
+                    "to use it for this session only."
+                ),
+            )
 
     for msg in body.messages:
         if msg.role not in ("user", "assistant"):

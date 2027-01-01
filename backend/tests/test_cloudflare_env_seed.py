@@ -87,3 +87,47 @@ def test_env_lookup_helpers(monkeypatch):
     monkeypatch.setattr(settings, "CLOUDFLARE_ACCOUNT_ID", "")
     assert provider_service.env_base_url_for_provider("cloudflare") is None
     assert provider_service.env_base_url_for_provider("openai") is None
+
+
+async def test_demo_chat_falls_back_to_cloudflare_env(client, monkeypatch):
+    """Agent provider unconfigured plus Cloudflare env set: guest chat
+    answers through Workers AI instead of 503 at the demo gate."""
+    from app.api import demo as demo_api
+    from app.services import mcp_service
+
+    demo_api._chat_hits.clear()
+    monkeypatch.setattr(settings, "CLOUDFLARE_API_TOKEN", "cf-test-token")
+    monkeypatch.setattr(settings, "CLOUDFLARE_ACCOUNT_ID", "acct123")
+    monkeypatch.setattr(
+        "app.services.ssrf_guard.check_url_allowed", lambda url: url
+    )
+    seen = {}
+
+    async def _fake(api_key, messages, model, temperature, max_tokens,
+                    base_url=None, **kwargs):
+        seen["base_url"] = base_url
+        seen["model"] = model
+        return {
+            "choices": [{
+                "message": {"role": "assistant", "content": "Workers AI reply"},
+                "finish_reason": "stop",
+            }],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5,
+                      "total_tokens": 15},
+        }
+
+    monkeypatch.setattr(mcp_service, "_call_openai_compatible", _fake)
+    demo = (await client.get("/api/v1/demo/workspace")).json()
+    agent_id = demo["published_agents"][0]["id"]
+    resp = await client.post(
+        "/api/v1/demo/chat",
+        json={"agent_id": agent_id,
+              "messages": [{"role": "user", "content": "Hello"}]},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["choices"][0]["message"]["content"] == "Workers AI reply"
+    assert seen["base_url"] == (
+        "https://api.cloudflare.com/client/v4/accounts/acct123/ai/v1"
+    )
+    assert seen["model"] == "@cf/meta/llama-3.1-8b-instruct"
+    assert resp.headers["x-demo-chat-remaining-minute"] == "4"
