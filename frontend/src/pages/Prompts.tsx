@@ -218,7 +218,7 @@ function PromptsContent({ wsId }: { wsId: string }) {
 
   // Promotion labels (#502): one click moves staging/production to a
   // version, one click rolls the label back. No new version either way.
-  const { mutate: promoteLabel, isPending: promotingLabel } = useMutation({
+  const { mutate: promoteLabel, isPending: promotingLabel, variables: promotingVars } = useMutation({
     mutationFn: (d: { label: 'staging' | 'production'; version: number }) =>
       api.post(`/prompts/${detailId}/labels`, d).then((r) => r.data),
     onSuccess: (data, d) => {
@@ -478,7 +478,7 @@ function PromptsContent({ wsId }: { wsId: string }) {
                   {!isGuest && canWrite && p.labels?.staging !== v.version && (
                     <button
                       onClick={(e) => { e.stopPropagation(); promoteLabel({ label: 'staging', version: v.version }) }}
-                      disabled={promotingLabel}
+                      disabled={promotingLabel && promotingVars?.label === 'staging' && promotingVars?.version === v.version}
                       className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-sky-400 hover:bg-sky-500/10 transition-all"
                     >
                       Promote to staging
@@ -487,7 +487,7 @@ function PromptsContent({ wsId }: { wsId: string }) {
                   {!isGuest && canWrite && p.labels?.production !== v.version && (
                     <button
                       onClick={(e) => { e.stopPropagation(); promoteLabel({ label: 'production', version: v.version }) }}
-                      disabled={promotingLabel}
+                      disabled={promotingLabel && promotingVars?.label === 'production' && promotingVars?.version === v.version}
                       className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-emerald-400 hover:bg-emerald-500/10 transition-all"
                     >
                       Promote to production

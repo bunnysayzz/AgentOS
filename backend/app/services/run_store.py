@@ -22,7 +22,7 @@ import copy
 import logging
 
 from app.core.collections import AGENTS, LLM_CALLS, RUN_STEPS, RUNS
-from app.core.db import AnyDB, AttrDict, now_iso, stamp
+from app.core.db import AnyDB, AttrDict, normalize_iso, now_iso, stamp
 
 logger = logging.getLogger(__name__)
 
@@ -801,8 +801,12 @@ async def list_runs(
     if status:
         rows = [r for r in rows if r.get("status") == status]
     if since_iso:
-        rows = [r for r in rows if (r.get("created_at") or "") >= since_iso]
-    rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+        # Normalize both sides: rows carry Z and +00:00 spellings,
+        # and a raw string compare misorders/excludes real runs
+        # (dashboard recent runs omitted a just-made run, #498).
+        since_norm = normalize_iso(since_iso)
+        rows = [r for r in rows if normalize_iso(r.get("created_at")) >= since_norm]
+    rows.sort(key=lambda r: normalize_iso(r.get("created_at")), reverse=True)
     total = len(rows)
     start = (page - 1) * page_size
     page_rows = rows[start : start + page_size]

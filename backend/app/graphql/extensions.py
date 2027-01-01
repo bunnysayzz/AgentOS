@@ -22,7 +22,7 @@ from strawberry.utils.await_maybe import await_maybe
 
 from app.core.quota import (
     QUOTA_EXHAUSTED_CODE,
-    QUOTA_EXHAUSTED_MESSAGE,
+    quota_exhausted_message,
     is_quota_error,
 )
 
@@ -37,7 +37,7 @@ class QuotaErrorExtension(SchemaExtension):
             except Exception as exc:
                 if is_quota_error(exc):
                     raise GraphQLError(
-                        QUOTA_EXHAUSTED_MESSAGE,
+                        quota_exhausted_message(),
                         extensions={"code": QUOTA_EXHAUSTED_CODE},
                     ) from exc
                 raise

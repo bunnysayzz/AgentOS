@@ -122,6 +122,33 @@ export interface FailureDetail {
  * failure arrives without a server message. */
 export const QUOTA_MESSAGE = 'Daily quota exhausted. Your data is back at 13:30 IST.'
 
+/** Quota message naming the actual next reset date (#553): plain
+ * "back at 13:30 IST" reads as today even after 13:30 IST passed,
+ * when the real reset is tomorrow. Computed in IST regardless of
+ * the viewer's timezone. */
+export function quotaMessage(now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(now)
+  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0)
+  let reset = Date.UTC(get('year'), get('month') - 1, get('day'))
+  const pastReset = get('hour') * 60 + get('minute') >= 13 * 60 + 30
+  if (pastReset) reset += 24 * 60 * 60 * 1000
+  const date = new Date(reset).toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  })
+  return `Daily quota exhausted. Your data is back ${pastReset ? 'tomorrow' : 'today'}, ${date} at 13:30 IST.`
+}
+
 /** The typed quota code the backend puts on GraphQL errors
  * (extensions.code) when a resolver hits Firestore quota. */
 export const QUOTA_ERROR_CODE = 'QUOTA_EXHAUSTED'
@@ -203,7 +230,7 @@ export function describeFailure(source: string, error: unknown): FailureDetail {
   // is 429 even when the failure arrived as a GraphQL 200-with-errors
   // (no HTTP status to read there).
   if (isQuotaError(error)) {
-    return { source, status: 429, message: QUOTA_MESSAGE }
+    return { source, status: 429, message: quotaMessage() }
   }
   const status = apiErrorStatus(error)
   // Raw auth details read like an API manual ("Not authenticated.

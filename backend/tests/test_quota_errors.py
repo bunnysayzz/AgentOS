@@ -15,8 +15,8 @@ from google.api_core.exceptions import ResourceExhausted
 
 from app.core.quota import (
     QUOTA_EXHAUSTED_CODE,
-    QUOTA_EXHAUSTED_MESSAGE,
     is_quota_error,
+    quota_exhausted_message,
 )
 
 
@@ -125,7 +125,7 @@ async def test_graphql_dashboard_stats_quota_is_typed_error(
     body = resp.json()
     assert "errors" in body, body
     first = body["errors"][0]
-    assert first["message"] == QUOTA_EXHAUSTED_MESSAGE
+    assert first["message"] == quota_exhausted_message()
     assert first.get("extensions", {}).get("code") == QUOTA_EXHAUSTED_CODE
     assert "Internal server error" not in str(body)
 
@@ -185,3 +185,27 @@ async def test_graphql_quota_in_auth_context_returns_429(
     )
     assert resp.status_code == 429, resp.text
     assert "13:30 IST" in resp.json()["detail"]
+
+
+def test_quota_message_names_today_before_reset():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    now = datetime(2027, 1, 1, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+    assert quota_exhausted_message(now) == (
+        "Daily quota exhausted. Your data is safe and will be back "
+        "today, 01 Jan 2027 at 13:30 IST."
+    )
+
+
+def test_quota_message_names_tomorrow_after_reset_passed():
+    # Jan 1 run failed at 19:00 IST; "back at 13:30 IST" read as a
+    # time already past that day (#553).
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    now = datetime(2027, 1, 1, 19, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+    assert quota_exhausted_message(now) == (
+        "Daily quota exhausted. Your data is safe and will be back "
+        "tomorrow, 02 Jan 2027 at 13:30 IST."
+    )

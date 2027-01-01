@@ -18,6 +18,9 @@ upgrade on Dec 7, so the quota stays and the app has to fail clearly.
 
 from __future__ import annotations
 
+from datetime import datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
 # Daily Firestore quota on the free Spark plan resets at 13:30 IST.
 QUOTA_RESET_TIME = "13:30 IST"
 
@@ -27,6 +30,25 @@ QUOTA_EXHAUSTED_MESSAGE = (
     "Daily quota exhausted. Your data is safe and will be back at "
     f"{QUOTA_RESET_TIME}."
 )
+
+_IST = ZoneInfo("Asia/Kolkata")
+
+
+def quota_exhausted_message(now: datetime | None = None) -> str:
+    """Quota message naming the actual next reset date (#553).
+
+    "back at 13:30 IST" reads as today even after 13:30 has passed,
+    when the real reset is tomorrow. Name the day and date.
+    """
+    now_ist = (now or datetime.now(_IST)).astimezone(_IST)
+    reset = datetime.combine(now_ist.date(), time(13, 30), _IST)
+    if reset <= now_ist:
+        reset += timedelta(days=1)
+    day = "today" if reset.date() == now_ist.date() else "tomorrow"
+    return (
+        "Daily quota exhausted. Your data is safe and will be back "
+        f"{day}, {reset:%d %b %Y} at {QUOTA_RESET_TIME}."
+    )
 
 try:  # google-cloud-firestore is a hard backend dep, but stay importable without it.
     from google.api_core.exceptions import ResourceExhausted

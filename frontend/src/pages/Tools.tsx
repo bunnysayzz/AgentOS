@@ -497,7 +497,20 @@ function ToolsContent({ wsId }: { wsId: string }) {
             {(() => {
               const fields = testFieldsFromSchema(tool.schema_definition)
               if (fields.length === 0) {
-                return <p className="text-sm text-surface-400 mb-3">This tool takes no arguments. Run it as-is.</p>
+                // No declared schema is not "takes no arguments"
+                // (#552): a Python tool can read params in code
+                // without declaring them. Only an explicit empty
+                // properties schema means truly no arguments.
+                const schema = tool.schema_definition as { properties?: unknown; parameters?: { properties?: unknown } } | null
+                const props = schema?.parameters?.properties ?? schema?.properties
+                const declaredNone = props != null && typeof props === 'object' && Object.keys(props).length === 0
+                return (
+                  <p className="text-sm text-surface-400 mb-3">
+                    {declaredNone
+                      ? 'This tool takes no arguments. Run it as-is.'
+                      : 'No argument schema declared for this tool, so there are no fields to fill. It may still read arguments in code; add a schema to test with inputs.'}
+                  </p>
+                )
               }
               return (
                 <div className="space-y-3 mb-3">

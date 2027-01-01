@@ -2,6 +2,23 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.81 - 2027-01-01
+
+- Deep UI Jan 1 fixes (#548-#553, #498). Email Settings tab no
+  longer loads forever on a fetch error: server detail plus Retry.
+  Quota message names the actual next reset date (today/tomorrow,
+  13:30 IST) on backend and frontend, and GraphQL context-phase
+  failures keep their REST detail so list pages show the quota
+  card. Sidebar reveals a half-clipped active item instead of
+  leaving it under the fold. Canvas fit clamped and inspector
+  pan clamped so the trigger never sits behind the palette; demo
+  workflows seed/heal active instead of draft. Busy state is per
+  row for team Activate, prompt promote and review annotate.
+  Budget unknown rows read "Unrecorded agent/user"; tool test
+  panel distinguishes no schema from no arguments. Demo starter
+  agents publish so guest chat works; recent runs sort on
+  normalized timestamps.
+
 ## v0.4.80 - 2027-01-01
 
 - Batch 16 quality loops (#539), all five items. Pairwise review:

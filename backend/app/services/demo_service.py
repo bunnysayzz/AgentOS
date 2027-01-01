@@ -55,7 +55,7 @@ from app.core.collections import (
     WORKSPACES,
 )
 from app.core.db import AnyDB, now_iso, stamp
-from app.core.enums import AgentStatus
+from app.core.enums import AgentStatus, WorkflowStatus
 from app.schemas.agent import AgentCreate
 from app.schemas.artifact import ArtifactCreate
 from app.schemas.memory import MemoryEntryCreate
@@ -1275,6 +1275,7 @@ async def seed_demo_workspace(
                 "support agent, then summarises the outcome."
             ),
             trigger_type="manual",
+            status=WorkflowStatus.ACTIVE,
             dag_definition={
                 "nodes": [
                     {
@@ -1320,6 +1321,7 @@ async def seed_demo_workspace(
             name="Research Brief",
             description="Researches a topic, then turns the findings into an executive brief.",
             trigger_type="manual",
+            status=WorkflowStatus.ACTIVE,
             dag_definition={
                 "nodes": [
                     {
@@ -1353,6 +1355,7 @@ async def seed_demo_workspace(
             name="Weekly Digest",
             description="Summarizes a week of activity, then extracts the action items.",
             trigger_type="manual",
+            status=WorkflowStatus.ACTIVE,
             dag_definition={
                 "nodes": [
                     {
@@ -2020,6 +2023,7 @@ async def _backfill_demo_presets(
                 name=name,
                 description=description,
                 trigger_type="manual",
+                status=WorkflowStatus.ACTIVE,
                 dag_definition={
                     "nodes": [
                         {
@@ -2381,6 +2385,26 @@ async def _backfill_demo_presets(
                     created.append("starter-pack")
             except Exception:
                 logger.warning("Starter pack into demo skipped", exc_info=True)
+    if ws.get("is_demo"):
+        # Starter agents land active but unpublished, and guest chat
+        # only serves published agents, so Writing/Research Starter
+        # and Daily Helper 404'd in demo chat (#498). Publish them
+        # like the four presets. Demo workflows seeded without a
+        # status sat in draft forever (#550); activate them.
+        for row in _live_rows(db, AGENTS, ws_id):
+            if (
+                (row.get("config") or {}).get("starter_pack")
+                and row.get("status") == AgentStatus.ACTIVE.value
+                and not row.get("published")
+            ):
+                await agent_service.set_published(db, row, True)
+                created.append(f"agent-published:{row.get('name')}")
+        for row in _live_rows(db, WORKFLOWS, ws_id):
+            if row.get("status") in (None, "", WorkflowStatus.DRAFT.value):
+                row["status"] = WorkflowStatus.ACTIVE.value
+                row["updated_at"] = now_iso()
+                db.set(WORKFLOWS, row["id"], dict(row))
+                created.append(f"workflow-active:{row.get('name')}")
 
     # Stamp the version on the stored row, re-read first so a budget
     # or flag written since this dict was built is never wiped.

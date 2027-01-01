@@ -36,7 +36,7 @@ import UpdateBanner from '@/components/UpdateBanner'
 import StarterPackCard from '@/components/StarterPackCard'
 import QualitySummaryCard from '@/components/QualitySummaryCard'
 import { cn } from '@/utils/cn'
-import { apiErrorDetail, apiErrorStatus, describeFailure, errorMessage, isQuotaFailure, QUOTA_MESSAGE, type FailureDetail } from '../utils/apiError'
+import { apiErrorDetail, apiErrorStatus, describeFailure, errorMessage, isQuotaFailure, quotaMessage, type FailureDetail } from '../utils/apiError'
 import { ListErrorCard, UpdatingBadge } from '@/components/StaleBadge'
 import { keys } from '@/api/keys'
 import { formatCostUsd } from '../utils/cost'
@@ -588,7 +588,7 @@ export default function Dashboard() {
     console.error('Dashboard stats failed', globalStatsQuery.error)
     toast.error(
       'Dashboard could not load',
-      statsIsQuota ? QUOTA_MESSAGE : 'Try again in a moment.',
+      statsIsQuota ? quotaMessage() : 'Try again in a moment.',
     )
   }, [globalStatsQuery.isError, globalStatsQuery.error, statsIsQuota])
 

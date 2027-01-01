@@ -771,7 +771,7 @@ async def _unhandled_exception_handler(request: Request, exc: Exception):
 # noise, so this logs one warning line. The generic handler above
 # never sees a quota error: Starlette matches the most specific
 # registered handler first.
-from app.core.quota import QUOTA_EXHAUSTED_MESSAGE, ResourceExhausted as _QuotaExc
+from app.core.quota import ResourceExhausted as _QuotaExc, quota_exhausted_message
 
 if _QuotaExc is not None:  # pragma: no branch - always true with firestore installed
 
@@ -783,7 +783,7 @@ if _QuotaExc is not None:  # pragma: no branch - always true with firestore inst
             request.url.path,
             exc,
         )
-        return JSONResponse(status_code=429, content={"detail": QUOTA_EXHAUSTED_MESSAGE})
+        return JSONResponse(status_code=429, content={"detail": quota_exhausted_message()})
 
 
 # CORS middleware. This governs browser access to the external

@@ -6,8 +6,9 @@
 // then scroll the minimum amount that brings it fully into view,
 // with 8px to spare so the row and its active bar are never
 // flush-clipped at an edge. A partially visible active entry is
-// on-screen: moving for it is what made the sidebar jump between
-// pages, inconsistently, depending on where the clicked row sat.
+// NOT fine (#549): Jan 1 deep UI found the active row half-covered
+// at the fold on both sites. Nudge the minimum amount to reveal it
+// fully; fully visible rows never move, so no between-pages jump.
 export function nextNavScrollTop(
   currentScrollTop: number,
   nav: { top: number; bottom: number },
@@ -17,14 +18,14 @@ export function nextNavScrollTop(
     // No layout yet (hidden or not measured): never move.
     return currentScrollTop
   }
-  if (item.bottom <= nav.top) {
-    // Fully above the viewport: scroll up just enough.
+  if (item.top < nav.top + 8) {
+    // Above or clipped at the top edge: scroll up just enough.
     return Math.max(0, currentScrollTop - (nav.top + 8 - item.top))
   }
-  if (item.top >= nav.bottom) {
-    // Fully below the viewport: scroll down just enough.
+  if (item.bottom > nav.bottom - 8) {
+    // Below or clipped at the bottom edge: scroll down just enough.
     return currentScrollTop + (item.bottom - (nav.bottom - 8))
   }
-  // Any part visible: preserve the position exactly.
+  // Fully visible with spare: preserve the position exactly.
   return currentScrollTop
 }

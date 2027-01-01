@@ -195,6 +195,7 @@ async function requestGraphQL<T>(
     })
     const payload = (await response.json().catch(() => null)) as {
       data?: T
+      detail?: unknown
       errors?: Array<{ message?: string; extensions?: { code?: string } }>
     } | null
     // Partial data with errors is a real GraphQL answer (a nullable
@@ -208,9 +209,21 @@ async function requestGraphQL<T>(
     if (response.ok && payload && !payload.errors?.length) {
       return payload.data as T
     }
+    // A failure before resolvers run (auth/context quota, API-key
+    // 403) answers REST-shaped {detail}, not GraphQL errors. Keep
+    // that detail instead of dropping it into a generic status line,
+    // and tag quota 429s so list pages show the quota card (#553).
+    const detail = typeof payload?.detail === 'string' ? payload.detail : undefined
     const errors = payload?.errors?.length
       ? payload.errors
-      : [{ message: `GraphQL request failed with status ${response.status}` }]
+      : [
+          {
+            message: detail ?? `GraphQL request failed with status ${response.status}`,
+            ...(response.status === 429 && detail && /quota/i.test(detail)
+              ? { extensions: { code: 'QUOTA_EXHAUSTED' } }
+              : {}),
+          },
+        ]
     throw Object.assign(
       new Error(errors[0]?.message || 'GraphQL request failed'),
       { response: { status: response.status, errors } },

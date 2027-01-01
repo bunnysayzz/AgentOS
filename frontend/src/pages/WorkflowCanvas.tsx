@@ -471,17 +471,31 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   const fitOnNextNodesRef = useRef(false)
   // Fit floor is the manual 0.6x floor (#468): fitting a wide chain
   // at ~0.45x showed every node but as unreadable flattened pills
-  // (detail hides below 0.5x). A readable first view that pans beats
-  // a complete illegible one; the minimap shows the whole graph.
+  // (detail hides below 0.5x). But fitView centres the overflow at
+  // that floor, which clipped the trigger behind the palette
+  // (#550), so after fitting, clamp the viewport left edge: the
+  // leftmost node always lands inside the pane, overflow pans
+  // right instead of hiding the start of the chain.
   // Padding reserves the minimap corner only while it is open: it
   // starts closed, and reserving 196px for a hidden panel shrank
   // every fitted graph for nothing.
   const fitViewToGraph = useCallback(() => {
-    reactFlow.fitView({
-      padding: canvasFitPadding(minimapOpen),
-      maxZoom: 1.1,
-      minZoom: 0.6,
-    })
+    void reactFlow
+      .fitView({
+        padding: canvasFitPadding(minimapOpen),
+        maxZoom: 1.1,
+        minZoom: 0.6,
+      })
+      .then(() => {
+        const nodesNow = reactFlow.getNodes()
+        if (nodesNow.length === 0) return
+        const leftmost = Math.min(...nodesNow.map((n) => n.position.x))
+        const vp = reactFlow.getViewport()
+        const minX = 64 - leftmost * vp.zoom
+        if (vp.x < minX) {
+          reactFlow.setViewport({ x: minX, y: vp.y, zoom: vp.zoom })
+        }
+      })
   }, [reactFlow, minimapOpen])
   // Which hard error the autosave-paused notice was dismissed for;
   // a new error shows it again.
@@ -1164,7 +1178,18 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
     const visibleRight = el.clientWidth - 320
     const overflow = nodeRight - visibleRight
     if (overflow <= 0) return
-    reactFlow.setViewport({ x: vp.x - overflow - 8, y: vp.y, zoom: vp.zoom })
+    // Never pan the leftmost node under the palette (#550): the
+    // unclamped pan clipped the trigger ("anual trigger") after a
+    // palette add opened the inspector on a narrow canvas.
+    const leftmost = Math.min(
+      ...useCanvasStore.getState().nodes.map((n) => n.position.x),
+    )
+    const minX = 8 - leftmost * vp.zoom
+    reactFlow.setViewport({
+      x: Math.max(minX, vp.x - overflow - 8),
+      y: vp.y,
+      zoom: vp.zoom,
+    })
   }, [selectedNodeId, inspectorOverlayOpen, reactFlow])
 
   const runTerminal =

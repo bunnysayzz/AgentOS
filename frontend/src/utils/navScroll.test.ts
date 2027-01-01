@@ -9,14 +9,14 @@ describe('nextNavScrollTop (#526)', () => {
     expect(nextNavScrollTop(240, nav, { top: 200, bottom: 236 })).toBe(240)
   })
 
-  it('preserves the position when the active item is partially visible at the bottom edge', () => {
-    // Half-clipped at the fold is still on-screen. Scrolling for it
-    // was the between-pages jump.
-    expect(nextNavScrollTop(240, nav, { top: 482, bottom: 518 })).toBe(240)
+  it('reveals the active item when partially clipped at the bottom edge (#549)', () => {
+    // Item bottom 518 must land at 492 (bottom edge minus 8 spare).
+    expect(nextNavScrollTop(240, nav, { top: 482, bottom: 518 })).toBe(266)
   })
 
-  it('preserves the position when the active item is partially visible at the top edge', () => {
-    expect(nextNavScrollTop(240, nav, { top: 82, bottom: 118 })).toBe(240)
+  it('reveals the active item when partially clipped at the top edge (#549)', () => {
+    // Item top 82 must land at 108 (top edge plus 8 spare).
+    expect(nextNavScrollTop(240, nav, { top: 82, bottom: 118 })).toBe(214)
   })
 
   it('scrolls the minimum amount when the active item is fully below', () => {

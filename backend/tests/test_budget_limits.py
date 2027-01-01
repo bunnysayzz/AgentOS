@@ -100,10 +100,10 @@ class TestBudgetTracksLedger:
         assert resp.status_code == 200, resp.text
         by_agent = {row["agent_id"]: row for row in resp.json()["by_agent"]}
         assert by_agent[agent["id"]]["name"] == "Researcher"
-        assert by_agent["unknown"]["name"] == "Unknown agent"
+        assert by_agent["unknown"]["name"] == "Unrecorded agent"
         by_user = {row["user_id"]: row for row in resp.json()["by_user"]}
         assert by_user[test_user["id"]]["name"] == "Test User"
-        assert by_user["unknown"]["name"] == "Unknown user"
+        assert by_user["unknown"]["name"] == "Unrecorded user"
 
         # Per-agent cap entries carry the name too.
         await _set_budget(

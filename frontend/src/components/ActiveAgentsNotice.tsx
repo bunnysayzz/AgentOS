@@ -68,11 +68,11 @@ export default function ActiveAgentsNotice({
               <button
                 type="button"
                 className="btn-secondary text-xs py-1 px-2.5 ml-auto"
-                disabled={activate.isPending}
+                disabled={activate.isPending && activate.variables === a.id}
                 onClick={() => activate.mutate(a.id)}
                 data-testid={`activate-agent-${a.id}`}
               >
-                {activate.isPending ? 'Activating…' : 'Activate'}
+                {activate.isPending && activate.variables === a.id ? 'Activating…' : 'Activate'}
               </button>
             </div>
           ))}
