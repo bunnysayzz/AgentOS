@@ -330,7 +330,7 @@ describe('ApiKeys page layout', () => {
         is_active: true,
         scopes: 'read,write',
         last_used_at: null,
-        expires_at: '2027-01-01T00:00:00Z',
+        expires_at: new Date(Date.now() + 90 * 86400000).toISOString(),
         created_at: '2026-12-06T00:00:00Z',
       },
       {
