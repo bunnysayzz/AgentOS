@@ -30,6 +30,7 @@ class TestCaseCreate(BaseModel):
     tags: list[str] | None = None
     expected_tools: list[str] | None = None
     forbidden_tools: list[str] | None = None
+    code_evaluators: list[dict] | None = None
 
 
 class EvalRunCreate(BaseModel):
@@ -70,6 +71,13 @@ async def create_suite(
 ):
     """Create a new evaluation suite."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write", minimum_role=MembershipRole.MEMBER)
+    try:
+        return _create_suite(db, workspace, suite_in)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _create_suite(db, workspace, suite_in):
     return eval_service.create_eval_suite(
         db, workspace["id"],
         name=suite_in.name,
@@ -125,15 +133,19 @@ async def add_test_case(
     suite = eval_service.get_eval_suite(db, suite_id)
     if not suite or suite.get("workspace_id") != workspace["id"]:
         raise HTTPException(status_code=404, detail="Suite not found")
-    return eval_service.add_test_case(
-        db, suite_id,
-        input_text=tc_in.input,
-        expected_output=tc_in.expected_output,
-        criteria=tc_in.criteria,
-        tags=tc_in.tags,
-        expected_tools=tc_in.expected_tools,
-        forbidden_tools=tc_in.forbidden_tools,
-    )
+    try:
+        return eval_service.add_test_case(
+            db, suite_id,
+            input_text=tc_in.input,
+            expected_output=tc_in.expected_output,
+            criteria=tc_in.criteria,
+            tags=tc_in.tags,
+            expected_tools=tc_in.expected_tools,
+            forbidden_tools=tc_in.forbidden_tools,
+            code_evaluators=tc_in.code_evaluators,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 # ─── Runs ────────────────────────────────────────────

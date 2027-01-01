@@ -212,7 +212,7 @@ async def _notify_run_finished(db: AnyDB, agent: dict, result: dict) -> None:
         run_row = await run_store.get_run(db, str(result.get("run_id") or ""))
         if run_row is not None:
             asyncio.create_task(
-                quality_service.maybe_score_online_eval(
+                quality_service.score_finished_run(
                     db, str(workspace_id), run_row
                 )
             )

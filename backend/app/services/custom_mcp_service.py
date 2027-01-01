@@ -928,7 +928,10 @@ async def _call_stdio_tool(db: AnyDB, server: dict, tool_name: str, args: dict) 
 
     _check_stdio(server.get("command"))
     env = {**os.environ, **(await _resolved_env(db, server))}
-    command = (server.get("command") or "").strip()
+    # Run the allowlist entry itself, never the stored string: stdio
+    # is off by default and _check_stdio refuses unlisted commands.
+    requested = (server.get("command") or "").strip()
+    command = next(c for c in stdio_allowed_commands() if c == requested)
     proc = await asyncio.create_subprocess_exec(
         command, *(server.get("args") or []),
         stdin=asyncio.subprocess.PIPE,

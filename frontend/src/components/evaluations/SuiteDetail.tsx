@@ -2,7 +2,7 @@ import { plural } from '@/utils/plural'
 import { useEffect, useState } from 'react'
 import { EyeIcon, PlayIcon, PlusIcon } from '@/components/Icons'
 import { cn } from '@/utils/cn'
-import { EVAL_STATUS_COLOR, type EvalAgent, type EvalRun, type EvalSuite } from '@/components/evaluations/types'
+import { EVAL_STATUS_COLOR, type CodeEvaluatorSpec, type EvalAgent, type EvalRun, type EvalSuite } from '@/components/evaluations/types'
 
 interface SuiteDetailProps {
   suite: EvalSuite | null
@@ -10,7 +10,7 @@ interface SuiteDetailProps {
   runs: EvalRun[]
   selectedRunId: string | null
   onSelectRun: (id: string | null) => void
-  onAddTestCase: (d: { input: string; expected_output?: string; criteria?: string }) => Promise<unknown>
+  onAddTestCase: (d: { input: string; expected_output?: string; criteria?: string; code_evaluators?: CodeEvaluatorSpec[] }) => Promise<unknown>
   addingTc: boolean
   onCreateRun: (d: { suite_id: string; agent_id?: string; model_name?: string; repeat_k?: number }) => Promise<unknown>
   creatingRun: boolean
@@ -25,6 +25,19 @@ export default function SuiteDetail({
   const [tcInput, setTcInput] = useState('')
   const [tcExpected, setTcExpected] = useState('')
   const [tcCriteria, setTcCriteria] = useState('')
+  // Batch 16 (#539): one deterministic code check per new case.
+  // No LLM spend; the result shows next to the judge score.
+  const [codeType, setCodeType] = useState('')
+  const [codeValue, setCodeValue] = useState('')
+  const buildCodeEvaluators = (): CodeEvaluatorSpec[] | undefined => {
+    if (!codeType) return undefined
+    if (codeType === 'latency') return [{ type: 'latency', max_ms: Number(codeValue) }]
+    if (codeType === 'cost') return [{ type: 'cost', max_cost_usd: Number(codeValue) }]
+    if (codeType === 'json_schema') {
+      try { return [{ type: 'json_schema', schema: JSON.parse(codeValue) }] } catch { return undefined }
+    }
+    return [{ type: codeType as CodeEvaluatorSpec['type'], value: codeValue }]
+  }
   // New run form
   const [runAgentId, setRunAgentId] = useState('')
   const [runModel, setRunModel] = useState('')
@@ -87,6 +100,18 @@ export default function SuiteDetail({
                 <div key={tc.id} className="p-3 rounded-xl bg-surface-800/50 border border-surface-700/30">
                   <p className="text-sm text-surface-200">{tc.input}</p>
                   {tc.expected_output && <p className="text-xs text-surface-500 mt-1"><span className="text-surface-400">Expected:</span> {tc.expected_output}</p>}
+                  {(tc.code_evaluators || []).length > 0 && (
+                    <div className="flex gap-1.5 mt-1.5 flex-wrap">
+                      {(tc.code_evaluators || []).map((check, i) => (
+                        <span key={i} className="chip text-[10px]">
+                          code: {check.type}
+                          {check.value ? ` ${check.value}` : ''}
+                          {check.max_ms ? ` under ${check.max_ms}ms` : ''}
+                          {check.max_cost_usd != null ? ` under $${check.max_cost_usd}` : ''}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   {(tc.tags || []).length > 0 && (
                     <div className="flex gap-1.5 mt-1.5 flex-wrap">
                       {tc.tags!.map((t) => (
@@ -121,11 +146,48 @@ export default function SuiteDetail({
                   className="input-field text-sm"
                 />
               </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                <select
+                  value={codeType}
+                  onChange={(e) => setCodeType(e.target.value)}
+                  className="select-field text-sm"
+                  aria-label="Code evaluator type"
+                >
+                  <option value="">No code check (judge only)</option>
+                  <option value="contains">Code: output contains</option>
+                  <option value="exact">Code: output equals exactly</option>
+                  <option value="regex">Code: output matches regex</option>
+                  <option value="json_schema">Code: output fits JSON schema</option>
+                  <option value="latency">Code: latency ceiling (ms)</option>
+                  <option value="cost">Code: cost ceiling (USD)</option>
+                </select>
+                {codeType && (
+                  <input
+                    value={codeValue}
+                    onChange={(e) => setCodeValue(e.target.value)}
+                    placeholder={
+                      codeType === 'latency' ? 'Max milliseconds, e.g. 5000'
+                      : codeType === 'cost' ? 'Max cost USD, e.g. 0.05'
+                      : codeType === 'json_schema' ? 'JSON schema, e.g. {"type":"object","required":["status"]}'
+                      : codeType === 'exact' ? 'Exact value (blank uses expected output)'
+                      : 'Value to check'
+                    }
+                    className="input-field text-sm"
+                    aria-label="Code evaluator value"
+                  />
+                )}
+              </div>
+              {codeType && (
+                <p className="text-[11px] text-surface-500">
+                  Code checks are deterministic and free: no judge spend. A failed
+                  code check fails the case next to the judge score.
+                </p>
+              )}
               <button
                 onClick={() => {
                   // Clear only on success - a failed save keeps the typed input.
-                  onAddTestCase({ input: tcInput, expected_output: tcExpected || undefined, criteria: tcCriteria || undefined }).then(
-                    () => { setTcInput(''); setTcExpected(''); setTcCriteria('') },
+                  onAddTestCase({ input: tcInput, expected_output: tcExpected || undefined, criteria: tcCriteria || undefined, code_evaluators: buildCodeEvaluators() }).then(
+                    () => { setTcInput(''); setTcExpected(''); setTcCriteria(''); setCodeType(''); setCodeValue('') },
                     () => {},
                   )
                 }}

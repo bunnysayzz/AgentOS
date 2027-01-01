@@ -50,8 +50,9 @@ your data, your infrastructure. No per-seat pricing, no inference markup.
   local email/password, generic OIDC, or no-auth. Zero Firebase needed.
 - **Also in the box.** Prompt versioning with staging/production
   promotion labels and rollback, evaluations and A/B testing,
-  annotation queue, online eval sampling, alert rules, trace to
-  dataset, YAML export/import, community gallery, logs with
+  annotation queue with pairwise review, online and thread level
+  eval sampling, code evaluators, prompt experiments, score
+  analytics, alert rules, trace to dataset, YAML export/import, community gallery, logs with
   redaction and owner-configured sinks, AG-UI streaming, audit hash
   chain, offsite backup, key rotation, starter pack.
 

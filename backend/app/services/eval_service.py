@@ -3,6 +3,13 @@
 import difflib
 import json
 import math
+import time
+
+from app.services.code_evaluators import (
+    code_evaluator_summary,
+    normalize_code_evaluators,
+    run_code_evaluators,
+)
 
 from app.core import deployment
 from app.core.collections import EVAL_RUNS, EVAL_SUITES
@@ -42,13 +49,21 @@ def create_eval_suite(
     Evaluations page preselects this agent for a run instead of
     asking the user to guess which agent the cases were written for.
     """
+    normalized_cases = []
+    for tc in test_cases or []:
+        row = dict(tc or {})
+        row.setdefault("id", new_id())
+        row["code_evaluators"] = normalize_code_evaluators(
+            row.get("code_evaluators")
+        )
+        normalized_cases.append(row)
     suite = {
         "id": new_id(),
         "workspace_id": workspace_id,
         "agent_id": str(agent_id) if agent_id else None,
         "name": name,
         "description": description,
-        "test_cases": test_cases or [],
+        "test_cases": normalized_cases,
         "created_at": now_iso(),
         "updated_at": now_iso(),
     }
@@ -101,6 +116,7 @@ def add_test_case(
     expected_tools: list[str] | None = None,
     forbidden_tools: list[str] | None = None,
     source_run_id: str | None = None,
+    code_evaluators: list[dict] | None = None,
 ) -> dict:
     """Add a test case to an eval suite."""
     suite = db.get(EVAL_SUITES, suite_id)
@@ -118,6 +134,8 @@ def add_test_case(
         # final answer. Checked deterministically at eval time.
         "expected_tools": list(expected_tools or []),
         "forbidden_tools": list(forbidden_tools or []),
+        # Batch 16 (#539): deterministic checks, no LLM spend.
+        "code_evaluators": normalize_code_evaluators(code_evaluators),
         "source_run_id": source_run_id,
         "created_at": now_iso(),
     }
@@ -224,6 +242,9 @@ def create_eval_run(
     agent_id: str | None = None,
     model_name: str | None = None,
     repeat_k: int = 1,
+    prompt_id: str | None = None,
+    prompt_label: str | None = None,
+    experiment_id: str | None = None,
 ) -> dict:
     """Create an evaluation run.
 
@@ -247,6 +268,11 @@ def create_eval_run(
         "agent_id": agent_id,
         "model_name": model_name,
         "repeat_k": repeat_k,
+        # Batch 16 (#539) prompt experiments: the label arm this
+        # run serves, recorded so results name what actually ran.
+        "prompt_id": str(prompt_id) if prompt_id else None,
+        "prompt_label": prompt_label,
+        "experiment_id": str(experiment_id) if experiment_id else None,
         "status": "pending",
         "results": [],
         "summary": None,
@@ -386,7 +412,24 @@ def _build_summary(results: list[dict], spend: dict | None = None, repeat_k: int
                 sum(float(r.get("score") or 0) for r in rows) / n, 3
             ) if n else 0,
         })
+    code_checks = [
+        check
+        for r in results
+        for check in (r.get("code_evaluators") or [])
+    ]
+    cases_with_code = [
+        r for r in results if r.get("code_evaluators")
+    ]
     return {
+        "code_evaluators": {
+            "checks_total": len(code_checks),
+            "checks_passed": sum(1 for c in code_checks if c.get("passed")),
+            "cases_with_code": len(cases_with_code),
+            "cases_code_passed": sum(
+                1 for r in cases_with_code
+                if all(c.get("passed") for c in r.get("code_evaluators") or [])
+            ),
+        },
         "total": total,
         "passed": passed,
         "failed": total - passed,
@@ -478,6 +521,7 @@ async def execute_eval_run(db: AnyDB, run_id: str) -> dict:
             "trial_index": trial_index,
             "created_at": now_iso(),
         }
+        started = time.monotonic()
         try:
             actual, agent_run_id, actual_tools = await _execute_case(db, run, tc)
             result["agent_run_id"] = agent_run_id
@@ -489,6 +533,30 @@ async def execute_eval_run(db: AnyDB, run_id: str) -> dict:
                 result["judge_reasoning"] = "Agent produced no output"
             else:
                 result.update(await _judge_case(db, run, tc, actual))
+            result["duration_ms"] = round((time.monotonic() - started) * 1000, 1)
+            result["cost_usd"] = await _case_cost_usd(db, agent_run_id)
+            # Batch 16 (#539): deterministic code checks run next to
+            # the judge score and cost nothing. A failed hard check
+            # fails the case even when the judge liked the answer.
+            checks = run_code_evaluators(
+                tc, actual,
+                duration_ms=result["duration_ms"],
+                cost_usd=result["cost_usd"],
+            )
+            if checks:
+                result["code_evaluators"] = checks
+                result["code_summary"] = code_evaluator_summary(checks)
+                if not all(c.get("passed") for c in checks):
+                    result["passed"] = False
+                    result["score"] = min(float(result.get("score") or 0.0), 0.49)
+                    failed = [
+                        f"{c.get('type')}: {c.get('detail')}"
+                        for c in checks if not c.get("passed")
+                    ]
+                    result["judge_reasoning"] = (
+                        (result.get("judge_reasoning") or "")
+                        + " Code evaluator failed (" + "; ".join(failed) + ")."
+                    ).strip()
             traj = result.get("trajectory") or {}
             if (tc.get("expected_tools") or tc.get("forbidden_tools")) and not traj.get("passed", True):
                 # Right answer, wrong path is still a failure.
@@ -550,6 +618,25 @@ async def execute_eval_run(db: AnyDB, run_id: str) -> dict:
     return run
 
 
+async def _case_cost_usd(db: AnyDB, agent_run_id: str | None) -> float:
+    """Cost of one executed case from its run row, 0 when unknown."""
+    if not agent_run_id:
+        return 0.0
+    try:
+        from app.services import run_store
+
+        row = await run_store.get_run(db, str(agent_run_id))
+    except Exception:
+        return 0.0
+    if row is None:
+        return 0.0
+    return round(
+        float(row.get("cost_usd") or 0.0)
+        + float(row.get("child_cost_usd") or 0.0),
+        8,
+    )
+
+
 async def _execute_case(db: AnyDB, run: dict, tc: dict) -> tuple[str, str | None, list[str]]:
     """Run one test case through the run's agent or model; return (output, run id).
 
@@ -567,6 +654,15 @@ async def _execute_case(db: AnyDB, run: dict, tc: dict) -> tuple[str, str | None
         agent = await agent_service.get_agent_by_id(db, agent_id)
         if agent is None:
             raise RuntimeError("Agent not found")
+        if run.get("prompt_label"):
+            # Prompt experiment arm (#539): same agent, prompt bound
+            # to the arm label for this run only. The stored agent
+            # row is never rewritten by an experiment.
+            agent = {
+                **agent,
+                "prompt_id": run.get("prompt_id") or agent.get("prompt_id"),
+                "prompt_label": run.get("prompt_label"),
+            }
         result = await agent_runtime.run_agent(
             db, agent, tc.get("input", ""),
             parent_run_id=str(run["id"]),

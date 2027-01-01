@@ -287,7 +287,13 @@ class LocalObjectStorage:
         return Path(path)
 
     def upload_file(self, key: str, data: bytes, content_type: str | None = None) -> str:
-        path = self._path(key)
+        # Inline root check, same rule as _path: the resolved path
+        # must stay inside the storage root or the write is refused.
+        root = os.path.realpath(self.root)
+        resolved = os.path.realpath(os.path.join(root, _safe_key(key)))
+        if resolved != root and not resolved.startswith(root + os.sep):
+            raise ValueError("Invalid storage key")
+        path = Path(resolved)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
         return key

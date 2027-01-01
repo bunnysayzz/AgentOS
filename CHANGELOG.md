@@ -2,6 +2,27 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.80 - 2027-01-01
+
+- Batch 16 quality loops (#539), all five items. Pairwise review:
+  two completed runs of the same agent side by side in the Review
+  Queue, pick the better one or a tie with a note, stored as a
+  preference and the pair leaves the queue. Code evaluators: per
+  eval case deterministic checks (contains, exact, regex, JSON
+  schema, latency and cost ceilings) with no LLM spend, shown next
+  to the judge score, and a failed code check fails the case.
+  Thread level online eval: a whole chat session, the completed
+  runs sharing one session_id since there is no separate server
+  session entity, judged as one conversation when thread scoring
+  is on, sampled like online evals under the same daily budget.
+  Prompt experiments: staging vs production label over one dataset
+  through one agent, pass rate, average score and cost side by
+  side, with one-click promote of staging after. Score analytics:
+  annotation, judge, thread and pairwise trends per agent over
+  time on the Review Queue page. Member+ server enforced, guest
+  demo never spends.
+- Dependabot: #512 typescript 7 and #482 vitest 5 still held.
+
 ## v0.4.79 - 2027-01-01
 
 - Hosted free tier phases 2-4 (#544), demo/hosted mode only.

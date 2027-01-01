@@ -51,6 +51,10 @@ export const keys = {
   qualityAnnotationsPrefix: (wsId: QueryKeyId) => ['quality-annotations', wsId] as const,
   qualityOnlineEval: (wsId: QueryKeyId) => ['quality-online-eval', wsId] as const,
   qualityAlertRules: (wsId: QueryKeyId) => ['quality-alert-rules', wsId] as const,
+  qualityPairwise: (wsId: QueryKeyId) => ['quality-pairwise', wsId] as const,
+  qualityThreadEvals: (wsId: QueryKeyId) => ['quality-thread-evals', wsId] as const,
+  qualityScoreAnalytics: (wsId: QueryKeyId) => ['quality-score-analytics', wsId] as const,
+  qualityPromptExperiments: (wsId: QueryKeyId) => ['quality-prompt-experiments', wsId] as const,
   workspaceProviders: (wsId: QueryKeyId) => ['workspace-providers', wsId] as const,
   demoWorkspace: ['demo-workspace'] as const,
 

@@ -253,13 +253,36 @@ export default function RunDetail({
                       <span className="chip text-[10px]">trial #{res.trial_index}</span>
                     )}
                   </div>
-                  <span className={cn('chip text-[10px]', res.score >= 0.7 ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400')}>
-                    {Math.round(res.score * 100)}%
+                  <span className="flex items-center gap-1.5">
+                    <span className={cn('chip text-[10px]', res.score >= 0.7 ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400')}>
+                      judge {Math.round(res.score * 100)}%
+                    </span>
+                    {res.code_summary && (
+                      <span className={cn('chip text-[10px]', res.code_summary.all_passed ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400')}>
+                        code {res.code_summary.passed}/{res.code_summary.total}
+                      </span>
+                    )}
                   </span>
                 </div>
                 <p className="text-xs text-surface-400 mt-1.5 line-clamp-2">{res.input}</p>
                 <p className="text-xs text-surface-300 mt-1 line-clamp-2"><span className="text-surface-500">Output:</span> {res.actual_output}</p>
                 {res.judge_reasoning && <p className="text-[11px] text-surface-500 mt-1 italic line-clamp-2">{res.judge_reasoning}</p>}
+                {(res.code_evaluators || []).length > 0 && (
+                  <ul className="mt-1.5 space-y-0.5">
+                    {(res.code_evaluators || []).map((check, i) => (
+                      <li key={i} className={cn('text-[11px]', check.passed ? 'text-emerald-400' : 'text-red-400')}>
+                        {check.passed ? 'Pass' : 'Fail'}: code {check.type} - {check.detail}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {(res.duration_ms != null || res.cost_usd != null) && (
+                  <p className="text-[11px] text-surface-500 mt-1">
+                    {res.duration_ms != null ? `${Math.round(res.duration_ms)}ms` : ''}
+                    {res.duration_ms != null && res.cost_usd != null ? ' · ' : ''}
+                    {res.cost_usd != null ? formatCostUsd(res.cost_usd) : ''}
+                  </p>
+                )}
               </div>
             ))
           )}

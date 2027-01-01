@@ -66,6 +66,41 @@ describe('Quality Review Queue', () => {
           }],
         })
       }
+      if (url.endsWith('/quality/pairwise')) {
+        return Promise.resolve({ data: {
+          pairs: [{
+            agent_name: 'Support',
+            left: { run_id: 'run-a', input: 'Refund?', output: '30 days.' },
+            right: { run_id: 'run-b', input: 'Refund?', output: '30 days, electronics 14.' },
+          }],
+          preferences: [],
+        } })
+      }
+      if (url.endsWith('/quality/score-analytics')) {
+        return Promise.resolve({ data: { days: 30, agents: [{
+          agent_id: 'agent-1', agent_name: 'Support',
+          annotations_up: 3, annotations_down: 1, annotation_positive_rate: 0.75,
+          judge_average: 0.82, judge_count: 5, thread_average: 0.8, thread_count: 2,
+          pairwise_wins: 2, pairwise_losses: 1, pairwise_ties: 0,
+          series: [{ date: '2027-01-01', annotations_up: 3, annotations_down: 1, judge_average: 0.82, judge_count: 5 }],
+        }] } })
+      }
+      if (url.endsWith('/quality/thread-evals')) {
+        return Promise.resolve({ data: {
+          items: [{ session_id: 'chat-1', agent_name: 'Support', score: 0.8, run_count: 3, reasoning: 'Consistent.' }],
+          scored_count: 1, average_score: 0.8,
+        } })
+      }
+      if (url.endsWith('/quality/prompt-experiments')) {
+        return Promise.resolve({ data: [{
+          id: 'exp-1', prompt_id: 'prompt-1', prompt_name: 'Support tone',
+          agent_name: 'Support', suite_name: 'Tone dataset', pass_rate_delta: 50,
+          arms: {
+            production: { label: 'production', prompt_version: 1, pass_rate: 50, avg_score: 0.6, passed: 1, total: 2, total_cost_usd: 0.01 },
+            staging: { label: 'staging', prompt_version: 2, pass_rate: 100, avg_score: 0.9, passed: 2, total: 2, total_cost_usd: 0.02 },
+          },
+        }] })
+      }
       if (url.endsWith('/members')) {
         return Promise.resolve({ data: [{ user_id: 'user-1', username: 'testuser', role: 'owner' }] })
       }
@@ -129,6 +164,27 @@ describe('Quality Review Queue', () => {
     expect(screen.getByRole('button', { name: 'Enable' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /delete daily cost/i }))
     await waitFor(() => expect(screen.queryByText('Daily cost')).not.toBeInTheDocument())
+  })
+
+  it('shows pairwise, experiment, analytics and thread sections (#539)', async () => {
+    renderPage()
+    expect(await screen.findByText('Pairwise review')).toBeInTheDocument()
+    expect(await screen.findByText('30 days, electronics 14.')).toBeInTheDocument()
+    expect(await screen.findByText('Prompt experiments')).toBeInTheDocument()
+    expect(screen.getByText(/Pass rate 100% \(2\/2\)/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /promote staging v2/i })).toBeInTheDocument()
+    expect(await screen.findByText('Score analytics')).toBeInTheDocument()
+    expect(screen.getByText(/Annotations: 3 up, 1 down \(75% positive\)/)).toBeInTheDocument()
+    expect(await screen.findByText('Thread evals')).toBeInTheDocument()
+    expect(screen.getByText(/session, 3 turns: Consistent\./)).toBeInTheDocument()
+    const better = screen.getAllByRole('button', { name: /this one is better/i })
+    fireEvent.click(better[1])
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith(
+        '/workspaces/ws-1/quality/pairwise',
+        { left_run_id: 'run-a', right_run_id: 'run-b', winner: 'right', note: null },
+      )
+    })
   })
 
   it('guests see the sign-in reason, not write forms', async () => {

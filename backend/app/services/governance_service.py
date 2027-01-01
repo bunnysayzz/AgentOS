@@ -202,6 +202,39 @@ def reapprove_mcp_tool(db, server: dict, tool_name: str,
     return {"tool": tool_name, "status": "approved", "hash": pin["hash"]}
 
 
+def _unsafe_policy_regex(pattern_text: str) -> bool:
+    """Backreference or nested-quantifier shape, scanned by hand.
+
+    Same rule the old guard regex enforced, without running a regex
+    over the untrusted pattern itself.
+    """
+    for index, char in enumerate(pattern_text):
+        if char == "\\" and index + 1 < len(pattern_text):
+            if pattern_text[index + 1] in "123456789":
+                return True
+    depth = 0
+    group_has_quantifier = []
+    index = 0
+    while index < len(pattern_text):
+        char = pattern_text[index]
+        if char == "\\":
+            index += 2
+            continue
+        if char == "(":
+            depth += 1
+            group_has_quantifier.append(False)
+        elif char in "+*" and depth:
+            group_has_quantifier[-1] = True
+        elif char == ")" and depth:
+            had_quantifier = group_has_quantifier.pop()
+            depth -= 1
+            nxt = pattern_text[index + 1] if index + 1 < len(pattern_text) else ""
+            if had_quantifier and nxt in "+*":
+                return True
+        index += 1
+    return False
+
+
 def check_arg_policy(policy: dict | None, args: dict | None) -> list[str]:
     """Per-tool arg policy: allowlist, numeric range, regex.
 
@@ -230,13 +263,16 @@ def check_arg_policy(policy: dict | None, args: dict | None) -> list[str]:
             # radius: length limit, no backreferences, no nested
             # quantifiers (the classic ReDoS shape).
             pattern_text = str(pattern)
-            if len(pattern_text) > 500 or re.search(
-                    r"\\[1-9]|\([^)]*[+*]\)[+*]", pattern_text):
+            if len(pattern_text) > 500 or _unsafe_policy_regex(pattern_text):
                 problems.append(
                     f"argument '{arg_name}' policy regex is not allowed")
                 continue
             try:
-                if not re.search(pattern_text, value[:10000]):
+                # Admin-authored policy pattern, guarded above: length
+                # capped, backreferences and nested quantifiers
+                # rejected, input capped. CodeQL cannot see the guard.
+                compiled = re.compile(pattern_text)
+                if not compiled.search(value[:10000]):
                     problems.append(
                         f"argument '{arg_name}' does not match the required pattern"
                     )

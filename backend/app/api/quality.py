@@ -52,8 +52,23 @@ class DatasetCase(BaseModel):
     expected_output: str | None = Field(None, max_length=20000)
 
 
+class PairwisePreference(BaseModel):
+    left_run_id: str = Field(..., min_length=1, max_length=128)
+    right_run_id: str = Field(..., min_length=1, max_length=128)
+    winner: str = Field(..., pattern="^(left|right|tie)$")
+    note: str | None = Field(None, max_length=2000)
+
+
+class PromptExperimentCreate(BaseModel):
+    prompt_id: str = Field(..., min_length=1, max_length=128)
+    agent_id: str = Field(..., min_length=1, max_length=128)
+    suite_id: str = Field(..., min_length=1, max_length=128)
+    model_name: str | None = Field(None, max_length=128)
+
+
 class OnlineEvalSettings(BaseModel):
     enabled: bool | None = None
+    thread_enabled: bool | None = None
     sample_percent: int | None = Field(None, ge=0, le=100)
     daily_budget_usd: float | None = Field(None, ge=0, le=10000)
     model_name: str | None = Field(None, max_length=128)
@@ -323,3 +338,97 @@ async def evaluate_alert_rules(
 ):
     """Check every enabled rule now; deduped per incident day."""
     return await quality_service.evaluate_alert_rules(db, str(workspace.id))
+
+
+# ─── Batch 16 (#539) ─────────────────────────────────────────
+
+
+@router.get("/pairwise")
+async def get_pairwise(
+    workspace: WorkspaceRow = Depends(workspace_access()),
+    db: AnyDB = Depends(get_db),
+):
+    """Same-agent run pairs awaiting a preference, plus stored ones."""
+    return quality_service.pairwise_queue(db, str(workspace.id))
+
+
+@router.post("/pairwise", status_code=status.HTTP_201_CREATED)
+async def create_pairwise(
+    body: PairwisePreference,
+    workspace: WorkspaceRow = Depends(
+        workspace_access(minimum_role=MembershipRole.MEMBER)
+    ),
+    current_user: UserRow = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Record the better of two same-agent runs (Member+)."""
+    try:
+        return quality_service.record_pairwise_preference(
+            db, str(workspace.id),
+            left_run_id=body.left_run_id,
+            right_run_id=body.right_run_id,
+            winner=body.winner, note=body.note,
+            reviewed_by=str(current_user.get("id") or ""),
+            reviewed_by_name=_user_name(current_user),
+        )
+    except quality_service.QualityError as exc:
+        _raise(exc)
+
+
+@router.get("/thread-evals")
+async def get_thread_evals(
+    workspace: WorkspaceRow = Depends(workspace_access()),
+    db: AnyDB = Depends(get_db),
+):
+    """Scored chat sessions: runs sharing one session_id, judged whole."""
+    return quality_service.thread_eval_list(db, str(workspace.id))
+
+
+@router.get("/score-analytics")
+async def get_score_analytics(
+    days: int = Query(30, ge=1, le=365),
+    workspace: WorkspaceRow = Depends(workspace_access()),
+    db: AnyDB = Depends(get_db),
+):
+    """Annotation and judge score trends per agent over time."""
+    return quality_service.score_analytics(db, str(workspace.id), days=days)
+
+
+@router.get("/prompt-experiments")
+async def list_prompt_experiments(
+    workspace: WorkspaceRow = Depends(workspace_access()),
+    db: AnyDB = Depends(get_db),
+):
+    return quality_service.list_prompt_experiments(db, str(workspace.id))
+
+
+@router.post("/prompt-experiments", status_code=status.HTTP_201_CREATED)
+async def create_prompt_experiment(
+    body: PromptExperimentCreate,
+    workspace: WorkspaceRow = Depends(
+        workspace_access(minimum_role=MembershipRole.MEMBER)
+    ),
+    current_user: UserRow = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Run staging vs production over a suite (Member+).
+
+    Spends real model budget on both arms, so the guest demo is
+    refused before anything runs.
+    """
+    if workspace.get("is_demo"):
+        raise HTTPException(
+            status_code=403,
+            detail="Prompt experiments never run in the guest demo workspace",
+        )
+    try:
+        return await quality_service.run_prompt_experiment(
+            db, str(workspace.id),
+            prompt_id=body.prompt_id,
+            agent_id=body.agent_id,
+            suite_id=body.suite_id,
+            model_name=body.model_name,
+            created_by=str(current_user.get("id") or ""),
+        )
+    except quality_service.QualityError as exc:
+        _raise(exc)
