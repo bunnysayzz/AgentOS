@@ -271,8 +271,7 @@ def check_arg_policy(policy: dict | None, args: dict | None) -> list[str]:
                 # Admin-authored policy pattern, guarded above: length
                 # capped, backreferences and nested quantifiers
                 # rejected, input capped. CodeQL cannot see the guard.
-                # codeql[py/regex-injection]
-                compiled = re.compile(pattern_text)  # lgtm[py/polynomial-redos]
+                compiled = re.compile(pattern_text)
                 if not compiled.search(value[:10000]):
                     problems.append(
                         f"argument '{arg_name}' does not match the required pattern"
