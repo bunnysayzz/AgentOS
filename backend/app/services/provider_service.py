@@ -643,6 +643,7 @@ _ENV_KEY_ATTRS = {
     "mistral": "MISTRAL_API_KEY",
     "deepseek": "DEEPSEEK_API_KEY",
     "openrouter": "OPENROUTER_API_KEY",
+    "cloudflare": "CLOUDFLARE_API_TOKEN",
 }
 
 
@@ -662,6 +663,27 @@ def env_api_key_for_provider(provider) -> str | None:
         return None
     value = str(getattr(settings, attr, "") or "").strip()
     return value or None
+
+
+def env_base_url_for_provider(provider) -> str | None:
+    """The operator env base URL for a provider, when env declares one.
+
+    AgentRouter declares its proxy URL directly. Cloudflare Workers AI
+    builds its OpenAI-compatible URL from CLOUDFLARE_ACCOUNT_ID; the
+    metadata URL is only a placeholder template. Other providers use
+    their metadata base URL, so this returns None for them.
+    """
+    slug = provider.value if hasattr(provider, "value") else str(provider or "")
+    slug = slug.lower()
+    if slug == "agentrouter":
+        return str(getattr(settings, "AGENTROUTER_BASE_URL", "") or "").strip() or None
+    if slug == "cloudflare":
+        from app.services.provider_metadata import cloudflare_workers_ai_base_url
+
+        return cloudflare_workers_ai_base_url(
+            str(getattr(settings, "CLOUDFLARE_ACCOUNT_ID", "") or "")
+        )
+    return None
 
 
 def get_api_key_for_provider(provider_config: dict | None) -> str | None:

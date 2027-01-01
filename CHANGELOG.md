@@ -2,6 +2,16 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.82 - 2027-01-01
+
+- Cloudflare Workers AI env seed. Setting CLOUDFLARE_API_TOKEN plus
+  CLOUDFLARE_ACCOUNT_ID seeds the cloudflare provider with the
+  OpenAI-compatible base URL for that account and the Llama 3.1 8B
+  default model. Token without account id seeds nothing and says so.
+  An already configured provider is never overwritten, and a stored
+  placeholder account URL heals from env. The demo env-key fallback
+  uses the same account URL.
+
 ## v0.4.81 - 2027-01-01
 
 - Deep UI Jan 1 fixes (#548-#553, #498). Email Settings tab no

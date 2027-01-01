@@ -374,6 +374,22 @@ MODEL_PROVIDER_MAP: dict[str, str] = {
 
 # ─── Helper Functions ───────────────────────────────────────────────
 
+def cloudflare_workers_ai_base_url(account_id: str) -> str | None:
+    """OpenAI-compatible Workers AI base URL for one account.
+
+    The metadata base_url carries an {account_id} placeholder because
+    the account is per-deployment. Returns None without an account id
+    so callers skip seeding instead of storing the placeholder URL.
+    """
+    account = (account_id or "").strip()
+    if not account:
+        return None
+    return (
+        "https://api.cloudflare.com/client/v4/accounts/"
+        f"{account}/ai/v1"
+    )
+
+
 def get_provider_metadata(provider: str | LLMProvider) -> dict:
     """Get metadata for a provider, falling back to defaults."""
     key = provider.value if isinstance(provider, LLMProvider) else provider

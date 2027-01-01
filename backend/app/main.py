@@ -392,7 +392,10 @@ def _seed_agentrouter_sync() -> None:
     from app.core.enums import LLMProvider
     from app.schemas.mcp import ProviderConfigCreate
     from app.services import provider_service
-    from app.services.provider_metadata import get_provider_metadata
+    from app.services.provider_metadata import (
+        cloudflare_workers_ai_base_url,
+        get_provider_metadata,
+    )
 
     db = make_db()
     seeded = 0
@@ -420,6 +423,12 @@ def _seed_agentrouter_sync() -> None:
         (settings.DEEPINFRA_API_KEY, LLMProvider.DEEPINFRA, None, None),
         (settings.HUGGINGFACE_API_KEY, LLMProvider.HUGGINGFACE, None, None),
         (settings.OPENROUTER_API_KEY, LLMProvider.OPENROUTER, None, None),
+        (
+            settings.CLOUDFLARE_API_TOKEN,
+            LLMProvider.CLOUDFLARE,
+            cloudflare_workers_ai_base_url(settings.CLOUDFLARE_ACCOUNT_ID),
+            None,
+        ),
         (settings.NVIDIA_API_KEY, LLMProvider.NVIDIA_NIM, None, None),
         (settings.NOVITA_API_KEY, LLMProvider.NOVITA, None, None),
         (settings.SAMBANOVA_API_KEY, LLMProvider.SAMBANOVA, None, None),
@@ -493,6 +502,17 @@ def _seed_agentrouter_sync() -> None:
                 db, existing_enum, settings.AGENTROUTER_BASE_URL
             ):
                 print(f"🔧 Healed {slug} base URL from env vars")
+        # A Cloudflare row stored with the metadata placeholder URL can
+        # never work. Heal only that placeholder from the env account
+        # id; a real configured URL and the key stay untouched.
+        if slug == LLMProvider.CLOUDFLARE.value and "{account_id}" in str(
+            cfg.get("base_url") or ""
+        ):
+            cf_url = cloudflare_workers_ai_base_url(settings.CLOUDFLARE_ACCOUNT_ID)
+            if cf_url and provider_service.heal_provider_base_url(
+                db, existing_enum, cf_url
+            ):
+                print(f"🔧 Healed {slug} base URL from env vars")
         if provider_service.heal_retired_default_model(db, existing_enum):
             print(f"🔧 Healed {slug} retired default model")
 
@@ -512,6 +532,16 @@ def _seed_agentrouter_sync() -> None:
         # AgentRouter has no default proxy any more: without a base URL
         # the seeded config would point nowhere, so skip it and say so
         # instead of writing a broken provider row.
+        # Cloudflare metadata base_url is a placeholder template with
+        # {account_id} in it. Without the env account id the override
+        # is None and the placeholder must never be stored.
+        if provider_enum == LLMProvider.CLOUDFLARE and not base_url_override:
+            print(
+                "⚠️  CLOUDFLARE_API_TOKEN is set but CLOUDFLARE_ACCOUNT_ID "
+                "is not - skipping the Cloudflare seed. Set "
+                "CLOUDFLARE_ACCOUNT_ID to enable Workers AI."
+            )
+            continue
         if provider_enum == LLMProvider.AGENTROUTER and not base_url:
             print(
                 "⚠️  AGENTROUTER_API_KEY is set but AGENTROUTER_BASE_URL "

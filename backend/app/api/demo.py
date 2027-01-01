@@ -258,7 +258,6 @@ async def demo_chat(
         if env_key:
             byok_key = env_key
             try:
-                from app.core.config import settings as _settings
                 from app.schemas.mcp import ProviderConfigCreate
                 from app.services import provider_service as _ps
 
@@ -267,9 +266,7 @@ async def demo_chat(
                     ProviderConfigCreate(
                         provider=provider,
                         api_key=env_key,
-                        base_url=(
-                            _settings.AGENTROUTER_BASE_URL or None
-                        ) if provider == LLMProvider.AGENTROUTER else None,
+                        base_url=_ps.env_base_url_for_provider(provider),
                         default_model=str(agent.get("model_name") or "") or None,
                     ),
                 )
