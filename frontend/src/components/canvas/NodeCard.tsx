@@ -189,7 +189,10 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
             {detail}
           </p>
         )}
-        {showDetail && run && (
+        {/* Run status renders at every zoom (#550): fit can land
+            below 0.5x on a wide graph, and a failed node must still
+            say so there, not only via the ring. */}
+        {run && (
           <p
             className="text-[11px] truncate mt-0.5"
             data-testid={`node-run-${id}`}
