@@ -1517,7 +1517,7 @@ async def seed_demo_workspace(
 # deliberately not seeded as a connection; the catalog is already
 # guest readable and a fake connected row would invent credentials.
 
-DEMO_PRESETS_VERSION = 8
+DEMO_PRESETS_VERSION = 9
 
 # (workflow name, description, [(node id, node name, agent name, depends_on)])
 DEMO_EXTRA_WORKFLOWS: list[tuple[str, str, list[tuple[str, str, str, list[str]]]]] = [
@@ -2411,6 +2411,18 @@ async def _backfill_demo_presets(
             # has no key for: published but chat answered 503 provider
             # not configured. Point them at the demo provider, same
             # as the four presets (#498).
+            # Try samples heal here too (#560): on a fresh seed the
+            # starter pack installs after the guest-max backfill, so
+            # starter agents were created after samples were applied
+            # and opened guest chat with none.
+            samples = DEMO_TRY_SAMPLES.get(str(row.get("name") or ""))
+            if samples and (row.get("config") or {}).get("try_samples") != samples:
+                config = dict(row.get("config") or {})
+                config["try_samples"] = samples
+                row["config"] = config
+                row["updated_at"] = now_iso()
+                db.set(AGENTS, str(row["id"]), dict(row))
+                created.append(f"try-samples:{row.get('name')}")
             if row.get("model_provider") != "agentrouter":
                 row["model_provider"] = "agentrouter"
                 row["model_name"] = "deepseek/deepseek-v4-flash"
