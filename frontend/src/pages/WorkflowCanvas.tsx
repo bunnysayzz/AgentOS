@@ -102,6 +102,32 @@ export function afterLayoutSettles(cb: () => void): () => void {
  * the first node fully inside at every pane width. The minimap
  * variant also reserves its corner plus the attribution line
  * under it, so fitted nodes never land under either. */
+/** Lowest zoom the canvas allows (#550). The old 0.6 floor meant
+ * Fit View could not fit a wide graph at all: it centred the
+ * overflow, the trigger sat behind the palette, the right nodes
+ * behind the inspector, and zoom-out was already disabled. Fit has
+ * to be able to go as low as the graph needs; node labels already
+ * hide below 0.7x, so a fitted wide graph reads as a map, and
+ * zooming back in is one click. 0.15 fits a chain about four times
+ * the pane width; wider than that pans, with the trigger clamped
+ * inside the pane by fitViewToGraph. */
+export const CANVAS_MIN_ZOOM = 0.15
+export const CANVAS_FIT_MAX_ZOOM = 1.1
+
+/** The zoom Fit View needs for these bounds in this pane, clamped
+ * to the canvas range. Pure so the wide-graph case is unit tested
+ * instead of eyeballed (#550). */
+export function fitZoomForBounds(
+  bounds: { width: number; height: number },
+  pane: { width: number; height: number },
+  padding: { top: number; left: number; right: number; bottom: number },
+): number {
+  const availW = Math.max(1, pane.width - padding.left - padding.right)
+  const availH = Math.max(1, pane.height - padding.top - padding.bottom)
+  const zoom = Math.min(availW / Math.max(1, bounds.width), availH / Math.max(1, bounds.height))
+  return Math.min(CANVAS_FIT_MAX_ZOOM, Math.max(CANVAS_MIN_ZOOM, zoom))
+}
+
 export function canvasFitPadding(minimapOpen: boolean) {
   return minimapOpen
     ? { top: 48, left: 64, right: 212, bottom: 168 }
@@ -469,13 +495,12 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   // below once the new nodes have rendered and been measured, so
   // fitView measures the new graph, not the old one.
   const fitOnNextNodesRef = useRef(false)
-  // Fit floor is the manual 0.6x floor (#468): fitting a wide chain
-  // at ~0.45x showed every node but as unreadable flattened pills
-  // (detail hides below 0.5x). But fitView centres the overflow at
-  // that floor, which clipped the trigger behind the palette
-  // (#550), so after fitting, clamp the viewport left edge: the
-  // leftmost node always lands inside the pane, overflow pans
-  // right instead of hiding the start of the chain.
+  // Fit floor is CANVAS_MIN_ZOOM (#550): the old 0.6 floor could
+  // not fit a wide chain, so fitView centred the overflow and the
+  // trigger sat behind the palette. After fitting, still clamp the
+  // viewport left edge as a belt-and-braces guard: the leftmost
+  // node always lands inside the pane, overflow pans right instead
+  // of hiding the start of the chain.
   // Padding reserves the minimap corner only while it is open: it
   // starts closed, and reserving 196px for a hidden panel shrank
   // every fitted graph for nothing.
@@ -483,8 +508,8 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
     void reactFlow
       .fitView({
         padding: canvasFitPadding(minimapOpen),
-        maxZoom: 1.1,
-        minZoom: 0.6,
+        maxZoom: CANVAS_FIT_MAX_ZOOM,
+        minZoom: CANVAS_MIN_ZOOM,
       })
       .then(() => {
         const nodesNow = reactFlow.getNodes()
@@ -1701,21 +1726,22 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             // Empty canvas: cap fitView at 1x so the lone 180px trigger
             // renders at natural size, centered, with room around it.
             // Bare fitView zoomed it to the 2x cap (~360px wide).
-            // minZoom matches the 0.6x manual floor (#468): below it
-            // nodes are unreadable pills. Padding reserves the
-            // minimap corner only while the minimap is open.
+            // minZoom is CANVAS_MIN_ZOOM so the first fit can
+            // actually fit a wide graph (#550). Padding reserves
+            // the minimap corner only while the minimap is open.
             fitViewOptions={{
               padding: canvasFitPadding(minimapOpen),
-              maxZoom: isEmptyCanvas ? 1 : 1.1,
-              minZoom: 0.6,
+              maxZoom: isEmptyCanvas ? 1 : CANVAS_FIT_MAX_ZOOM,
+              minZoom: CANVAS_MIN_ZOOM,
             }}
             // V-P1-10: the flow follows the app theme instead of
             // hardcoding dark, so dots, edges, controls, and the
             // minimap match the light theme. V-P2-6: labels drop out
-            // below 0.7x and the floor is 0.6x, so nothing renders at
-            // an unreadable 5px.
+            // below 0.7x. The floor is CANVAS_MIN_ZOOM (#550) so
+            // Fit View and zoom-out can reach a whole wide graph;
+            // below 0.7x it reads as a map, not as 5px text.
             colorMode={theme}
-            minZoom={0.6}
+            minZoom={CANVAS_MIN_ZOOM}
             proOptions={{ hideAttribution: false }}
           >
             <Background
@@ -1724,7 +1750,14 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
               size={1}
               color={theme === 'light' ? '#d4d4d8' : '#262626'}
             />
-            <Controls position="bottom-left" />
+            <Controls
+              position="bottom-left"
+              // The stock fit button calls fitView with no padding
+              // and no left clamp, which put the trigger behind
+              // the palette on wide graphs (#550). Route it
+              // through the same fit as open/template/tidy.
+              onFitView={fitViewToGraph}
+            />
             {minimapOpen && (
             <MiniMap
               position="bottom-right"

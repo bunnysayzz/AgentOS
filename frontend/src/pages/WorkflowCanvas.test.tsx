@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
-import WorkflowCanvas, { afterLayoutSettles, allNodesMeasured, canvasFitPadding, canvasRunErrorMessage, paletteAddPosition } from './WorkflowCanvas'
+import WorkflowCanvas, { afterLayoutSettles, allNodesMeasured, CANVAS_MIN_ZOOM, canvasFitPadding, canvasRunErrorMessage, fitZoomForBounds, paletteAddPosition } from './WorkflowCanvas'
 import { jsonFieldPlaceholder } from '@/components/canvas/NodeInspector'
 import { workflowRunErrorMessage } from './WorkflowDetail'
 import ConfirmDialog from '@/components/ConfirmDialog'
@@ -728,6 +728,20 @@ describe('canvas fit on open (#535)', () => {
     // Minimap corner plus attribution stay clear of fitted nodes.
     expect(canvasFitPadding(true).right).toBeGreaterThan(168)
     expect(canvasFitPadding(true).bottom).toBeGreaterThan(112)
+  })
+
+  it('fit zoom can go below the old 0.6 floor so wide graphs fit (#550)', () => {
+    // A wide chain: 2400px of graph in an 1100px pane. At the old
+    // 0.6 floor it overflowed both sides; fit must land near 0.4.
+    const padding = canvasFitPadding(false)
+    const zoom = fitZoomForBounds({ width: 2400, height: 300 }, { width: 1100, height: 700 }, padding)
+    expect(zoom).toBeLessThan(0.6)
+    expect(2400 * zoom).toBeLessThanOrEqual(1100 - padding.left - padding.right + 1)
+    expect(CANVAS_MIN_ZOOM).toBeLessThanOrEqual(zoom)
+    // Small graphs still cap at the fit max, never zoom to fill.
+    expect(fitZoomForBounds({ width: 200, height: 100 }, { width: 1100, height: 700 }, padding)).toBe(1.1)
+    // Absurdly wide graphs stop at the floor instead of vanishing.
+    expect(fitZoomForBounds({ width: 20000, height: 300 }, { width: 1100, height: 700 }, padding)).toBe(CANVAS_MIN_ZOOM)
   })
 
   it('waits for measured nodes before fitting', () => {

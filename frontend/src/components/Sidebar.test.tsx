@@ -468,6 +468,24 @@ describe('Sidebar brand link', () => {
     expect(screen.getByTestId('sidebar-nav').contains(box)).toBe(false)
   })
 
+  it('nav bottom padding clears the pinned footer, fade cues more below (#549)', async () => {
+    renderSidebar()
+    const nav = await screen.findByTestId('sidebar-nav')
+    // Last rows can scroll clear of the pinned footer/guest box.
+    expect(nav.className).toContain('pb-10')
+    expect(nav.className).toContain('[scroll-padding-bottom:2.5rem]')
+    // jsdom has no layout: fake an overflowing nav, then scroll.
+    Object.defineProperty(nav, 'scrollHeight', { value: 1200, configurable: true })
+    Object.defineProperty(nav, 'clientHeight', { value: 500, configurable: true })
+    nav.scrollTop = 0
+    fireEvent.scroll(nav)
+    expect(await screen.findByTestId('sidebar-nav-more-below')).toBeInTheDocument()
+    // Scrolled to the end, the cue goes away.
+    nav.scrollTop = 700
+    fireEvent.scroll(nav)
+    expect(screen.queryByTestId('sidebar-nav-more-below')).not.toBeInTheDocument()
+  })
+
   it('restores the nav scroll position after a remount (#519)', async () => {
     const first = renderSidebar()
     const agents = await screen.findByRole('link', { name: 'Agents' })

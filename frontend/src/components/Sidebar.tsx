@@ -481,6 +481,11 @@ export default function Sidebar() {
   // labels, and the offset survived reloads. The header and footer
   // are fixed flex rows; the nav between them is the one scroller.
   const navRef = useRef<HTMLElement | null>(null)
+  // More-below fade (#549): the clipped next row at the fold read
+  // as covered by the pinned footer, with no cue it scrolls. A
+  // gradient at the nav's bottom edge says "more below" without
+  // covering a label the way the old pill did (#526).
+  const [navMoreBelow, setNavMoreBelow] = useState(false)
   useEffect(() => {
     const nav = navRef.current
     if (nav && savedNavScrollTop > 0) nav.scrollTop = savedNavScrollTop
@@ -517,10 +522,16 @@ export default function Sidebar() {
     if (!nav) return
     const update = () => {
       savedNavScrollTop = nav.scrollTop
+      setNavMoreBelow(nav.scrollHeight - nav.scrollTop - nav.clientHeight > 4)
     }
+    update()
     nav.addEventListener('scroll', update, { passive: true })
-    return () => nav.removeEventListener('scroll', update)
-  }, [])
+    window.addEventListener('resize', update)
+    return () => {
+      nav.removeEventListener('scroll', update)
+      window.removeEventListener('resize', update)
+    }
+  }, [location.pathname])
 
   useEffect(() => {
     if (!mobileSidebarOpen) return
@@ -629,7 +640,7 @@ export default function Sidebar() {
             the approvals badge appears), and browser scroll
             anchoring answered by shifting scrollTop, so the nav
             jumped between pages. Position is ours to keep. */}
-        <nav ref={navRef} aria-label="Main" data-testid="sidebar-nav" className="sidebar-nav flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain py-3 px-2 pb-6 space-y-4 [scrollbar-gutter:stable] [overflow-anchor:none] [scrollbar-width:thin]">
+        <nav ref={navRef} aria-label="Main" data-testid="sidebar-nav" className="sidebar-nav flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain py-3 px-2 pb-10 space-y-4 [scroll-padding-bottom:2.5rem] [scrollbar-gutter:stable] [overflow-anchor:none] [scrollbar-width:thin]">
           {shownSections.map((section) => (
             <div key={section.label}>
               {/* Label stays in the DOM when collapsed, just
@@ -672,6 +683,13 @@ export default function Sidebar() {
             </div>
           )}
         </nav>
+        {navMoreBelow && (
+          <div
+            aria-hidden="true"
+            data-testid="sidebar-nav-more-below"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[var(--sidebar-bg)] to-transparent"
+          />
+        )}
         </div>
 
         {/* Footer: a plain flex row after the scrolling nav, never

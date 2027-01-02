@@ -139,6 +139,9 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
       )}
       data-testid={`canvas-node-${id}`}
       data-run-status={run?.status || undefined}
+      // Detail hides below 0.5x zoom (#550 fit can go to 0.15x);
+      // the hover title keeps the bound agent/tool readable there.
+      title={showDetail ? undefined : detail}
       // V-P1-3: a switch card grows with its case count so the output
       // handles sit a fixed 28px apart instead of crowding on a
       // percentage spread across a fixed 59px card. (handles + 1) rows
@@ -186,7 +189,10 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
             {detail}
           </p>
         )}
-        {showDetail && run && (
+        {/* Run status renders at every zoom (#550): fit can land
+            below 0.5x on a wide graph, and a failed node must still
+            say so there, not only via the ring. */}
+        {run && (
           <p
             className="text-[11px] truncate mt-0.5"
             data-testid={`node-run-${id}`}

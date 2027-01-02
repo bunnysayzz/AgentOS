@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
-import DemoChat from './DemoChat'
+import DemoChat, { suggestionsForAgent } from './DemoChat'
 
 vi.mock('@/services/demo', () => ({
   demoChat: vi.fn(),
@@ -59,7 +59,7 @@ describe('DemoChat', () => {
     ;(demoChat as any).mockResolvedValue({
       choices: [{ message: { content: 'Hello back, guest!' } }],
       run_id: '12345678-aaaa-bbbb-cccc-dddddddddddd',
-      usage: { prompt_tokens: 700, completion_tokens: 129, total_tokens: 829 },
+      usage: { prompt_tokens: 700, completion_tokens: 129, total_tokens: 829, duration_ms: 2400 },
       cost_usd: 0.000412,
     })
     const onRunComplete = vi.fn()
@@ -73,7 +73,7 @@ describe('DemoChat', () => {
     const usage = await screen.findByTestId('demo-chat-usage')
     // Exact text (#432): substring asserts let 'completedReceipt'
     // ship with the missing space.
-    expect(usage.textContent).toBe('completed Receipt · 829 tokens · $0.000412 · run 12345678')
+    expect(usage.textContent).toBe('completed Receipt · 2.4 s · 829 tokens · $0.000412 · run 12345678')
     expect(onRunComplete).toHaveBeenCalledTimes(1)
   })
 
@@ -156,6 +156,49 @@ describe('DemoChat', () => {
     await user.type(input, 'hello{enter}')
 
     expect(await screen.findByText(/4 left this minute/i)).toBeInTheDocument()
+  })
+
+  it('quota header decrements after each message (#560)', async () => {
+    ;(demoChat as any)
+      .mockResolvedValueOnce({
+        choices: [{ message: { content: 'one' } }],
+        remainingMinute: 1,
+        remainingHour: 9,
+      })
+      .mockResolvedValueOnce({
+        choices: [{ message: { content: 'two' } }],
+        remainingMinute: 0,
+        remainingHour: 8,
+      })
+    const user = userEvent.setup()
+    renderChat()
+    const input = screen.getByPlaceholderText('Message Support Hero…')
+    await user.type(input, 'first{enter}')
+    expect(await screen.findByText(/1 left this minute · 9 left this hour/i)).toBeInTheDocument()
+    await user.type(input, 'second{enter}')
+    expect(await screen.findByText(/0 left this minute · 8 left this hour/i)).toBeInTheDocument()
+  })
+
+  it('suggestions match the agent, order question only for support (#560)', () => {
+    const writing = suggestionsForAgent({ name: 'Writing Starter', description: 'Drafts and rewrites', try_samples: [] })
+    expect(writing.join(' ')).not.toContain('ORD-1234')
+    expect(writing[0]).toMatch(/launch post/i)
+    const support = suggestionsForAgent({ name: 'Support Hero', description: null, try_samples: [] })
+    expect(support[0]).toContain('ORD-1234')
+    const seeded = suggestionsForAgent({ name: 'Writing Starter', description: null, try_samples: ['Seeded sample'] })
+    expect(seeded).toEqual(['Seeded sample'])
+    const generic = suggestionsForAgent({ name: 'Helper', description: null })
+    expect(generic.join(' ')).not.toContain('ORD-1234')
+  })
+
+  it('writing agent chat opens with writing suggestions, not order status (#560)', () => {
+    render(
+      <MemoryRouter>
+        <DemoChat agent={{ ...AGENT, name: 'Writing Starter' }} onClose={() => {}} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('button', { name: /launch post/i })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /ORD-1234/ })).not.toBeInTheDocument()
   })
 
   it('locks body scroll and contains overscroll while open', () => {

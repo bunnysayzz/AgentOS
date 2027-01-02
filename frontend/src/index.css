@@ -523,10 +523,12 @@
 
   /* ─── Sidebar - grey in light, near-black in dark ─────── */
   .app-sidebar {
+    --sidebar-bg: hsl(var(--surface-900));
     background: hsl(var(--surface-900) / 0.95);
   }
 
   :root.light .app-sidebar {
+    --sidebar-bg: #f5f5f7;
     background: #f5f5f7;
   }
 
