@@ -628,3 +628,27 @@ def test_try_samples_cover_starter_agents():
         assert demo_service.DEMO_TRY_SAMPLES[name], name
     assert "ORD-1234" not in " ".join(demo_service.DEMO_TRY_SAMPLES["Writing Starter"])
     assert "ORD-1234" in " ".join(demo_service.DEMO_TRY_SAMPLES["Support Starter"])
+
+
+async def test_starter_agent_try_samples_heal_on_backfill(db_session):
+    """#560 follow-up: starter agents created after the guest-max
+    backfill (fresh seed order) still get their try samples."""
+    from app.core.collections import AGENTS
+    from app.services import demo_service
+
+    ws = await demo_service.seed_public_demo_workspace(db_session)
+    db_session.set(AGENTS, "starter-writing", {
+        "id": "starter-writing",
+        "workspace_id": str(ws["id"]),
+        "name": "Writing Starter",
+        "description": "Drafts",
+        "status": "active",
+        "published": False,
+        "model_provider": "agentrouter",
+        "model_name": "deepseek/deepseek-v4-flash",
+        "config": {"starter_pack": "starter-pack-v1"},
+    })
+    await demo_service._backfill_demo_presets(db_session, ws, force=True)
+    row = db_session.get(AGENTS, "starter-writing")
+    assert row["config"]["try_samples"] == demo_service.DEMO_TRY_SAMPLES["Writing Starter"]
+    assert row["published"] is True
