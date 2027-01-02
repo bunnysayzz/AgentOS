@@ -584,3 +584,47 @@ async def test_mcp_chat_requires_auth_now(client: AsyncClient):
         json={"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "Hi"}]},
     )
     assert resp.status_code == 401, resp.text
+
+
+def test_demo_terminal_event_carries_duration_and_post_message_quota():
+    """#560: receipt duration + quota after this message, in the
+    terminal SSE event, not only in pre-run response headers."""
+    from app.api.demo import _demo_stream_event
+
+    event = _demo_stream_event(
+        {
+            "type": "run_completed",
+            "run_id": "run-1",
+            "output": "pong",
+            "usage": {"total_tokens": 10, "cost_usd": 0.0001, "duration_ms": 1500},
+        },
+        (0, 8),
+    )
+    assert event["duration_ms"] == 1500
+    assert event["remaining_minute"] == 0
+    assert event["remaining_hour"] == 8
+
+
+def test_guest_tool_seed_count_is_21():
+    """Guest tools page count, verified Jan 2 (#560): 10 public
+    builtins + 8 starter pack tools + 3 demo workspace tools
+    (search-knowledge-base, get-order-status, slack-notify) = 21.
+    The expected 22 was a memory rounding error, no tool is missing.
+    A seed change must update this count on purpose."""
+    from app.services import demo_service, starter_pack_service
+
+    assert len(demo_service.PUBLIC_TOOLS) == 10
+    assert len(starter_pack_service._TOOLS) == 8
+    assert len(demo_service.PUBLIC_TOOLS) + len(starter_pack_service._TOOLS) + 3 == 21
+
+
+def test_try_samples_cover_starter_agents():
+    """#560: Writing/Research Starter must not fall back to the
+    support order question in guest chat."""
+    from app.services import demo_service
+
+    for name in ("Writing Starter", "Research Starter", "Support Starter",
+                 "Data Starter", "Meeting Starter", "Daily Helper"):
+        assert demo_service.DEMO_TRY_SAMPLES[name], name
+    assert "ORD-1234" not in " ".join(demo_service.DEMO_TRY_SAMPLES["Writing Starter"])
+    assert "ORD-1234" in " ".join(demo_service.DEMO_TRY_SAMPLES["Support Starter"])

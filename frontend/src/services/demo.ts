@@ -53,8 +53,9 @@ export interface DemoChatMessage {
 export interface DemoChatResult {
   choices: { message: { content: string } }[]
   run_id?: string | null
-  usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }
+  usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; duration_ms?: number | null }
   cost_usd?: number
+  duration_ms?: number | null
   remainingMinute?: number
   remainingHour?: number
   status?: string
@@ -81,11 +82,20 @@ export async function demoChat(
     err.response = { status: 0, data: { detail: err.message } }
     throw err
   }
-  const remainingMinute = Number(resp.headers?.get('x-demo-chat-remaining-minute'))
-  const remainingHour = Number(resp.headers?.get('x-demo-chat-remaining-hour'))
+  // Number(null) is 0, so a missing header used to read as "0 left".
+  // Parse only a present header; the terminal event below carries
+  // the post-message counts and wins over these (#560).
+  const headerCount = (name: string) => {
+    const raw = resp.headers?.get(name)
+    if (raw == null || raw.trim() === '') return undefined
+    const n = Number(raw)
+    return Number.isFinite(n) ? n : undefined
+  }
+  const remainingMinute = headerCount('x-demo-chat-remaining-minute')
+  const remainingHour = headerCount('x-demo-chat-remaining-hour')
   const remaining = {
-    ...(Number.isFinite(remainingMinute) ? { remainingMinute } : {}),
-    ...(Number.isFinite(remainingHour) ? { remainingHour } : {}),
+    ...(remainingMinute != null ? { remainingMinute } : {}),
+    ...(remainingHour != null ? { remainingHour } : {}),
   }
   if (!resp.ok || !resp.body) {
     let detail: string | undefined
@@ -108,7 +118,10 @@ export async function demoChat(
     output?: string
     status?: string
     error?: string
-    usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; cost_usd?: number }
+    usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; cost_usd?: number; duration_ms?: number | null }
+    duration_ms?: number | null
+    remaining_minute?: number
+    remaining_hour?: number
   }
   let terminal: StreamEvent | null = null
   for (;;) {
@@ -153,11 +166,18 @@ export async function demoChat(
       prompt_tokens: usage.prompt_tokens,
       completion_tokens: usage.completion_tokens,
       total_tokens: usage.total_tokens,
+      duration_ms: usage.duration_ms ?? terminal.duration_ms,
     },
     cost_usd: usage.cost_usd,
+    duration_ms: terminal.duration_ms ?? usage.duration_ms,
     status: terminal.status || (terminal.type === 'run_completed' ? 'completed' : 'failed'),
     error: terminal.error,
     ...remaining,
+    // Post-message quota from the terminal event beats the response
+    // headers, which are set before the run and can be stripped or
+    // stale by the time the reply lands (#560).
+    ...(terminal.remaining_minute != null ? { remainingMinute: terminal.remaining_minute } : {}),
+    ...(terminal.remaining_hour != null ? { remainingHour: terminal.remaining_hour } : {}),
   }
 }
 

@@ -16,6 +16,7 @@ import {
 } from '@/components/Icons'
 import { apiErrorDetail, apiErrorStatus, isAbortOrTimeoutError } from '../utils/apiError'
 import { formatCostUsd } from '../utils/cost'
+import { formatDurationMs } from '../utils/duration'
 
 /** Guest chat with one published demo agent (P1: capped demo-provider chat).
 
@@ -35,26 +36,95 @@ import { formatCostUsd } from '../utils/cost'
 const BYOK_STORAGE_KEY = 'demo-byok-key'
 const draftKey = (agentId: string) => `demo-chat-draft:${agentId}`
 
-const SUGGESTIONS = [
-  'Where is my order ORD-1234, and what is your refund policy?',
+const GENERIC_SUGGESTIONS = [
   'What can you help with?',
   'Give me an example task you can do',
   'Summarize what you are set up for',
 ]
 
+/** Starter prompts that match the agent (#560). Seeded try_samples
+ * win; without them the agent name and description pick a set, so a
+ * writing agent never opens with an order-status question. Only
+ * support agents get the ORD-1234 sample, because the demo workspace
+ * seeds that order for them. */
+export function suggestionsForAgent(agent: Pick<DemoAgent, 'name' | 'description' | 'try_samples'>): string[] {
+  if (agent.try_samples?.length) return agent.try_samples
+  const hay = `${agent.name} ${agent.description || ''}`.toLowerCase()
+  if (/support|order|refund|customer/.test(hay)) {
+    return [
+      'Where is my order ORD-1234, and what is your refund policy?',
+      'My keyboard arrived damaged. What happens next?',
+      ...GENERIC_SUGGESTIONS.slice(0, 1),
+    ]
+  }
+  if (/writ|content|copy|blog|post/.test(hay)) {
+    return [
+      'Write a short launch post for a support agent.',
+      'Rewrite this in plain words: Our solution leverages synergies.',
+      'Give me three headline options for a product update.',
+    ]
+  }
+  if (/code|review|dev|debug|sql/.test(hay)) {
+    return [
+      'Review this diff: def add(a,b): return a-b',
+      'Explain what a race condition is, with a small example.',
+      'Write a Python function that dedupes a list, order kept.',
+    ]
+  }
+  if (/research|analyst|fact/.test(hay)) {
+    return [
+      'Research agent frameworks and cite every claim.',
+      'Compare two ways to evaluate an AI agent.',
+      ...GENERIC_SUGGESTIONS.slice(0, 1),
+    ]
+  }
+  if (/data|number|statistic/.test(hay)) {
+    return [
+      'Summarize orders by city: Delhi 120, Mumbai 80, Delhi 30',
+      'What is 18 percent of 250?',
+      ...GENERIC_SUGGESTIONS.slice(0, 1),
+    ]
+  }
+  if (/translat/.test(hay)) {
+    return [
+      'Translate to Hindi: Your order has shipped.',
+      'Translate to Spanish: The meeting moved to Friday.',
+      ...GENERIC_SUGGESTIONS.slice(0, 1),
+    ]
+  }
+  if (/meeting|notes|action/.test(hay)) {
+    return [
+      'Notes: Priya owns launch by Friday. Budget approved. Make actions.',
+      'Turn these notes into decisions and owners.',
+      ...GENERIC_SUGGESTIONS.slice(0, 1),
+    ]
+  }
+  if (/sales|outreach|email/.test(hay)) {
+    return [
+      'Draft a short outreach email for a support team lead.',
+      'Write a follow-up after no reply in a week.',
+      ...GENERIC_SUGGESTIONS.slice(0, 1),
+    ]
+  }
+  return GENERIC_SUGGESTIONS
+}
+
 type ChatMessage = DemoChatMessage & {
   runId?: string | null
   totalTokens?: number
   costUsd?: number
+  durationMs?: number | null
   status?: string
 }
 
 /** Receipt line shared by completed, stopped and failed runs (#466):
  * a run that spent tokens must say so in the chat, not only on the
  * dashboard later. */
-function receiptText(status: string, m: { runId?: string | null; totalTokens?: number; costUsd?: number }): string {
+function receiptText(status: string, m: { runId?: string | null; totalTokens?: number; costUsd?: number; durationMs?: number | null }): string {
   let text = status
-  if (m.totalTokens != null || m.costUsd != null || m.runId) text += ' Receipt'
+  if (m.totalTokens != null || m.costUsd != null || m.durationMs != null || m.runId) text += ' Receipt'
+  // Same order as the signed-in receipt: duration, tokens, cost, run.
+  if (m.durationMs != null) text += ` · ${formatDurationMs(m.durationMs)}`
   if (m.totalTokens != null) text += ` · ${m.totalTokens.toLocaleString()} tokens`
   if (m.costUsd != null) text += ` · ${formatCostUsd(m.costUsd)}`
   if (m.runId) text += ` · run ${m.runId.slice(0, 8)}`
@@ -105,7 +175,7 @@ export default function DemoChat({
   // Live streamed partial + the run it belongs to (#466): Stop keeps
   // the partial as a stopped bubble with its run receipt.
   const [partial, setPartial] = useState('')
-  const [lastReceipt, setLastReceipt] = useState<{ status: string; runId?: string | null; totalTokens?: number; costUsd?: number } | null>(null)
+  const [lastReceipt, setLastReceipt] = useState<{ status: string; runId?: string | null; totalTokens?: number; costUsd?: number; durationMs?: number | null } | null>(null)
   const runIdRef = useRef<string | null>(null)
   const partialRef = useRef('')
   const [pinned, setPinned] = useState(true)
@@ -188,6 +258,7 @@ export default function DemoChat({
         runId: data.run_id ?? runIdRef.current,
         totalTokens: data.usage?.total_tokens,
         costUsd: data.cost_usd,
+        durationMs: data.duration_ms ?? data.usage?.duration_ms,
       }
       if (data.remainingMinute != null || data.remainingHour != null) {
         setRemaining({ minute: data.remainingMinute, hour: data.remainingHour })
@@ -456,7 +527,7 @@ export default function DemoChat({
                 cannot change anything, and the conversation is not saved.
               </p>
               <div className="flex flex-wrap justify-center gap-2 mt-4">
-                {(agent.try_samples?.length ? agent.try_samples : SUGGESTIONS).map((s) => (
+                {suggestionsForAgent(agent).map((s) => (
                   <button
                     key={s}
                     type="button"

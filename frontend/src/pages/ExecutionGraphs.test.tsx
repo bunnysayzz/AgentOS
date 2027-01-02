@@ -104,7 +104,7 @@ describe('ExecutionGraphs back link', () => {
     const flow = await screen.findByText('My Flow')
     expect(api.get).toHaveBeenCalledWith('/workspaces/ws-1/executions', { params: { page_size: 50 } })
     expect(flow).toHaveAttribute('title', 'My Flow')
-    expect(screen.getByText(/3 newest workflow, agent, team and orchestrator runs/)).toBeInTheDocument()
+    expect(screen.getByText(/3 most recent runs across workflows, agents, teams and orchestrators/)).toBeInTheDocument()
   })
 
   it('clicking a run loads its trace, with no workflow back link', async () => {

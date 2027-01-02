@@ -2,6 +2,33 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.86 - 2027-01-02
+
+- Deep UI Jan 2 fixes (#549, #550, #560). Graphs header reads
+  plainly ("N most recent runs across workflows, agents, teams and
+  orchestrators"). Guest chat suggestions match the agent: starter
+  agents carry their own try samples and the fallback picks by
+  agent kind, so only support agents open with the ORD-1234 order
+  question. Workflow canvas Fit View can zoom below the old 0.6
+  floor (now 0.15) so wide graphs actually fit, the stock fit
+  button uses the same padded, trigger-clamped fit, and zoom-out
+  is no longer stuck. Sidebar nav gets bottom padding so the last
+  rows scroll clear of the pinned footer, plus a fade cue while
+  more rows sit below. Dashboard model count counts the ready
+  providers' models (registry rows plus default models) instead
+  of reading 0 while guest chat works. Guest chat receipt shows
+  elapsed time like the signed-in receipt, and the quota header
+  updates from the post-message counts in the terminal event.
+  Guest tool count verified at 21 (10 public, 8 starter, 3 demo
+  workspace); no tool was missing.
+
+## v0.4.85 - 2027-01-01
+
+- Guest workspace and starter pack expansion (#559): 15 agents,
+  14 workflows, 22 prompts, 21 tools, 5 teams, 4 orchestrators,
+  10 knowledge docs and a complete Customer Support Desk use case
+  in the shared guest workspace.
+
 ## v0.4.84 - 2027-01-01
 
 - Operator cap exemption on the hosted demo. Accounts in

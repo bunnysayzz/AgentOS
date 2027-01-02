@@ -54,6 +54,36 @@ def _provider_ready(config: dict) -> bool:
         return False
 
 
+def _available_model_count(models: list[dict], provider_configs: list[dict]) -> int:
+    """Models a user can actually run, for the dashboard card (#560).
+
+    The registry alone said 0 on the demo while guest chat worked:
+    the demo provider (Cloudflare/agentrouter) has no canonical
+    registry rows, so "1 provider / 0 models available" contradicted
+    the working chat next to it. Count registry models belonging to
+    ready providers, plus each ready provider's default model when
+    the registry does not list it. A ready provider always serves at
+    least the model its agents name, so the count never reads 0
+    while a provider is ready. With no ready provider the catalog
+    size is returned, which the card words as needing a key.
+    Count only: no model names leave the server for guests.
+    """
+    ready = [c for c in provider_configs if _provider_ready(c)]
+    if not ready:
+        return len(models)
+    ready_providers = {str(c.get("provider") or "") for c in ready}
+    counted = {
+        (str(m.get("provider") or ""), str(m.get("model_name") or ""))
+        for m in models
+        if str(m.get("provider") or "") in ready_providers
+    }
+    for config in ready:
+        default = str(config.get("default_model") or "").strip()
+        if default:
+            counted.add((str(config.get("provider") or ""), default))
+    return max(len(counted), len(ready))
+
+
 async def get_dashboard_stats(
     db: AnyDB,
     user: dict | None,
@@ -147,7 +177,7 @@ async def _compute_dashboard_stats(
         return {
             "workspaces": [{"id": ws_id, "name": demo.get("name"), "role": "guest"}],
             "workspace_count": 1,
-            "model_count": len(models),
+            "model_count": _available_model_count(models, provider_configs),
             "call_count": demo_call_count,
             "failed_call_count": demo_failed_calls,
             "total_tokens": demo_tokens,
@@ -237,7 +267,7 @@ async def _compute_dashboard_stats(
     models, keys, provider_configs, *ws_results = await _run_concurrent(*stats_tasks)
     ws_stats = ws_results[0] if ws_results else None
 
-    model_count = len(models)
+    model_count = _available_model_count(models, provider_configs)
     key_count = len(keys)
     configured_providers = sum(1 for c in provider_configs if _provider_ready(c))
 

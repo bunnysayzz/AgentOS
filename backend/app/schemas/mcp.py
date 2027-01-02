@@ -49,6 +49,9 @@ class ChatCompletionResponse(BaseModel):
     # and judge calls keep it so their results link to a trace; the
     # id is the chatcmpl id's run, not the call id.
     run_id: str | None = None
+    # Wall time of the run, for the chat receipt (#560). None when
+    # the serving path did not time it.
+    duration_ms: int | None = None
 
 
 # ─── MCP server tools (live, from the server object) ──────────

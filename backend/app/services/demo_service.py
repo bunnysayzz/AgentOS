@@ -1517,7 +1517,7 @@ async def seed_demo_workspace(
 # deliberately not seeded as a connection; the catalog is already
 # guest readable and a fake connected row would invent credentials.
 
-DEMO_PRESETS_VERSION = 7
+DEMO_PRESETS_VERSION = 8
 
 # (workflow name, description, [(node id, node name, agent name, depends_on)])
 DEMO_EXTRA_WORKFLOWS: list[tuple[str, str, list[tuple[str, str, str, list[str]]]]] = [
@@ -2475,6 +2475,29 @@ DEMO_TRY_SAMPLES: dict[str, list[str]] = {
         "Notes: Priya owns launch by Friday. Budget approved. Make actions."
     ],
     "Sales Assistant": ["Draft a short outreach email for a support team lead."],
+    # Starter pack agents (#560): without samples the guest chat
+    # fell back to a support order question for every agent, so
+    # Writing Starter opened asking about ORD-1234.
+    "Writing Starter": [
+        "Write a short launch post for a support agent.",
+        "Rewrite this in plain words: Our solution leverages synergies.",
+    ],
+    "Research Starter": [
+        "Research agent frameworks and cite every claim.",
+        "Compare two ways to evaluate an AI agent.",
+    ],
+    "Support Starter": [
+        "Where is my order ORD-1234 and what is your refund policy?",
+        "My keyboard arrived damaged. What happens next?",
+    ],
+    "Data Starter": [
+        "Summarize orders by city: Delhi 120, Mumbai 80, Delhi 30",
+        "What is 18 percent of 250?",
+    ],
+    "Meeting Starter": [
+        "Notes: Priya owns launch by Friday. Budget approved. Make actions.",
+    ],
+    "Brief Writer": ["Write a one paragraph brief from these notes."],
 }
 
 _DEMO_MAX_AGENTS = [

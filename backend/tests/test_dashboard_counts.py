@@ -388,3 +388,26 @@ async def test_provider_without_key_does_not_count_as_configured(db_session):
     )
     assert stats["configured_providers"] == 0
     assert stats["key_count"] == 0
+
+
+def test_available_model_count_never_zero_with_ready_provider(monkeypatch):
+    """#560: demo showed 1 provider / 0 models while chat worked,
+    because the demo provider has no registry rows. The count is
+    registry models of ready providers plus their default models."""
+    from app.services import dashboard_service
+
+    monkeypatch.setattr(
+        dashboard_service, "_provider_ready", lambda c: bool(c.get("ready"))
+    )
+    ready = {"provider": "cloudflare", "default_model": "@cf/meta/llama-3.1-8b-instruct", "ready": True}
+    # No registry rows at all: the default model still counts.
+    assert dashboard_service._available_model_count([], [ready]) == 1
+    # Registry rows for other providers do not inflate the count.
+    models = [
+        {"provider": "openai", "model_name": "gpt-4o"},
+        {"provider": "cloudflare", "model_name": "@cf/meta/llama-3.1-8b-instruct"},
+        {"provider": "cloudflare", "model_name": "@cf/other"},
+    ]
+    assert dashboard_service._available_model_count(models, [ready]) == 2
+    # No ready provider: catalog size, worded as needing a key.
+    assert dashboard_service._available_model_count(models, []) == 3

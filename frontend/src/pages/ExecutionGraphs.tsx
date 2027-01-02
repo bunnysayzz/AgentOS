@@ -120,7 +120,7 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
 
       {/* Recent executions picker - the list the page was missing. */}
       <div className="glass-panel p-5">
-        <p className="microlabel mb-3">Recent executions{recent.length > 0 ? ` (${recent.length} newest workflow, agent, team and orchestrator runs)` : ''}</p>
+        <p className="microlabel mb-3">Recent executions{recent.length > 0 ? ` (${recent.length} most recent ${recent.length === 1 ? 'run' : 'runs'} across workflows, agents, teams and orchestrators)` : ''}</p>
         {recentLoading && <p className="text-sm text-surface-500">Loading recent runs…</p>}
         {recentError && (
           <p className="text-sm text-surface-500">

@@ -89,13 +89,25 @@ class DemoChatRequest(BaseModel):
     stream: bool = False
 
 
-def _demo_stream_event(event: dict) -> dict | None:
+def _terminal_receipt(event: dict, remaining: tuple[int, int] | None) -> dict:
+    """Duration + post-message quota for a terminal demo event (#560)."""
+    usage = event.get("usage") or {}
+    out: dict = {"duration_ms": event.get("duration_ms", usage.get("duration_ms"))}
+    if remaining is not None:
+        out["remaining_minute"], out["remaining_hour"] = remaining
+    return out
+
+
+def _demo_stream_event(event: dict, remaining: tuple[int, int] | None = None) -> dict | None:
     """One runtime event, trimmed to what a guest may see (#466).
 
     Tool args and outputs stay server-side; the guest gets the tool
     name and whether it worked. Terminal events keep run id and
     usage so the chat can show a receipt for completed, failed and
-    paused runs alike, not only for replies that landed.
+    paused runs alike, not only for replies that landed. Terminal
+    events also carry the post-message guest quota (#560): the
+    response headers are set before the run starts, so the header
+    line in the chat could keep showing the pre-message counts.
     """
     kind = event.get("type")
     run_id = event.get("run_id")
@@ -111,6 +123,7 @@ def _demo_stream_event(event: dict) -> dict | None:
         return {
             "type": kind, "run_id": run_id, "status": "completed",
             "output": event.get("output") or "", "usage": event.get("usage") or {},
+            **_terminal_receipt(event, remaining),
         }
     if kind == "run_paused":
         return {
@@ -123,6 +136,7 @@ def _demo_stream_event(event: dict) -> dict | None:
                 "something that doesn't need that tool."
             ),
             "usage": event.get("usage") or {},
+            **_terminal_receipt(event, remaining),
         }
     if kind == "run_failed":
         return {
@@ -134,6 +148,7 @@ def _demo_stream_event(event: dict) -> dict | None:
                 "your own key in the chat box to use it for this session only."
             ),
             "usage": event.get("usage") or {},
+            **_terminal_receipt(event, remaining),
         }
     return None
 
@@ -375,7 +390,7 @@ async def demo_chat(
                     "your own writes. Tell the user that plainly."
                 ),
             ):
-                trimmed = _demo_stream_event(event)
+                trimmed = _demo_stream_event(event, (remaining_minute, remaining_hour))
                 if trimmed is None:
                     continue
                 if trimmed["type"] == "run_completed":
@@ -474,8 +489,10 @@ async def demo_chat(
             "prompt_tokens": usage.get("prompt_tokens") or 0,
             "completion_tokens": usage.get("completion_tokens") or 0,
             "total_tokens": usage.get("total_tokens") or 0,
+            "duration_ms": usage.get("duration_ms"),
         },
         cost_usd=usage.get("cost_usd") or 0.0,
+        duration_ms=usage.get("duration_ms"),
         created=datetime.now(timezone.utc),
     )
 
